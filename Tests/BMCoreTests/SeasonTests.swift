@@ -151,4 +151,16 @@ final class SeasonTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: url), bytes)
         }
     }
+
+    func testVersionTwoSaveIsUnsupported() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"version":2}"#.utf8).write(to: url)
+        do {
+            _ = try await GameStore(url: url).load()
+            XCTFail("Version 2 saves must be rejected")
+        } catch {
+            XCTAssertEqual(error as? GameError, .unsupportedSave)
+        }
+    }
 }

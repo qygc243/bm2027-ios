@@ -159,11 +159,26 @@ public struct PlayerLine: Codable, Identifiable, Equatable, Sendable {
     public let name: String
     public internal(set) var minutes: Int
     public internal(set) var points = 0
-    public internal(set) var rebounds = 0
+    public internal(set) var insideMade = 0
+    public internal(set) var insideAttempted = 0
+    public internal(set) var midMade = 0
+    public internal(set) var midAttempted = 0
+    public internal(set) var threeMade = 0
+    public internal(set) var threeAttempted = 0
+    public internal(set) var freeThrowsMade = 0
+    public internal(set) var freeThrowsAttempted = 0
+    public internal(set) var offensiveRebounds = 0
+    public internal(set) var defensiveRebounds = 0
     public internal(set) var assists = 0
-    public internal(set) var made = 0
-    public internal(set) var attempted = 0
+    public internal(set) var steals = 0
+    public internal(set) var blocks = 0
+    public internal(set) var turnovers = 0
+    public internal(set) var fouls = 0
+
     public var id: Int { playerID }
+    public var made: Int { insideMade + midMade + threeMade }
+    public var attempted: Int { insideAttempted + midAttempted + threeAttempted }
+    public var rebounds: Int { offensiveRebounds + defensiveRebounds }
 }
 
 public struct BoxScore: Codable, Equatable, Sendable {
@@ -174,7 +189,21 @@ public struct BoxScore: Codable, Equatable, Sendable {
     public var points: Int { periods.reduce(0, +) }
     public var minutes: Int { players.reduce(0) { $0 + $1.minutes } }
     public var rebounds: Int { players.reduce(0) { $0 + $1.rebounds } }
+    public var insideMade: Int { players.reduce(0) { $0 + $1.insideMade } }
+    public var insideAttempted: Int { players.reduce(0) { $0 + $1.insideAttempted } }
+    public var midMade: Int { players.reduce(0) { $0 + $1.midMade } }
+    public var midAttempted: Int { players.reduce(0) { $0 + $1.midAttempted } }
+    public var threeMade: Int { players.reduce(0) { $0 + $1.threeMade } }
+    public var threeAttempted: Int { players.reduce(0) { $0 + $1.threeAttempted } }
+    public var freeThrowsMade: Int { players.reduce(0) { $0 + $1.freeThrowsMade } }
+    public var freeThrowsAttempted: Int { players.reduce(0) { $0 + $1.freeThrowsAttempted } }
+    public var offensiveRebounds: Int { players.reduce(0) { $0 + $1.offensiveRebounds } }
+    public var defensiveRebounds: Int { players.reduce(0) { $0 + $1.defensiveRebounds } }
     public var assists: Int { players.reduce(0) { $0 + $1.assists } }
+    public var steals: Int { players.reduce(0) { $0 + $1.steals } }
+    public var blocks: Int { players.reduce(0) { $0 + $1.blocks } }
+    public var turnovers: Int { players.reduce(0) { $0 + $1.turnovers } }
+    public var fouls: Int { players.reduce(0) { $0 + $1.fouls } }
     public var made: Int { players.reduce(0) { $0 + $1.made } }
     public var attempted: Int { players.reduce(0) { $0 + $1.attempted } }
 }
