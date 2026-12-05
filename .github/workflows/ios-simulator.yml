@@ -1,0 +1,76 @@
+name: iPhone Simulator screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-simulator-screens
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  screenshots:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Boot iPhone 16 in dark mode
+        run: |
+          device=$(xcrun simctl list devices available --json | jq -er '
+            [.devices | to_entries | sort_by(.key) | .[].value[]
+              | select(.name == "iPhone 16") | .udid] | last')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi \
+            --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 \
+            --batteryState unplugged --batteryLevel 100
+          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Build, install and exercise the app
+        run: |
+          mkdir -p build
+          xcodebuild test -project BM2027.xcodeproj -scheme BM2027 -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIM_DEVICE" -parallel-testing-enabled NO \
+            -derivedDataPath build/sim -resultBundlePath build/Simulator.xcresult
+      - name: Print timings and export screenshots
+        run: |
+          xcrun simctl spawn "$SIM_DEVICE" log show --last 10m --style compact \
+            --predicate 'subsystem == "com.bm2027.personal" AND category == "simulation"' \
+            > build/simulation.log
+          grep -F 'Simulation + save: 1 game days,' build/simulation.log
+          grep -F 'Simulation + save: 15 game days,' build/simulation.log
+
+          mkdir -p build/screenshots
+          xcrun xcresulttool export attachments --path build/Simulator.xcresult --output-path build/attachments
+          for name in home lineup result-empty trade result; do
+            file=$(jq -er --arg prefix "bm-$name" '
+              first(.[].attachments[] | select(.suggestedHumanReadableName
+                | . == $prefix or startswith($prefix + "_") or startswith($prefix + "."))
+                | .exportedFileName)' build/attachments/manifest.json)
+            cp "build/attachments/$file" "build/screenshots/$name.png"
+          done
+      - name: Publish Simulator screenshots
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="iPhone 16 Simulator, dark mode, from commit $GITHUB_SHA. See the Actions run for simulation timings."
+          if gh release view sim-screens >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/sim-screens" -f sha="$GITHUB_SHA" --silent
+            gh release upload sim-screens build/screenshots/*.png --clobber
+            gh release edit sim-screens --prerelease --notes "$notes"
+          else
+            gh release create sim-screens build/screenshots/*.png --target "$GITHUB_SHA" --prerelease \
+              --title "iPhone Simulator screenshots" --notes "$notes"
+          fi
