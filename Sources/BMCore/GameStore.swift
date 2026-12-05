@@ -6,6 +6,10 @@ public actor GameStore {
         let season: Season
     }
 
+    private struct SaveHeader: Decodable {
+        let version: Int
+    }
+
     private let url: URL
     private var current: Season?
 
@@ -14,8 +18,10 @@ public actor GameStore {
     public func load() throws -> Season {
         if let current { return current }
         do {
-            let saved = try JSONDecoder().decode(Save.self, from: Data(contentsOf: url))
-            guard saved.version == 2 else { throw GameError.unsupportedSave }
+            let data = try Data(contentsOf: url)
+            let header = try JSONDecoder().decode(SaveHeader.self, from: data)
+            guard header.version == 3 else { throw GameError.unsupportedSave }
+            let saved = try JSONDecoder().decode(Save.self, from: data)
             current = saved.season
             return saved.season
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -47,7 +53,7 @@ public actor GameStore {
     }
 
     private func persist(_ season: Season) throws {
-        let data = try JSONEncoder().encode(Save(version: 2, season: season))
+        let data = try JSONEncoder().encode(Save(version: 3, season: season))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
         current = season
