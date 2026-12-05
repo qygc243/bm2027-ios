@@ -209,19 +209,20 @@ private struct TeamOverview: View {
     }
 
     private var leadersCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("球队领袖 · 场均")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Theme.ink)
-                .padding(.bottom, 2)
-            if let scorer = leader(\.points) {
-                leaderRow("得分", player: scorer, value: scorer.points)
-            }
-            if let rebounder = leader(\.rebounds) {
-                leaderRow("篮板", player: rebounder, value: rebounder.rebounds)
-            }
-            if let playmaker = leader(\.assists) {
-                leaderRow("助攻", player: playmaker, value: playmaker.assists)
+            HStack(alignment: .top, spacing: 6) {
+                if let scorer = leader(\.points) {
+                    leaderColumn("得分", player: scorer, value: scorer.points)
+                }
+                if let rebounder = leader(\.rebounds) {
+                    leaderColumn("篮板", player: rebounder, value: rebounder.rebounds)
+                }
+                if let playmaker = leader(\.assists) {
+                    leaderColumn("助攻", player: playmaker, value: playmaker.assists)
+                }
             }
         }
         .padding(12)
@@ -296,24 +297,23 @@ private struct TeamOverview: View {
         }.first
     }
 
-    private func leaderRow(_ title: String, player: PlayerAverages, value: Double) -> some View {
-        HStack(spacing: 5) {
+    private func leaderColumn(_ title: String, player: PlayerAverages, value: Double) -> some View {
+        VStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Theme.muted)
-                .frame(width: 34, alignment: .leading)
-            PlayerThumb(playerID: player.playerID, name: player.name, width: 28, height: 32)
+            PlayerCard(playerID: player.playerID, name: player.name, width: 86)
             Text(player.name)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-            Spacer(minLength: 3)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
             Text(value.formatted(.number.precision(.fractionLength(1))))
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(.system(size: 18, weight: .heavy))
                 .monospacedDigit()
                 .foregroundStyle(Theme.mint)
         }
-        .frame(minHeight: 32)
-        .overlay(alignment: .top) { Theme.line.frame(height: 1).opacity(title == "得分" ? 0 : 1) }
+        .frame(maxWidth: .infinity)
     }
 }
