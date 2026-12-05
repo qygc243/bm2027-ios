@@ -14,14 +14,15 @@ struct BM2027App: App {
 }
 
 enum Desk: String, CaseIterable {
-    case schedule = "赛程", rotation = "阵容", result = "比赛", trade = "交易"
+    case home = "首页", team = "球队", league = "联盟", trade = "交易", more = "更多"
 
     var icon: String {
         switch self {
-        case .schedule: return "calendar"
-        case .rotation: return "person.2"
-        case .result: return "basketball"
+        case .home: return "house"
+        case .team: return "person.3"
+        case .league: return "list.number"
         case .trade: return "arrow.left.arrow.right"
+        case .more: return "ellipsis"
         }
     }
 }
@@ -61,7 +62,8 @@ final class GameController: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var progress: AdvanceProgress?
     @Published var message: String?
-    @Published var desk: Desk = .schedule
+    @Published var desk: Desk = .home
+    @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
     @Published var summary: AdvanceSummary?
 
@@ -80,13 +82,7 @@ final class GameController: ObservableObject {
         await perform("正在后台模拟并保存…") {
             let simulation = try await store.simulate(through: day)
             season = simulation.season
-            if let result = simulation.result {
-                selectedResult = result
-                desk = .result
-            } else {
-                selectedResult = nil
-                desk = .schedule
-            }
+            selectedResult = simulation.result
         }
     }
 
@@ -140,7 +136,7 @@ final class GameController: ObservableObject {
             }
             let updatedSeason = try await store.save()
             season = updatedSeason
-            desk = .schedule
+            desk = .home
             let endingDay = reports.last?.day ?? startDay
             let endingDate = reports.last?.date ?? startingSeason.currentDate
             let recent = updatedSeason.userResults.filter {
@@ -208,10 +204,11 @@ struct Dashboard: View {
                 ScrollView {
                     Group {
                         switch game.desk {
-                        case .schedule: ScheduleDesk(season: season, team: team, game: game)
-                        case .rotation: RotationDesk(season: season, team: team, game: game)
-                        case .result: ResultDesk(season: season, team: team, game: game)
+                        case .home: ScheduleDesk(season: season, team: team, game: game)
+                        case .team: TeamDesk(season: season, team: team, game: game)
+                        case .league: LeagueDesk(season: season, team: team)
                         case .trade: TradeDesk(season: season, team: team, game: game)
+                        case .more: MoreDesk()
                         }
                     }
                     .padding(.horizontal, 16)
@@ -257,6 +254,11 @@ struct Dashboard: View {
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {
                 AdvanceSummarySheet(summary: summary, season: season, team: team, game: game)
+            }
+        }
+        .sheet(item: $game.selectedResult) { result in
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                ResultSheet(result: result, season: season, team: team)
             }
         }
     }

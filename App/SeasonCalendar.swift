@@ -514,15 +514,14 @@ struct AdvancePickerSheet: View {
 struct SeasonCalendarSheet: View {
     let season: Season
     let teamID: Int
-    @ObservedObject var game: GameController
     @Environment(\.dismiss) private var dismiss
     @State private var selectedDay: Int
     @State private var displayedMonth: Date
+    @State private var shownResult: GameResult?
 
-    init(season: Season, teamID: Int, game: GameController) {
+    init(season: Season, teamID: Int) {
         self.season = season
         self.teamID = teamID
-        self.game = game
         let today = min(season.day, season.lastDay)
         _selectedDay = State(initialValue: today)
         _displayedMonth = State(initialValue: monthStart(day: today, in: season))
@@ -564,6 +563,11 @@ struct SeasonCalendarSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $shownResult) { result in
+            if let team = season.team(teamID) {
+                ResultSheet(result: result, season: season, team: team)
+            }
+        }
     }
 
     private var selectedDayDetails: some View {
@@ -591,9 +595,7 @@ struct SeasonCalendarSheet: View {
                         let isUserGame = fixture.includes(teamID)
                         if let result {
                             Button {
-                                game.selectedResult = result
-                                game.desk = .result
-                                dismiss()
+                                shownResult = result
                             } label: {
                                 gameRow(fixture, result: result, isUserGame: isUserGame)
                             }
@@ -640,6 +642,7 @@ struct AdvanceSummarySheet: View {
     let team: Team
     @ObservedObject var game: GameController
     @Environment(\.dismiss) private var dismiss
+    @State private var shownResult: GameResult?
 
     var body: some View {
         ScrollView {
@@ -665,7 +668,8 @@ struct AdvanceSummarySheet: View {
                 }
                 HStack(spacing: 10) {
                     Button {
-                        game.desk = .rotation
+                        game.desk = .team
+                        game.teamSection = .lineup
                         game.summary = nil
                         dismiss()
                     } label: {
@@ -685,6 +689,9 @@ struct AdvanceSummarySheet: View {
         .background(Theme.background)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $shownResult) { result in
+            ResultSheet(result: result, season: season, team: team)
+        }
     }
 
     private var summaryStats: some View {
@@ -755,10 +762,7 @@ struct AdvanceSummarySheet: View {
             VStack(spacing: 0) {
                 ForEach(Array(summary.recent.enumerated()), id: \.element.id) { index, result in
                     Button {
-                        game.selectedResult = result
-                        game.desk = .result
-                        game.summary = nil
-                        dismiss()
+                        shownResult = result
                     } label: {
                         recentRow(result)
                     }

@@ -1,0 +1,262 @@
+import BMCore
+import SwiftUI
+
+enum TeamSection: String, CaseIterable {
+    case overview = "概览"
+    case lineup = "阵容"
+    case coach = "教练"
+    case stats = "数据"
+    case finances = "薪金"
+    case info = "信息"
+    case training = "训练"
+}
+
+@MainActor
+struct TeamDesk: View {
+    let season: Season
+    let team: Team
+    @ObservedObject var game: GameController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let record = season.records[team.id]
+            DeskHeader(
+                overline: team.code + " / 我的球队",
+                title: team.name,
+                subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
+            )
+            sectionPicker
+            switch game.teamSection {
+            case .overview:
+                TeamOverview(season: season, team: team)
+            case .lineup:
+                RotationDesk(season: season, team: team, game: game)
+            case .coach, .training:
+                placeholder("将在 M4 做")
+            case .finances:
+                placeholder("将在 M3 做")
+            case .stats, .info:
+                placeholder("将在 M5 做")
+            }
+        }
+    }
+
+    private var sectionPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(TeamSection.allCases, id: \.self) { section in
+                    let selected = game.teamSection == section
+                    Button {
+                        game.teamSection = section
+                    } label: {
+                        Text(section.rawValue)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(selected ? Theme.background : Theme.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .background(selected ? Theme.mint : Theme.panel, in: Capsule())
+                            .overlay { Capsule().strokeBorder(selected ? Theme.mint : Theme.line) }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+
+    private func placeholder(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(message)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, alignment: .center)
+        .deskCard()
+    }
+}
+
+@MainActor
+private struct TeamOverview: View {
+    let season: Season
+    let team: Team
+
+    private var record: TeamRecord? { season.records[team.id] }
+    private var games: Int { (record?.wins ?? 0) + (record?.losses ?? 0) }
+    private var recent: [GameResult] { season.recentResults(for: team.id, limit: 10) }
+    private var averages: [PlayerAverages] { season.playerAverages(teamID: team.id) }
+    private var roster: [Player] { season.roster(team.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                statTile(title: "得分 / 场", value: perGame(record?.pointsFor ?? 0))
+                statTile(title: "失分 / 场", value: perGame(record?.pointsAgainst ?? 0))
+                statTile(title: "已赛", value: games == 0 ? "—" : String(games))
+            }
+            recentCard
+            efficiencyCard
+            if !averages.isEmpty {
+                leadersCard
+            }
+            conditionCard
+        }
+    }
+
+    private var recentCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("最近 10 场")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                if !recent.isEmpty {
+                    let wins = recent.filter { $0.winnerID == team.id }.count
+                    Badge(title: "\(wins) 胜 \(recent.count - wins) 负")
+                }
+            }
+            if recent.isEmpty {
+                Text("还没有比赛")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(Array(recent.enumerated()), id: \.offset) { _, result in
+                        let won = result.winnerID == team.id
+                        Text(won ? "胜" : "负")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(won ? Theme.mint : Theme.loss)
+                            .frame(width: 22, height: 22)
+                            .background(won ? Theme.active : Color(red: 61/255, green: 38/255, blue: 36/255),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .deskCard()
+    }
+
+    private var efficiencyCard: some View {
+        let offenseRank = season.offenseRank(of: team.id)
+        let defenseRank = season.defenseRank(of: team.id)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Text("联盟效率排名")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 3)
+                if let offenseRank, let defenseRank {
+                    Badge(title: "进攻第 \(offenseRank)")
+                    Badge(title: "防守第 \(defenseRank)", warm: true)
+                }
+            }
+            Text(offenseRank == nil || defenseRank == nil ? "开赛后显示" : "按场均得分 / 失分排序")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.muted)
+        }
+        .padding(12)
+        .deskCard()
+    }
+
+    private var leadersCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("球队领袖 · 场均")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .padding(.bottom, 2)
+            if let scorer = leader(\.points) {
+                leaderRow("得分", player: scorer, value: scorer.points)
+            }
+            if let rebounder = leader(\.rebounds) {
+                leaderRow("篮板", player: rebounder, value: rebounder.rebounds)
+            }
+            if let playmaker = leader(\.assists) {
+                leaderRow("助攻", player: playmaker, value: playmaker.assists)
+            }
+        }
+        .padding(12)
+        .deskCard()
+    }
+
+    private var conditionCard: some View {
+        let injured = roster.filter { $0.injuryState > 0 }
+        let starterIDs = Set(season.rotation(team.id).filter(\.starter).map(\.playerID))
+        let starters = roster.filter { starterIDs.contains($0.id) }
+        let averageEnergy = starters.isEmpty ? nil : starters.reduce(0) { $0 + $1.energy } / starters.count
+        var details = injured.prefix(3).map { "\($0.name) 伤停 \($0.injuryState) 天" }
+        if season.staminaEnabled, let averageEnergy {
+            details.append("首发平均体能 \(averageEnergy)")
+        }
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("伤病 / 体能")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Badge(title: injured.isEmpty ? "全员健康" : "\(injured.count) 人伤停",
+                      warm: !injured.isEmpty)
+            }
+            if !details.isEmpty {
+                Text(details.joined(separator: " · "))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+            }
+        }
+        .padding(12)
+        .deskCard()
+    }
+
+    private func statTile(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, minHeight: 61, alignment: .leading)
+        .padding(.horizontal, 11)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
+    }
+
+    private func perGame(_ points: Int) -> String {
+        guard games > 0 else { return "—" }
+        return (Double(points) / Double(games)).formatted(.number.precision(.fractionLength(1)))
+    }
+
+    private func leader(_ keyPath: KeyPath<PlayerAverages, Double>) -> PlayerAverages? {
+        averages.sorted {
+            let left = $0[keyPath: keyPath]
+            let right = $1[keyPath: keyPath]
+            if left != right { return left > right }
+            return $0.playerID < $1.playerID
+        }.first
+    }
+
+    private func leaderRow(_ title: String, player: PlayerAverages, value: Double) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 34, alignment: .leading)
+            Text(player.name)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            Spacer(minLength: 3)
+            Text(value.formatted(.number.precision(.fractionLength(1))))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.mint)
+        }
+        .frame(minHeight: 27)
+        .overlay(alignment: .top) { Theme.line.frame(height: 1).opacity(title == "得分" ? 0 : 1) }
+    }
+}

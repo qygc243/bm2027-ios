@@ -5,19 +5,17 @@ import SwiftUI
 struct ResultDesk: View {
     let season: Season
     let team: Team
-    @ObservedObject var game: GameController
+    let result: GameResult
+    @Environment(\.dismiss) private var dismiss
     @State private var showingOpponent = false
     @State private var reviewing = false
-
-    private var result: GameResult? { game.selectedResult ?? season.userResults.last }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             DeskHeader(overline: team.code + " / 赛后报告", title: "比赛结果",
-                       subtitle: result.map { fixtureDate($0.fixture.date) + " · 常规赛 · " + (season.team($0.home.teamID)?.city ?? "") }
-                           ?? "2026–27 常规赛",
-                       control: "日历", icon: "chevron.left") { game.desk = .schedule }
-            if let result, let home = season.team(result.home.teamID), let away = season.team(result.away.teamID) {
+                       subtitle: fixtureDate(result.fixture.date) + " · 常规赛 · " + (season.team(result.home.teamID)?.city ?? ""),
+                       control: "完成", icon: "xmark") { dismiss() }
+            if let home = season.team(result.home.teamID), let away = season.team(result.away.teamID) {
                 scoreboard(result, home: home, away: away)
                 if let player = result.playerOfGame { standout(player) }
                 let selected = showingOpponent ? result.fixture.opponent(of: team.id) : team.id
@@ -26,22 +24,10 @@ struct ResultDesk: View {
                     showingOpponent.toggle()
                 }
                 boxScore(box)
-                HStack(spacing: 8) {
-                    DeskButton("返回日历", icon: "calendar") { game.desk = .schedule }
-                    DeskButton("分节回顾", icon: "play.fill", primary: true) { reviewing = true }
-                }
-                .sheet(isPresented: $reviewing) {
-                    PeriodReview(result: result, home: home, away: away)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Badge(title: "尚无赛果")
-                    Text("先模拟一场比赛").font(.headline)
-                    Text("全场比分、球员数据和分节回顾会显示在此处。")
-                        .font(.caption).foregroundStyle(Theme.muted)
-                    DeskButton("前往赛程", icon: "calendar", primary: true) { game.desk = .schedule }
-                }
-                .padding(14).deskCard()
+                DeskButton("分节回顾", icon: "play.fill", primary: true) { reviewing = true }
+                    .sheet(isPresented: $reviewing) {
+                        PeriodReview(result: result, home: home, away: away)
+                    }
             }
         }
     }
@@ -142,6 +128,27 @@ struct ResultDesk: View {
         .font(.system(size: header ? 10 : 11, weight: total ? .semibold : .regular))
         .foregroundStyle(header ? Theme.muted : Theme.ink)
         .monospacedDigit().frame(minHeight: header ? 26 : 31)
+    }
+}
+
+struct ResultSheet: View {
+    let result: GameResult
+    let season: Season
+    let team: Team
+
+    var body: some View {
+        ScrollView {
+            ResultDesk(season: season, team: team, result: result)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity)
+        }
+        .background(Theme.background)
+        .scrollIndicators(.hidden)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 }
 

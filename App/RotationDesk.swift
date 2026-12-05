@@ -17,8 +17,7 @@ struct RotationDesk: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DeskHeader(overline: team.code + " / 球队管理", title: "阵容与轮换",
-                       subtitle: team.name + " · 常规赛阵容", control: "自动排阵", icon: "slider.horizontal.3") {
+            SectionBar(title: "阵容与轮换", detail: "自动排阵") {
                 draft = Season.autoRotation(for: roster)
             }
             allocation

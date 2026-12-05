@@ -1,6 +1,12 @@
 import BMCore
 import SwiftUI
 
+private enum TradeSection: String, CaseIterable {
+    case desk = "交易台"
+    case received = "收到报价"
+    case history = "交易记录"
+}
+
 @MainActor
 struct TradeDesk: View {
     private enum Editor: String, Identifiable {
@@ -16,6 +22,7 @@ struct TradeDesk: View {
     @State private var incoming: Set<Int> = []
     @State private var editor: Editor?
     @State private var confirm = false
+    @State private var section: TradeSection = .desk
 
     private var ours: [Player] { season.roster(team.id) }
     private var theirs: [Player] { season.roster(partnerID) }
@@ -26,24 +33,28 @@ struct TradeDesk: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DeskHeader(overline: team.code + " / 球员市场", title: "交易谈判", subtitle: "常规赛 · 手动报价",
-                       control: "更换球队", icon: "chevron.down") { editor = .teams }
-            if let partner = season.team(partnerID) {
-                SectionBar(title: "交易筹码", detail: team.name + " ↔ " + partner.name)
-                HStack(alignment: .top, spacing: 8) {
-                    assetPanel(team, label: "我方送出", players: sent)
-                    assetPanel(partner, label: "对方送出", players: received, warm: true)
+            DeskHeader(overline: team.code + " / 交易", title: "交易", subtitle: deadlineSubtitle)
+            sectionPicker
+            if section == .desk {
+                if let partner = season.team(partnerID) {
+                    SectionBar(title: "交易筹码", detail: "更换球队 ›") { editor = .teams }
+                    HStack(alignment: .top, spacing: 8) {
+                        assetPanel(team, label: "我方送出", players: sent)
+                        assetPanel(partner, label: "对方送出", players: received, warm: true)
+                    }
+                    SectionBar(title: "薪资检查", detail: "金额：美元")
+                    salaryCheck
+                    acceptance
+                    HStack(spacing: 8) {
+                        DeskButton("调整筹码", icon: "slider.horizontal.3") { editor = .assets }
+                        DeskButton("提交报价", icon: "arrow.left.arrow.right", primary: true) { confirm = true }
+                            .disabled(game.busy || evaluation?.salaryMatches != true)
+                    }
+                    Text("接受意向仅为 AI 评估，不代表交易达成。").font(.system(size: 10))
+                        .foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
                 }
-                SectionBar(title: "薪资检查", detail: "金额：美元")
-                salaryCheck
-                acceptance
-                HStack(spacing: 8) {
-                    DeskButton("调整筹码", icon: "slider.horizontal.3") { editor = .assets }
-                    DeskButton("提交报价", icon: "arrow.left.arrow.right", primary: true) { confirm = true }
-                        .disabled(game.busy || evaluation?.salaryMatches != true)
-                }
-                Text("接受意向仅为 AI 评估，不代表交易达成。").font(.system(size: 10))
-                    .foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+            } else {
+                placeholder("将在 M4 做")
             }
         }
         .onAppear { keepOwnedAssets() }
@@ -97,6 +108,39 @@ struct TradeDesk: View {
         } message: {
             Text("对方接受后，双方名单和相关轮换会立即更新并存档。")
         }
+    }
+
+    private var deadlineSubtitle: String {
+        let deadline = season.leagueCalendar.tradeDeadlineDay
+        guard season.day <= deadline else { return "交易截止日已过" }
+        return "交易截止日 2/4 · 还有 \(deadline - season.day) 天"
+    }
+
+    private var sectionPicker: some View {
+        HStack(spacing: 6) {
+            ForEach(TradeSection.allCases, id: \.self) { item in
+                let selected = section == item
+                Button {
+                    section = item
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selected ? Theme.background : Theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(selected ? Theme.mint : Theme.panel, in: Capsule())
+                        .overlay { Capsule().strokeBorder(selected ? Theme.mint : Theme.line) }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func placeholder(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Theme.muted)
+            .frame(maxWidth: .infinity, minHeight: 110)
+            .deskCard()
     }
 
     private func assetPanel(_ team: Team, label: String, players: [Player], warm: Bool = false) -> some View {

@@ -8,7 +8,7 @@ struct ScheduleDesk: View {
     @ObservedObject var game: GameController
     @State private var pickingDay = false
     @State private var showCalendar = false
-    @State private var showStandings = false
+    @State private var showNews = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -36,35 +36,13 @@ struct ScheduleDesk: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14).deskCard(Theme.green)
             }
-            SectionBar(title: team.conference == .east ? "东部排名" : "西部排名", detail: "查看完整排名 ›") {
-                showStandings = true
-            }
-            standings(full: false)
-            SectionBar(title: "近期赛程", detail: recentForm)
-            VStack(spacing: 0) {
-                let fixtures = season.upcoming(limit: 4).filter { $0.day > season.day }
-                if fixtures.isEmpty {
-                    Text("没有后续比赛").font(.caption).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                } else {
-                    ForEach(fixtures) { fixture in
-                        fixtureRow(fixture)
-                        if fixture.id != fixtures.last?.id { Divider().background(Theme.line) }
-                    }
-                }
-            }
-            .padding(.horizontal, 11).deskCard()
-        }
-        .sheet(isPresented: $showStandings) {
-            NavigationStack {
-                ScrollView { standings(full: true).padding(16) }
-                    .background(Theme.background)
-                    .navigationTitle(team.conference == .east ? "东部排名" : "西部排名")
-                    .toolbar { Button("完成") { showStandings = false } }
-            }
+            newsSection
         }
         .sheet(isPresented: $showCalendar) {
-            SeasonCalendarSheet(season: season, teamID: team.id, game: game)
+            SeasonCalendarSheet(season: season, teamID: team.id)
+        }
+        .sheet(isPresented: $showNews) {
+            AllNewsSheet(season: season, team: team)
         }
         .sheet(isPresented: $pickingDay) {
             AdvancePickerSheet(season: season, teamID: team.id) { target, label in
@@ -157,10 +135,34 @@ struct ScheduleDesk: View {
         .disabled(game.busy)
     }
 
-    private var recentForm: String {
-        let last = season.userResults.suffix(5)
-        guard !last.isEmpty else { return "赛季尚未开始" }
-        return "近\(last.count)场  " + last.map { $0.winnerID == team.id ? "胜" : "负" }.joined(separator: " ")
+    private var newsSection: some View {
+        let news = Array(season.userNews().prefix(3))
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionBar(title: "新闻", detail: "全部 ›") { showNews = true }
+            if news.isEmpty {
+                Text("还没有新闻，模拟比赛后这里会显示赛果和伤病。")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                    .padding(.horizontal, 13)
+                    .deskCard()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(news.enumerated()), id: \.element.id) { index, item in
+                        NewsItemRow(item: item, season: season, team: team) {
+                            if case .game(let result) = item.kind {
+                                game.selectedResult = result
+                            }
+                        }
+                        if index < news.count - 1 {
+                            Divider().overlay(Theme.line)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .deskCard()
+            }
+        }
     }
 
     private func matchup(next: Fixture, opponent: Team) -> some View {
@@ -191,48 +193,4 @@ struct ScheduleDesk: View {
         .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.mint.opacity(0.17)) }
     }
 
-    private func fixtureRow(_ fixture: Fixture) -> some View {
-        HStack(spacing: 8) {
-            Text(fixtureDate(fixture.date)).foregroundStyle(Theme.muted).font(.system(size: 10))
-                .frame(width: 57, alignment: .leading)
-            Text(team.name + " vs " + (season.team(fixture.opponent(of: team.id))?.name ?? ""))
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
-                .lineLimit(1)
-            Spacer()
-            Text(fixture.homeID == team.id ? "主场" : "客场").font(.system(size: 10)).foregroundStyle(Theme.muted)
-        }
-        .frame(minHeight: 43)
-    }
-
-    private func standings(full: Bool) -> some View {
-        let ranked = season.standings(team.conference)
-        let top = Array(ranked.prefix(3))
-        let rows = full ? ranked : top + (top.contains { $0.id == team.id } ? [] : ranked.filter { $0.id == team.id })
-        return VStack(spacing: 0) {
-            standingRow(rank: "#", name: "球队", record: "胜–负", rate: "胜率", header: true)
-            ForEach(rows) { row in
-                let rank = (ranked.firstIndex { $0.id == row.id } ?? 0) + 1
-                standingRow(rank: String(rank), name: season.team(row.id)?.name ?? "",
-                            record: "\(row.wins)–\(row.losses)",
-                            rate: row.winRate.formatted(.number.precision(.fractionLength(3))),
-                            ours: row.id == team.id)
-            }
-        }
-        .padding(.horizontal, 9).padding(.vertical, 5).deskCard()
-    }
-
-    private func standingRow(rank: String, name: String, record: String, rate: String, header: Bool = false,
-                             ours: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            Text(rank).frame(width: 26, alignment: .leading)
-            Text(name).fontWeight(header ? .regular : .semibold)
-            Spacer(minLength: 4)
-            Text(record).frame(width: 50, alignment: .leading)
-            Text(rate).frame(width: 47, alignment: .trailing)
-        }
-        .font(.system(size: header ? 10 : 12))
-        .monospacedDigit().foregroundStyle(ours ? Theme.mint : header ? Theme.muted : Theme.ink)
-        .padding(.horizontal, 7).frame(minHeight: header ? 26 : 34)
-        .background(ours ? Theme.active : .clear, in: RoundedRectangle(cornerRadius: 8))
-    }
 }
