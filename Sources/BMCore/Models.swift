@@ -1,0 +1,155 @@
+import Foundation
+
+public enum Conference: String, Codable, Sendable {
+    case east, west
+}
+
+public enum Position: Int, Codable, CaseIterable, Sendable {
+    case pointGuard = 1, shootingGuard, smallForward, powerForward, center
+
+    public var code: String {
+        switch self {
+        case .pointGuard: return "PG"
+        case .shootingGuard: return "SG"
+        case .smallForward: return "SF"
+        case .powerForward: return "PF"
+        case .center: return "C"
+        }
+    }
+}
+
+public struct Team: Codable, Identifiable, Sendable {
+    public let id: Int
+    public let code: String
+    public let city: String
+    public let name: String
+    public let conference: Conference
+}
+
+public struct Player: Codable, Identifiable, Sendable {
+    public let id: Int
+    public internal(set) var teamID: Int
+    public let name: String
+    public let englishName: String
+    public let position: Position
+    public let secondaryPosition: Position?
+    public let rating: Int
+    public let age: Int
+    public let salary: Int
+    public let contractYears: Int
+    public let passing: Int
+    public let rebounding: Int
+    public let perimeter: Int
+    public let interior: Int
+    public let outsideTendency: Int
+}
+
+public struct Roster: Codable, Sendable {
+    public let teams: [Team]
+    public let players: [Player]
+
+    public static func bundled() throws -> Roster {
+        guard let url = Bundle.module.url(forResource: "rosters", withExtension: "json") else {
+            throw GameError.rosterUnavailable
+        }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+}
+
+public struct RotationSlot: Codable, Identifiable, Equatable, Sendable {
+    public let playerID: Int
+    public let position: Position
+    public var minutes: Int
+    public let starter: Bool
+    public var id: Int { playerID }
+
+    public init(playerID: Int, position: Position, minutes: Int, starter: Bool) {
+        self.playerID = playerID
+        self.position = position
+        self.minutes = minutes
+        self.starter = starter
+    }
+}
+
+public struct Fixture: Codable, Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let day: Int
+    public let homeID: Int
+    public let awayID: Int
+
+    public func includes(_ teamID: Int) -> Bool { homeID == teamID || awayID == teamID }
+
+    public func opponent(of teamID: Int) -> Int { homeID == teamID ? awayID : homeID }
+
+    public var date: Date {
+        // 2025-10-21 12:00 UTC; one league round every two calendar days.
+        Date(timeIntervalSince1970: 1_761_048_000 + Double(day) * 172_800)
+    }
+}
+
+public struct TeamRecord: Codable, Identifiable, Equatable, Sendable {
+    public let teamID: Int
+    public internal(set) var wins = 0
+    public internal(set) var losses = 0
+    public internal(set) var pointsFor = 0
+    public internal(set) var pointsAgainst = 0
+
+    public var id: Int { teamID }
+    public var winRate: Double { wins + losses == 0 ? 0 : Double(wins) / Double(wins + losses) }
+    public var differential: Int { pointsFor - pointsAgainst }
+}
+
+public struct PlayerLine: Codable, Identifiable, Equatable, Sendable {
+    public let playerID: Int
+    public let name: String
+    public internal(set) var minutes: Int
+    public internal(set) var points = 0
+    public internal(set) var rebounds = 0
+    public internal(set) var assists = 0
+    public internal(set) var made = 0
+    public internal(set) var attempted = 0
+    public var id: Int { playerID }
+}
+
+public struct BoxScore: Codable, Equatable, Sendable {
+    public let teamID: Int
+    public internal(set) var periods: [Int] = []
+    public internal(set) var players: [PlayerLine]
+
+    public var points: Int { periods.reduce(0, +) }
+    public var minutes: Int { players.reduce(0) { $0 + $1.minutes } }
+    public var rebounds: Int { players.reduce(0) { $0 + $1.rebounds } }
+    public var assists: Int { players.reduce(0) { $0 + $1.assists } }
+    public var made: Int { players.reduce(0) { $0 + $1.made } }
+    public var attempted: Int { players.reduce(0) { $0 + $1.attempted } }
+}
+
+public struct GameResult: Codable, Identifiable, Equatable, Sendable {
+    public let fixture: Fixture
+    public let home: BoxScore
+    public let away: BoxScore
+    public var id: Int { fixture.id }
+    public var winnerID: Int { home.points > away.points ? home.teamID : away.teamID }
+    public var playerOfGame: PlayerLine? {
+        let winner = winnerID == home.teamID ? home : away
+        return winner.players.max { lhs, rhs in
+            4 * lhs.points + 3 * lhs.rebounds + 4 * lhs.assists <
+            4 * rhs.points + 3 * rhs.rebounds + 4 * rhs.assists
+        }
+    }
+}
+
+public enum GameError: LocalizedError, Equatable, Sendable {
+    case rosterUnavailable, invalidRotation, seasonFinished, invalidTrade, salaryMismatch, unsupportedSave
+
+    public var errorDescription: String? {
+        switch self {
+        case .rosterUnavailable: return "无法读取内置名单。"
+        case .invalidRotation: return "需要五个不同位置的首发球员，全队时间合计 240 分钟；单人最多 48 分钟。"
+        case .seasonFinished: return "常规赛已结束。"
+        case .invalidTrade: return "请选择双方各至少一名球员，并确保交易后双方均至少有五人。"
+        case .salaryMismatch: return "报价未通过游戏内薪资匹配。"
+        case .unsupportedSave: return "存档版本不受支持。"
+        }
+    }
+}

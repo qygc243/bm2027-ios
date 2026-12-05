@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+.DS_Store
+BM2027.xcodeproj/
+build/
+DerivedData/
+Payload/
+*.ipa

@@ -1,0 +1,41 @@
+name: 构建未签名 IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: BMCore tests and unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test BMCore
+        run: swift test
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned iPhone app
+        run: |
+          xcodebuild -project BM2027.xcodeproj -scheme BM2027 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package BM2027.ipa
+        run: |
+          mkdir -p build/package/Payload
+          ditto build/Build/Products/Release-iphoneos/BM2027.app build/package/Payload/BM2027.app
+          cd build/package
+          ditto -c -k --keepParent Payload BM2027.ipa
+          unzip -Z1 BM2027.ipa | grep -x 'Payload/BM2027.app/BM2027'
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: BM2027-unsigned-ipa
+          path: build/package/BM2027.ipa
+          if-no-files-found: error
