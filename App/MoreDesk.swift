@@ -63,7 +63,23 @@ struct MoreDesk: View {
         .padding(.bottom, 11)
     }
 
+    @ViewBuilder
     private func row(_ item: MoreItem) -> some View {
+        if item.title == "素材包导入" {
+            NavigationLink {
+                AssetPackView()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else {
+            rowContent(item)
+        }
+    }
+
+    private func rowContent(_ item: MoreItem) -> some View {
         HStack(spacing: 9) {
             Image(systemName: item.icon)
                 .font(.system(size: 12, weight: .semibold))

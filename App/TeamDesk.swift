@@ -13,6 +13,7 @@ enum TeamSection: String, CaseIterable {
 
 @MainActor
 struct TeamDesk: View {
+    @EnvironmentObject private var assets: AssetLibrary
     let season: Season
     let team: Team
     @ObservedObject var game: GameController
@@ -20,11 +21,16 @@ struct TeamDesk: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             let record = season.records[team.id]
-            DeskHeader(
-                overline: team.code + " / 我的球队",
-                title: team.name,
-                subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
-            )
+            HStack(spacing: 9) {
+                if assets.teamLogo(team.id) != nil {
+                    TeamMark(team: team, size: 58)
+                }
+                DeskHeader(
+                    overline: team.code + " / 我的球队",
+                    title: team.name,
+                    subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
+                )
+            }
             sectionPicker
             switch game.teamSection {
             case .overview:
@@ -77,6 +83,7 @@ struct TeamDesk: View {
 
 @MainActor
 private struct TeamOverview: View {
+    @EnvironmentObject private var assets: AssetLibrary
     let season: Season
     let team: Team
 
@@ -183,10 +190,6 @@ private struct TeamOverview: View {
         let starterIDs = Set(season.rotation(team.id).filter(\.starter).map(\.playerID))
         let starters = roster.filter { starterIDs.contains($0.id) }
         let averageEnergy = starters.isEmpty ? nil : starters.reduce(0) { $0 + $1.energy } / starters.count
-        var details = injured.prefix(3).map { "\($0.name) 伤停 \($0.injuryState) 天" }
-        if season.staminaEnabled, let averageEnergy {
-            details.append("首发平均体能 \(averageEnergy)")
-        }
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -197,8 +200,18 @@ private struct TeamOverview: View {
                 Badge(title: injured.isEmpty ? "全员健康" : "\(injured.count) 人伤停",
                       warm: !injured.isEmpty)
             }
-            if !details.isEmpty {
-                Text(details.joined(separator: " · "))
+            ForEach(Array(injured.prefix(3))) { player in
+                HStack(spacing: 6) {
+                    PlayerThumb(playerID: player.id, name: player.name, width: 28, height: 32)
+                    Text("\(player.name) 伤停 \(player.injuryState) 天")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            if season.staminaEnabled, let averageEnergy {
+                Text("首发平均体能 \(averageEnergy)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(2)
@@ -246,6 +259,7 @@ private struct TeamOverview: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.muted)
                 .frame(width: 34, alignment: .leading)
+            PlayerThumb(playerID: player.playerID, name: player.name, width: 28, height: 32)
             Text(player.name)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.ink)
@@ -256,7 +270,7 @@ private struct TeamOverview: View {
                 .monospacedDigit()
                 .foregroundStyle(Theme.mint)
         }
-        .frame(minHeight: 27)
+        .frame(minHeight: 32)
         .overlay(alignment: .top) { Theme.line.frame(height: 1).opacity(title == "得分" ? 0 : 1) }
     }
 }

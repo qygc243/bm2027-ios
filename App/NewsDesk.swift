@@ -28,11 +28,15 @@ struct NewsItemRow: View {
     private func gameRow(_ result: GameResult) -> some View {
         let userBox = result.home.teamID == team.id ? result.home : result.away
         let opponentBox = result.home.teamID == team.id ? result.away : result.home
-        let opponentName = season.team(opponentBox.teamID)?.name ?? ""
+        let opponent = season.team(opponentBox.teamID)
+        let opponentName = opponent?.name ?? ""
         let player = result.playerOfGame
         let title = "\(team.name) \(userBox.points) : \(opponentBox.points) \(opponentName)，\(player?.name ?? "本场最佳") \(player?.points ?? 0) 分 \(player?.rebounds ?? 0) 板"
 
         return HStack(spacing: 9) {
+            if let opponent {
+                TeamMark(team: opponent, size: 30, bare: true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
@@ -54,14 +58,20 @@ struct NewsItemRow: View {
 
     private func injuryRow(_ injury: InjuryRecord) -> some View {
         let player = season.players.first { $0.id == injury.playerID }
-        return VStack(alignment: .leading, spacing: 3) {
-            Text("\(player?.name ?? "球员") 受伤，预计伤停 \(injury.days) 天")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-            Text(seasonDateLabel(item.date, includeWeekday: false) + " · 伤病")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.muted)
+        return HStack(spacing: 9) {
+            if let player {
+                PlayerThumb(playerID: player.id, name: player.name)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(player?.name ?? "球员") 受伤，预计伤停 \(injury.days) 天")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                Text(seasonDateLabel(item.date, includeWeekday: false) + " · 伤病")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .contentShape(Rectangle())

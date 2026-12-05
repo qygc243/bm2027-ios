@@ -4,11 +4,18 @@ import SwiftUI
 @main
 @MainActor
 struct BM2027App: App {
+    @StateObject private var assetLibrary = AssetLibrary()
+
     var body: some Scene {
         WindowGroup {
-            Dashboard()
-                .preferredColorScheme(.dark)
-                .tint(Theme.mint)
+            NavigationStack {
+                Dashboard()
+                    .navigationTitle("更多")
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+            .environmentObject(assetLibrary)
+            .preferredColorScheme(.dark)
+            .tint(Theme.mint)
         }
     }
 }

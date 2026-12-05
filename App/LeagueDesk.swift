@@ -19,6 +19,7 @@ private enum RankingScope: String, CaseIterable {
 
 @MainActor
 struct LeagueDesk: View {
+    @EnvironmentObject private var assets: AssetLibrary
     let season: Season
     let team: Team
     @State private var section: LeagueSection = .rankings
@@ -141,11 +142,15 @@ struct LeagueDesk: View {
                 .frame(width: 22, alignment: .leading)
             if let rowTeam {
                 HStack(spacing: 5) {
-                    Text(rowTeam.code)
-                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(highlighted ? Theme.mint : Theme.muted)
-                        .frame(width: 25, height: 22)
-                        .background(highlighted ? Theme.green : Theme.tab, in: RoundedRectangle(cornerRadius: 6))
+                    if assets.teamLogo(rowTeam.id) != nil {
+                        TeamMark(team: rowTeam, size: 24, bare: true)
+                    } else {
+                        Text(rowTeam.code)
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(highlighted ? Theme.mint : Theme.muted)
+                            .frame(width: 25, height: 22)
+                            .background(highlighted ? Theme.green : Theme.tab, in: RoundedRectangle(cornerRadius: 6))
+                    }
                     Text(rowTeam.name)
                         .fontWeight(.semibold)
                         .lineLimit(1)

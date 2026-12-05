@@ -87,9 +87,7 @@ struct ResultDesk: View {
 
     private func standout(_ player: PlayerLine) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: "sparkle").font(.system(size: 18))
-                .foregroundStyle(Theme.mint).frame(width: 34, height: 34)
-                .background(Theme.active, in: RoundedRectangle(cornerRadius: 10))
+            PlayerCard(playerID: player.playerID, name: player.name, width: 64)
             VStack(alignment: .leading, spacing: 3) {
                 Text(player.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
                 Text("\(player.points) 分 · \(player.rebounds) 篮板 · \(player.assists) 助攻")
@@ -106,8 +104,9 @@ struct ResultDesk: View {
             statRow("球员", values: ["分钟", "得分", "篮板", "助攻", "投篮"], header: true)
             ForEach(box.players.filter { $0.minutes > 0 }) { player in
                 Divider().background(Theme.line)
-                statRow(player.name, values: [String(player.minutes), String(player.points), String(player.rebounds),
-                                              String(player.assists), "\(player.made)–\(player.attempted)"])
+                statRow(player.name, playerID: player.playerID,
+                        values: [String(player.minutes), String(player.points), String(player.rebounds),
+                                 String(player.assists), "\(player.made)–\(player.attempted)"])
             }
             Divider().background(Theme.line)
             statRow("全队合计", values: [String(box.minutes), String(box.points), String(box.rebounds),
@@ -116,9 +115,16 @@ struct ResultDesk: View {
         .padding(.horizontal, 10).padding(.vertical, 3).deskCard()
     }
 
-    private func statRow(_ name: String, values: [String], header: Bool = false, total: Bool = false) -> some View {
+    private func statRow(_ name: String, playerID: Int? = nil, values: [String],
+                         header: Bool = false, total: Bool = false) -> some View {
         HStack(spacing: 4) {
-            Text(name).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                if let playerID {
+                    PlayerThumb(playerID: playerID, name: name, width: 30, height: 36)
+                }
+                Text(name).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(values.indices, id: \.self) { i in
                 Text(values[i]).frame(width: i == 4 ? 39 : 28, alignment: .trailing)
                     .foregroundStyle(!header && i == 1 ? Theme.mint : header ? Theme.muted : Theme.ink)
@@ -127,7 +133,7 @@ struct ResultDesk: View {
         }
         .font(.system(size: header ? 10 : 11, weight: total ? .semibold : .regular))
         .foregroundStyle(header ? Theme.muted : Theme.ink)
-        .monospacedDigit().frame(minHeight: header ? 26 : 31)
+        .monospacedDigit().frame(minHeight: header ? 26 : playerID == nil ? 31 : 44)
     }
 }
 

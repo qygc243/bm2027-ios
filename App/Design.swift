@@ -125,24 +125,42 @@ struct DeskButton: View {
 }
 
 struct TeamMark: View {
+    @EnvironmentObject private var assets: AssetLibrary
     let team: Team
     var warm = false
     var size: CGFloat = 50
+    var bare = false
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.3)
-                .fill(warm ? Theme.warm : Theme.active)
-            RoundedRectangle(cornerRadius: size * 0.3)
-                .strokeBorder((warm ? Theme.gold : Theme.mint).opacity(0.23))
-            if team.code == "BOS" || team.code == "GSW" {
-                Image(systemName: team.code == "BOS" ? "suit.club" : "building.columns")
-                    .font(.system(size: size * 0.52, weight: .medium))
+        Group {
+            if bare {
+                if let image = assets.teamLogo(team.id) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(size * 0.1)
+                }
             } else {
-                Text(team.code).font(.system(size: size * 0.27, weight: .heavy, design: .monospaced))
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.3)
+                        .fill(warm ? Theme.warm : Theme.active)
+                    RoundedRectangle(cornerRadius: size * 0.3)
+                        .strokeBorder((warm ? Theme.gold : Theme.mint).opacity(0.23))
+                    if let image = assets.teamLogo(team.id) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(size * 0.1)
+                    } else if team.code == "BOS" || team.code == "GSW" {
+                        Image(systemName: team.code == "BOS" ? "suit.club" : "building.columns")
+                            .font(.system(size: size * 0.52, weight: .medium))
+                    } else {
+                        Text(team.code).font(.system(size: size * 0.27, weight: .heavy, design: .monospaced))
+                    }
+                }
+                .foregroundStyle(warm ? Theme.gold : Theme.mint)
             }
         }
-        .foregroundStyle(warm ? Theme.gold : Theme.mint)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
