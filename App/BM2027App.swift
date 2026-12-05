@@ -48,10 +48,15 @@ final class GameController: ObservableObject {
 
     func simulate(through day: Int) async {
         await perform("正在后台模拟并保存…") {
-            let updated = try await store.simulate(through: day)
-            season = updated
-            selectedResult = updated.userResults.last
-            desk = .result
+            let simulation = try await store.simulate(through: day)
+            season = simulation.season
+            if let result = simulation.result {
+                selectedResult = result
+                desk = .result
+            } else {
+                selectedResult = nil
+                desk = .schedule
+            }
         }
     }
 

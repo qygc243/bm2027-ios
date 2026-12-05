@@ -12,13 +12,15 @@ final class SeasonTests: XCTestCase {
         XCTAssertEqual(league.teams.count, 30)
         XCTAssertEqual(league.players.count, 1191)
         XCTAssertEqual(league.roster(1).first { $0.englishName == "Jaylen Brown" }?.rating, 90)
-        XCTAssertEqual(league.calendar.count, 82)
+        XCTAssertEqual(league.calendar.count, league.leagueCalendar.regularSeasonLastDay + 1)
+        XCTAssertEqual(league.calendar.count, league.lastDay + 1)
         let all = league.calendar.flatMap { $0 }
         XCTAssertEqual(Set(all.map(\.id)).count, 1_230)
         for team in league.teams {
+            XCTAssertEqual(all.filter { $0.includes(team.id) }.count, 82)
             XCTAssertEqual(all.filter { $0.homeID == team.id }.count, 41)
             XCTAssertEqual(all.filter { $0.awayID == team.id }.count, 41)
-            XCTAssertTrue(league.calendar.allSatisfy { $0.filter { $0.includes(team.id) }.count == 1 })
+            XCTAssertTrue(league.calendar.allSatisfy { $0.filter { $0.includes(team.id) }.count <= 1 })
             XCTAssertTrue(league.validRotation(league.rotation(team.id), for: team.id))
         }
     }
@@ -35,7 +37,8 @@ final class SeasonTests: XCTestCase {
         rotation[5] = RotationSlot(playerID: extra.id, position: extra.position,
                                    minutes: rotation[5].minutes, starter: false)
         try league.setRotation(rotation, for: 1)
-        let match = try league.simulate(through: 0)
+        let gameDay = try XCTUnwrap(league.nextGameDay(for: 1))
+        let match = try XCTUnwrap(league.simulate(through: gameDay))
         let user = match.home.teamID == 1 ? match.home : match.away
         XCTAssertTrue(user.players.contains { $0.playerID == extra.id })
     }
@@ -43,13 +46,14 @@ final class SeasonTests: XCTestCase {
     func testDeterministicResultsAndCorrectAccounting() throws {
         var first = try season()
         var second = try season()
-        try first.simulate(through: 3)
-        try second.simulate(through: 3)
+        _ = try first.simulate(through: 3)
+        _ = try second.simulate(through: 3)
         XCTAssertEqual(first.results, second.results)
         XCTAssertEqual(first.day, 4)
-        XCTAssertEqual(first.results.count, 60)
-        XCTAssertEqual(first.records.values.reduce(0) { $0 + $1.wins }, 60)
-        XCTAssertEqual(first.records.values.reduce(0) { $0 + $1.losses }, 60)
+        let gamesThroughDayThree = first.calendar.prefix(4).reduce(0) { $0 + $1.count }
+        XCTAssertEqual(first.results.count, gamesThroughDayThree)
+        XCTAssertEqual(first.records.values.reduce(0) { $0 + $1.wins }, gamesThroughDayThree)
+        XCTAssertEqual(first.records.values.reduce(0) { $0 + $1.losses }, gamesThroughDayThree)
         for result in first.results {
             XCTAssertNotEqual(result.home.points, result.away.points)
             for side in [result.home, result.away] {
@@ -62,17 +66,37 @@ final class SeasonTests: XCTestCase {
 
     func testSimulateSeasonAndStandings() throws {
         var league = try season()
-        let result = try league.simulate(through: 81)
-        XCTAssertEqual(result.fixture.day, 81)
+        let lastDay = league.lastDay
+        let result = try league.simulate(through: lastDay)
         XCTAssertEqual(league.results.count, 1_230)
         XCTAssertNil(league.nextFixture)
         XCTAssertEqual(league.userResults.count, 82)
+        XCTAssertEqual(result, league.userResults.last)
+        XCTAssertTrue(league.records.values.allSatisfy { $0.wins + $0.losses == 82 })
+        XCTAssertEqual(league.records.values.reduce(0) { $0 + $1.wins }, 1_230)
         for conference: Conference in [.east, .west] {
             let rates = league.standings(conference).map(\.winRate)
             XCTAssertEqual(rates.count, 15)
             XCTAssertEqual(rates, rates.sorted(by: >))
         }
-        XCTAssertThrowsError(try league.simulate(through: 82))
+        XCTAssertThrowsError(try league.simulate(through: lastDay + 1))
+    }
+
+    func testUserScheduleSkipsEmptyDaysAndSimulationReturnsNil() throws {
+        var league = try season()
+        let teamDays = league.calendar.enumerated().compactMap { day, games in
+            games.contains { $0.includes(league.userTeamID) } ? day : nil
+        }
+        let gap = try XCTUnwrap(zip(teamDays, teamDays.dropFirst()).first { $0.1 - $0.0 > 1 })
+        XCTAssertEqual(league.nextGameDay(for: league.userTeamID), teamDays.first)
+        XCTAssertEqual(league.gameDay(ofNext: 1, for: league.userTeamID), teamDays.first)
+        XCTAssertNil(league.gameDay(ofNext: 0, for: league.userTeamID))
+        XCTAssertEqual(league.upcoming(limit: 1).first?.day, teamDays.first)
+        _ = try league.simulate(through: gap.0)
+        let noGameResult = try league.simulate(through: gap.1 - 1)
+        XCTAssertNil(noGameResult)
+        XCTAssertEqual(league.day, gap.1)
+        XCTAssertEqual(try league.simulate(through: gap.1)?.fixture.day, gap.1)
     }
 
     func testTradeChecksBothSidesAndAppliesAcceptedOffer() throws {
@@ -108,11 +132,11 @@ final class SeasonTests: XCTestCase {
         let newStore = GameStore(url: url)
         let loaded = try await newStore.load()
         XCTAssertEqual(loaded.day, 3)
-        XCTAssertEqual(loaded.results, played.results)
+        XCTAssertEqual(loaded.results, played.season.results)
         let continued = try await newStore.simulate(through: 3)
         var reference = try season()
-        try reference.simulate(through: 3)
-        XCTAssertEqual(continued.results, reference.results)
+        _ = try reference.simulate(through: 3)
+        XCTAssertEqual(continued.season.results, reference.results)
     }
 
     func testBadSaveIsNotOverwritten() async throws {
