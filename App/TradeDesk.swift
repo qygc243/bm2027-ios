@@ -113,7 +113,7 @@ struct TradeDesk: View {
     private var deadlineSubtitle: String {
         let deadline = season.leagueCalendar.tradeDeadlineDay
         guard season.day <= deadline else { return "交易截止日已过" }
-        return "交易截止日 2/4 · 还有 \(deadline - season.day) 天"
+        return "交易截止日 " + fixtureDate(season.leagueCalendar.date(of: deadline)) + " · 还有 \(deadline - season.day) 天"
     }
 
     private var sectionPicker: some View {
