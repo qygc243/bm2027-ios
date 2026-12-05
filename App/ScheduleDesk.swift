@@ -13,19 +13,20 @@ struct ScheduleDesk: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
-                       subtitle: "2026–27 常规赛 · " + (season.nextFixture == nil ? "已结束" : fixtureDate(season.currentDate)),
-                       control: "赛季", icon: "calendar") { showCalendar = true }
+                       subtitle: "2026–27 常规赛 · " + seasonDateLabel(season.currentDate),
+                       control: "赛季日历", icon: "calendar") { showCalendar = true }
             if let next = season.nextFixture, let opponent = season.team(next.opponent(of: team.id)) {
                 matchup(next: next, opponent: opponent)
-                HStack(spacing: 8) {
-                    DeskButton("模拟下一场", icon: "play.fill", primary: true) {
-                        if let gameDay = season.nextGameDay(for: team.id) {
-                            Task { await game.simulate(through: gameDay) }
-                        }
+                DeskButton("模拟下一场", icon: "play.fill", primary: true) {
+                    if let gameDay = season.nextGameDay(for: team.id) {
+                        Task { await game.simulate(through: gameDay) }
                     }
-                    DeskButton("模拟到…", icon: "forward.end") { pickingDay = true }
                 }
                 .disabled(game.busy)
+                advanceControls
+                if let milestone = season.nextMilestone {
+                    milestoneCard(milestone)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Badge(title: "82 场全部完成")
@@ -54,16 +55,6 @@ struct ScheduleDesk: View {
             }
             .padding(.horizontal, 11).deskCard()
         }
-        .confirmationDialog("模拟到指定比赛日", isPresented: $pickingDay, titleVisibility: .visible) {
-            if season.day <= season.lastDay {
-                Button("接下来 7 场") { advance(games: 7) }
-                Button("接下来 15 场") { advance(games: 15) }
-                Button("常规赛结束") { Task { await game.simulate(through: season.lastDay) } }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("模拟联赛完整赛程，结束后一次保存。")
-        }
         .sheet(isPresented: $showStandings) {
             NavigationStack {
                 ScrollView { standings(full: true).padding(16) }
@@ -73,38 +64,97 @@ struct ScheduleDesk: View {
             }
         }
         .sheet(isPresented: $showCalendar) {
-            NavigationStack {
-                List {
-                    if !season.userResults.isEmpty {
-                        Section("已结束") {
-                            ForEach(season.userResults.reversed()) { result in
-                                Button {
-                                    game.selectedResult = result
-                                    showCalendar = false
-                                    game.desk = .result
-                                } label: {
-                                    HStack {
-                                        fixtureRow(result.fixture)
-                                        Text("\(result.home.points) : \(result.away.points)").monospacedDigit()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Section("待比赛") {
-                        ForEach(season.upcoming(limit: season.calendar.count)) { fixtureRow($0) }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .navigationTitle("赛季日历")
-                .toolbar { Button("完成") { showCalendar = false } }
+            SeasonCalendarSheet(season: season, teamID: team.id, game: game)
+        }
+        .sheet(isPresented: $pickingDay) {
+            AdvancePickerSheet(season: season, teamID: team.id) { target, label in
+                Task { await game.advance(through: target, label: label) }
             }
         }
     }
 
-    private func advance(games: Int) {
-        let targetDay = season.gameDay(ofNext: games, for: team.id) ?? season.lastDay
-        Task { await game.simulate(through: targetDay) }
+    private var advanceControls: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        return VStack(spacing: 8) {
+            LazyVGrid(columns: columns, spacing: 8) {
+                quickAdvanceButton(title: "一天", span: .day)
+                quickAdvanceButton(title: "一周", span: .week)
+                quickAdvanceButton(title: "一月", span: .month)
+                Button {
+                    pickingDay = true
+                } label: {
+                    quickAdvanceTile(title: "模拟到…", subtitle: "在日历上选", highlighted: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(game.busy || season.day > season.lastDay)
+            }
+        }
+        .disabled(game.busy)
+    }
+
+    private func quickAdvanceButton(title: String, span: AdvanceSpan) -> some View {
+        let target = season.targetDay(for: span)
+        return Button {
+            guard let target else { return }
+            Task { await game.advance(through: target, label: title) }
+        } label: {
+            quickAdvanceTile(title: title, subtitle: target.map { "到 " + seasonShortDateLabel(day: $0, in: season) } ?? "已结束")
+        }
+        .buttonStyle(.plain)
+        .disabled(game.busy || target == nil)
+    }
+
+    private func quickAdvanceTile(title: String, subtitle: String, highlighted: Bool = false) -> some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(highlighted ? Theme.mint : Theme.ink)
+            Text(subtitle)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, minHeight: 58)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13)
+                .strokeBorder(highlighted ? Theme.mint.opacity(0.45) : Theme.line)
+        }
+    }
+
+    private func milestoneCard(_ milestone: SeasonMilestone) -> some View {
+        let remaining = max(0, milestone.day - season.day)
+        return Button {
+            Task { await game.advance(through: milestone.day, label: milestone.title) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.gold)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.warm, in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("下一个节点：\(milestone.title)")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text("\(seasonDateLabel(day: milestone.day, in: season)) · \(remaining == 0 ? "就是今天" : "还有 \(remaining) 天")")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 4)
+                Badge(title: "直达", warm: true)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LinearGradient(colors: [Theme.green, Theme.panel],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 19))
+            .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.mint.opacity(0.17)) }
+        }
+        .buttonStyle(.plain)
+        .disabled(game.busy)
     }
 
     private var recentForm: String {

@@ -31,6 +31,19 @@ public actor GameStore {
         }
     }
 
+    public func simulateNextDay() throws -> DayReport {
+        var season = try load()
+        let report = try season.simulateNextDay()
+        current = season
+        return report
+    }
+
+    public func save() throws -> Season {
+        let season = try load()
+        try persist(season)
+        return season
+    }
+
     public func simulate(through day: Int) throws -> (season: Season, result: GameResult?) {
         var season = try load()
         let result = try season.simulate(through: day)

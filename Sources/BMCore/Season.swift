@@ -1,5 +1,35 @@
 import Foundation
 
+public struct DayReport: Sendable {
+    public let day: Int
+    public let date: Date
+    public let results: [GameResult]
+    public let userResult: GameResult?
+    public let userInjuries: [InjuryRecord]
+    public let userRecord: TeamRecord
+    public let conferenceRank: Int
+}
+
+public enum AdvanceSpan: Sendable {
+    case day
+    case week
+    case month
+}
+
+public struct SeasonMilestone: Identifiable, Equatable, Sendable {
+    public enum Kind: Sendable, Equatable {
+        case tradeDeadline
+        case allStarBreak
+        case regularSeasonEnd
+    }
+
+    public let kind: Kind
+    public let day: Int
+    public let title: String
+
+    public var id: Kind { kind }
+}
+
 public struct Season: Codable, Sendable {
     public let teams: [Team]
     public private(set) var players: [Player]
@@ -51,6 +81,16 @@ public struct Season: Codable, Sendable {
     public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
     public var currentDate: Date { leagueCalendar.date(of: min(day, lastDay)) }
     public var lastDay: Int { calendar.count - 1 }
+    public var milestones: [SeasonMilestone] {
+        [
+            SeasonMilestone(kind: .tradeDeadline, day: leagueCalendar.tradeDeadlineDay, title: "交易截止日"),
+            SeasonMilestone(kind: .allStarBreak, day: leagueCalendar.allStarBreak.lowerBound - 1, title: "全明星前"),
+            SeasonMilestone(kind: .regularSeasonEnd, day: leagueDayEnd, title: "常规赛结束")
+        ]
+    }
+    public var nextMilestone: SeasonMilestone? { milestones.first { $0.day >= day } }
+
+    private var leagueDayEnd: Int { leagueCalendar.regularSeasonLastDay }
 
     public func team(_ id: Int) -> Team? { teams.first { $0.id == id } }
     public func roster(_ id: Int) -> [Player] {
@@ -75,6 +115,30 @@ public struct Season: Codable, Sendable {
         return nil
     }
     public func rotation(_ id: Int) -> [RotationSlot] { rotations[id] ?? [] }
+
+    public func targetDay(for span: AdvanceSpan) -> Int? {
+        guard day <= lastDay else { return nil }
+        let target: Int
+        switch span {
+        case .day:
+            target = day
+        case .week:
+            target = day + 6
+        case .month:
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0)!
+            let currentDate = leagueCalendar.date(of: day)
+            let nextMonth = utc.date(byAdding: .month, value: 1, to: currentDate) ?? currentDate
+            let monthEnd = utc.date(byAdding: .day, value: -1, to: nextMonth) ?? currentDate
+            target = leagueCalendar.day(of: monthEnd)
+        }
+        return min(lastDay, max(day, target))
+    }
+
+    public func conferenceRank(of teamID: Int) -> Int {
+        guard let conference = team(teamID)?.conference else { return 0 }
+        return (standings(conference).firstIndex { $0.teamID == teamID } ?? -1) + 1
+    }
 
     public mutating func setInjuriesEnabled(_ enabled: Bool) {
         injuriesEnabled = enabled
@@ -152,27 +216,45 @@ public struct Season: Codable, Sendable {
         var userResult: GameResult?
         let finalDay = min(targetDay, lastDay)
         while day <= finalDay {
-            rebuildAIRotations()
-            let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
-            var dayResults: [GameResult] = []
-            for fixture in calendar[day] {
-                let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
-                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
-                }
-                let away = effectiveRotation(for: fixture.awayID).compactMap { slot in
-                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
-                }
-                let result = MatchEngine.play(fixture, home: home, away: away, random: &random)
-                results.append(result)
-                dayResults.append(result)
-                if fixture.includes(userTeamID) { userResult = result }
-                record(result.home, opponent: result.away)
-                record(result.away, opponent: result.home)
-            }
-            processConditions(afterDay: day, results: dayResults)
-            day += 1
+            let report = try simulateNextDay()
+            if let result = report.userResult { userResult = result }
         }
         return userResult
+    }
+
+    public mutating func simulateNextDay() throws -> DayReport {
+        guard day <= lastDay else { throw GameError.seasonFinished }
+        let simulatedDay = day
+        let previousInjuryCount = injuryLog.count
+        rebuildAIRotations()
+        let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
+        var dayResults: [GameResult] = []
+        for fixture in calendar[day] {
+            let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
+                indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+            }
+            let away = effectiveRotation(for: fixture.awayID).compactMap { slot in
+                indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+            }
+            let result = MatchEngine.play(fixture, home: home, away: away, random: &random)
+            results.append(result)
+            dayResults.append(result)
+            record(result.home, opponent: result.away)
+            record(result.away, opponent: result.home)
+        }
+        processConditions(afterDay: simulatedDay, results: dayResults)
+        let userInjuries = injuryLog.dropFirst(previousInjuryCount).filter { $0.teamID == userTeamID }
+        let report = DayReport(
+            day: simulatedDay,
+            date: leagueCalendar.date(of: simulatedDay),
+            results: dayResults,
+            userResult: dayResults.first { $0.fixture.includes(userTeamID) },
+            userInjuries: Array(userInjuries),
+            userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
+            conferenceRank: conferenceRank(of: userTeamID)
+        )
+        day += 1
+        return report
     }
 
     static func applyLongInjury(days: Int, to player: inout Player, random: inout GameRandom) {

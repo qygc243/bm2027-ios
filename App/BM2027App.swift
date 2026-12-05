@@ -26,14 +26,44 @@ enum Desk: String, CaseIterable {
     }
 }
 
+struct AdvanceProgress {
+    let targetDay: Int
+    let targetLabel: String
+    let startDay: Int
+    var date: Date
+    var completed: Int
+    var total: Int
+    var wins: Int
+    var losses: Int
+    var rank: Int
+    var cancelling = false
+}
+
+struct AdvanceSummary: Identifiable {
+    let id = UUID()
+    let startDate: Date
+    let endDate: Date
+    let days: Int
+    let stopInjury: InjuryRecord?
+    let cancelled: Bool
+    let wins: Int
+    let losses: Int
+    let rankBefore: Int
+    let rankAfter: Int
+    let injuries: [InjuryRecord]
+    let recent: [GameResult]
+}
+
 @MainActor
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
     @Published private(set) var busy = false
     @Published private(set) var status = ""
+    @Published private(set) var progress: AdvanceProgress?
     @Published var message: String?
     @Published var desk: Desk = .schedule
     @Published var selectedResult: GameResult?
+    @Published var summary: AdvanceSummary?
 
     private let store = GameStore(url: URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
@@ -58,6 +88,89 @@ final class GameController: ObservableObject {
                 desk = .schedule
             }
         }
+    }
+
+    func advance(through targetDay: Int, label: String) async {
+        guard !busy, let startingSeason = season, startingSeason.day <= startingSeason.lastDay else { return }
+        let startDay = startingSeason.day
+        let target = min(startingSeason.lastDay, max(startDay, targetDay))
+        let total = target - startDay + 1
+        let rankBefore = startingSeason.conferenceRank(of: startingSeason.userTeamID)
+        let stopOnInjury = UserDefaults.standard.object(forKey: "stopOnUserInjury") as? Bool ?? true
+        progress = AdvanceProgress(
+            targetDay: target,
+            targetLabel: label,
+            startDay: startDay,
+            date: startingSeason.currentDate,
+            completed: 0,
+            total: total,
+            wins: 0,
+            losses: 0,
+            rank: rankBefore
+        )
+        busy = true
+        status = "正在模拟并保存…"
+        var reports: [DayReport] = []
+        var stopInjury: InjuryRecord?
+        var cancelled = false
+        defer { busy = false }
+
+        do {
+            while reports.count < total {
+                if progress?.cancelling == true {
+                    cancelled = true
+                    break
+                }
+                let report = try await store.simulateNextDay()
+                reports.append(report)
+                if let result = report.userResult {
+                    if result.winnerID == startingSeason.userTeamID {
+                        progress?.wins += 1
+                    } else {
+                        progress?.losses += 1
+                    }
+                }
+                progress?.date = report.date
+                progress?.completed = reports.count
+                progress?.rank = report.conferenceRank
+                if stopOnInjury, let injury = report.userInjuries.first {
+                    stopInjury = injury
+                    break
+                }
+            }
+            let updatedSeason = try await store.save()
+            season = updatedSeason
+            desk = .schedule
+            let endingDay = reports.last?.day ?? startDay
+            let endingDate = reports.last?.date ?? startingSeason.currentDate
+            let recent = updatedSeason.userResults.filter {
+                $0.fixture.day >= startDay && $0.fixture.day <= endingDay
+            }.sorted { $0.fixture.day < $1.fixture.day }
+            summary = AdvanceSummary(
+                startDate: startingSeason.leagueCalendar.date(of: startDay),
+                endDate: endingDate,
+                days: reports.count,
+                stopInjury: stopInjury,
+                cancelled: cancelled,
+                wins: reports.compactMap(\.userResult).filter { $0.winnerID == startingSeason.userTeamID }.count,
+                losses: reports.compactMap(\.userResult).filter { $0.winnerID != startingSeason.userTeamID }.count,
+                rankBefore: rankBefore,
+                rankAfter: updatedSeason.conferenceRank(of: startingSeason.userTeamID),
+                injuries: reports.flatMap(\.userInjuries),
+                recent: Array(recent.suffix(2).reversed())
+            )
+            progress = nil
+        } catch {
+            progress = nil
+            if let updatedSeason = try? await store.load() {
+                season = updatedSeason
+            }
+            message = error.localizedDescription
+        }
+    }
+
+    func cancelAdvance() {
+        progress?.cancelling = true
     }
 
     func saveRotation(_ slots: [RotationSlot]) async {
@@ -109,8 +222,15 @@ struct Dashboard: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
                 .scrollIndicators(.hidden)
+                .overlay {
+                    if let progress = game.progress {
+                        AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                    }
+                }
                 .overlay(alignment: .top) {
-                    if game.busy { loadingPill.padding(.top, 2).allowsHitTesting(false) }
+                    if game.busy && game.progress == nil {
+                        loadingPill.padding(.top, 2).allowsHitTesting(false)
+                    }
                 }
             } else {
                 VStack(spacing: 16) {
@@ -133,6 +253,11 @@ struct Dashboard: View {
             Button("确定", role: .cancel) { game.message = nil }
         } message: {
             Text(game.message ?? "")
+        }
+        .sheet(item: $game.summary) { summary in
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                AdvanceSummarySheet(summary: summary, season: season, team: team, game: game)
+            }
         }
     }
 
@@ -171,5 +296,82 @@ struct Dashboard: View {
         .padding(.vertical, 4)
         .background(Theme.tab)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+    }
+}
+
+private struct AdvanceProgressOverlay: View {
+    let progress: AdvanceProgress
+    let season: Season
+    let team: Team
+    @ObservedObject var game: GameController
+
+    private var percent: Int {
+        guard progress.total > 0 else { return 0 }
+        return progress.completed * 100 / progress.total
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.58).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("SIMULATING / 模拟中")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.mint)
+                Text(seasonDateLabel(progress.date))
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Text("目标：\(progress.targetLabel) \(seasonDateLabel(day: progress.targetDay, in: season, includeWeekday: false))")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
+                    .tint(Theme.mint)
+                    .padding(.top, 3)
+                HStack {
+                    Text("第 \(progress.completed) / \(progress.total) 天")
+                    Spacer()
+                    Text("\(percent)%")
+                }
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.muted)
+                HStack(spacing: 8) {
+                    progressStat(title: "本段战绩", value: "\(progress.wins) 胜 \(progress.losses) 负")
+                    progressStat(title: team.conference == .east ? "东部排名" : "西部排名",
+                                 value: "第 \(progress.rank)")
+                }
+                Button {
+                    game.cancelAdvance()
+                } label: {
+                    Text(progress.cancelling ? "正在停下…" : "取消（今天打完后停下）")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
+                        .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.line) }
+                }
+                .buttonStyle(.plain)
+                .disabled(progress.cancelling)
+                .padding(.top, 3)
+            }
+            .padding(20)
+            .background(Color(red: 20/255, green: 26/255, blue: 28/255),
+                        in: RoundedRectangle(cornerRadius: 22))
+            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.line) }
+            .padding(.horizontal, 24)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {}
+    }
+
+    private func progressStat(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+            Text(value).font(.system(size: 18, weight: .bold)).monospacedDigit().foregroundStyle(Theme.ink)
+        }
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+        .padding(.horizontal, 11)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
     }
 }

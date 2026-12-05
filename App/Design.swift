@@ -10,6 +10,7 @@ enum Theme {
     static let muted = Color(red: 154/255, green: 168/255, blue: 170/255)
     static let mint = Color(red: 173/255, green: 244/255, blue: 195/255)
     static let gold = Color(red: 237/255, green: 194/255, blue: 133/255)
+    static let loss = Color(red: 240/255, green: 120/255, blue: 110/255)
     static let active = Color(red: 42/255, green: 68/255, blue: 56/255)
     static let warm = Color(red: 60/255, green: 53/255, blue: 42/255)
     static let green = Color(red: 34/255, green: 61/255, blue: 51/255)
