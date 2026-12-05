@@ -34,7 +34,7 @@ struct TeamDesk: View {
             sectionPicker
             switch game.teamSection {
             case .overview:
-                TeamOverview(season: season, team: team)
+                TeamOverview(season: season, team: team, game: game)
             case .lineup:
                 RotationDesk(season: season, team: team, game: game)
             case .coach, .training:
@@ -86,6 +86,7 @@ private struct TeamOverview: View {
     @EnvironmentObject private var assets: AssetLibrary
     let season: Season
     let team: Team
+    @ObservedObject var game: GameController
 
     private var record: TeamRecord? { season.records[team.id] }
     private var games: Int { (record?.wins ?? 0) + (record?.losses ?? 0) }
@@ -126,21 +127,63 @@ private struct TeamOverview: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.muted)
             } else {
-                HStack(spacing: 4) {
-                    ForEach(Array(recent.enumerated()), id: \.offset) { _, result in
-                        let won = result.winnerID == team.id
-                        Text(won ? "胜" : "负")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(won ? Theme.mint : Theme.loss)
-                            .frame(width: 22, height: 22)
-                            .background(won ? Theme.active : Color(red: 61/255, green: 38/255, blue: 36/255),
-                                        in: RoundedRectangle(cornerRadius: 6))
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                    ForEach(recent) { result in
+                        recentTile(result)
                     }
                 }
+                Text("左上最早 · 右下最近 · 点一场看比赛详情")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.top, 1)
             }
         }
         .padding(12)
         .deskCard()
+    }
+
+    private func recentTile(_ result: GameResult) -> some View {
+        let won = result.winnerID == team.id
+        let userBox = result.home.teamID == team.id ? result.home : result.away
+        let opponentBox = result.home.teamID == team.id ? result.away : result.home
+        let opponent = season.team(result.fixture.opponent(of: team.id))
+        let resultLabel = won ? "胜" : "负"
+        let resultColor = won ? Theme.mint : Theme.loss
+
+        return Button {
+            game.selectedResult = result
+        } label: {
+            VStack(spacing: 3) {
+                Text(resultLabel)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(resultColor)
+                if let opponent, assets.teamLogo(opponent.id) != nil {
+                    TeamMark(team: opponent, size: 26, bare: true)
+                } else {
+                    Text(opponent?.code ?? "—")
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(height: 26)
+                }
+                Text("\(userBox.points):\(opponentBox.points)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(resultColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(Theme.tab, in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(Theme.line, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(opponent?.name ?? "球队")，\(resultLabel)，\(userBox.points)比\(opponentBox.points)")
     }
 
     private var efficiencyCard: some View {

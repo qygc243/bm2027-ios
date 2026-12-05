@@ -9,6 +9,7 @@ struct AssetPackView: View {
     @State private var selectedCategories: Set<AssetCategory> = [.players, .coaches, .logos]
     @State private var confirmingRemoval = false
     @State private var localError: String?
+    @State private var isUpToDate = false
 
     private let logoEras = ["nba-1984", "nba-1996", "nba-2003", "nba-2008", "nba-2018", "nba-2023"]
 
@@ -31,6 +32,12 @@ struct AssetPackView: View {
                         .deskCard()
                 }
                 primaryAction
+                if isUpToDate {
+                    Text("已是最新")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity)
+                }
                 if assets.state != nil {
                     Button(role: .destructive) {
                         confirmingRemoval = true
@@ -83,7 +90,7 @@ struct AssetPackView: View {
         }
         .onAppear {
             if assets.hasToken && assets.remoteSummary == nil {
-                Task { await assets.checkRemote(categories: selectedCategories) }
+                Task { _ = await checkRemoteAndShowStatus() }
             }
         }
     }
@@ -150,11 +157,6 @@ struct AssetPackView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.mint)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            } else if assets.hasToken, let maskedToken = assets.maskedToken {
-                Text(maskedToken)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .padding(12)
@@ -251,7 +253,7 @@ struct AssetPackView: View {
                 selectedCategories.insert(category)
             }
             if assets.hasToken {
-                Task { await assets.checkRemote(categories: selectedCategories) }
+                Task { _ = await checkRemoteAndShowStatus() }
             }
         } label: {
             HStack(spacing: 9) {
@@ -295,7 +297,7 @@ struct AssetPackView: View {
             try assets.saveToken(tokenInput)
             tokenInput = ""
             localError = nil
-            Task { await assets.checkRemote(categories: selectedCategories) }
+            Task { _ = await checkRemoteAndShowStatus() }
         } catch {
             localError = "无法将令牌保存到钥匙串"
         }
@@ -312,14 +314,22 @@ struct AssetPackView: View {
             }
         }
         Task {
-            await assets.checkRemote(categories: selectedCategories)
-            guard let summary = assets.remoteSummary else { return }
+            guard let summary = await checkRemoteAndShowStatus() else { return }
             if summary.updateAvailable {
+                isUpToDate = false
                 assets.sync(categories: selectedCategories)
-            } else {
-                await assets.checkRemote(categories: selectedCategories)
             }
         }
+    }
+
+    private func checkRemoteAndShowStatus() async -> RemoteSummary? {
+        isUpToDate = false
+        await assets.checkRemote(categories: selectedCategories)
+        guard assets.errorMessage == nil, let summary = assets.remoteSummary else { return nil }
+        isUpToDate = assets.state?.manifestVersion == summary.manifest.version
+            && summary.plan.toDownload.isEmpty
+            && summary.plan.toDelete.isEmpty
+        return summary
     }
 
     private func megabytes(_ bytes: Int) -> String {
