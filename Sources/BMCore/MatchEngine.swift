@@ -58,7 +58,7 @@ enum MatchEngine {
                 let player = participant.player
                 let skill = (0.45 * Double(player.rating) + 0.35 * Double(player.offense)
                     + 0.1 * Double(player.insideTendency) + 0.1 * Double(player.outsideTendency)) / 75
-                return Double(participant.slot.minutes) * pow(max(0.1, skill), 4.0)
+                return Double(participant.slot.minutes) * pow(max(0.1, skill), 4.15)
             }
             rebounding = Self.selectionWeights(roster, stat: .rebounding, exponent: 2.5)
             passing = Self.selectionWeights(roster, stat: .passing, exponent: 4.5)
@@ -89,7 +89,7 @@ enum MatchEngine {
             } / totalMinutes
             var forms: [Double] = []
             for _ in roster {
-                forms.append(Self.drawForm(random: &random, standardDeviation: 0.04))
+                forms.append(Self.drawForm(random: &random, standardDeviation: 0.0325))
             }
             playerForms = forms
             shootingForm = Self.drawForm(random: &random, standardDeviation: 0.015)
@@ -286,7 +286,7 @@ enum MatchEngine {
             bounds = 0.22...0.48
         }
         let matchup = (offense.offenseStrength - defense.defenseStrength) * 0.0012
-            + (offense.ratingStrength - defense.ratingStrength) * 0.0038
+            + (offense.ratingStrength - defense.ratingStrength) * 0.0036
         let homeEdge = offense.isHome ? 0.006 : 0
         let form = 0.75 * offense.playerForms[shooter] + offense.shootingForm
         return min(bounds.upperBound, max(bounds.lowerBound, base + (skill - 75) * 0.0032

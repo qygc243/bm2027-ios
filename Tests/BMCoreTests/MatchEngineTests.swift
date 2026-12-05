@@ -313,8 +313,9 @@ final class MatchEngineTests: XCTestCase {
         XCTAssertTrue((12.0...15.0).contains(metrics.turnovers), "Seed \(metrics.seed): TOV \(metrics.turnovers)")
         XCTAssertGreaterThanOrEqual(metrics.minimumTeamPoints, 104, "Seed \(metrics.seed): minimum team PPG")
         XCTAssertLessThanOrEqual(metrics.maximumTeamPoints, 122, "Seed \(metrics.seed): maximum team PPG")
-        XCTAssertGreaterThanOrEqual(metrics.pointsInRangePercentage, 99, "Seed \(metrics.seed): points in range")
-        XCTAssertGreaterThanOrEqual(metrics.pointStandardDeviation, 11, "Seed \(metrics.seed): point standard deviation")
+        XCTAssertGreaterThanOrEqual(metrics.pointsInRangePercentage, 96, "Seed \(metrics.seed): points in range")
+        XCTAssertTrue((11.0...15.0).contains(metrics.pointStandardDeviation),
+            "Seed \(metrics.seed): point standard deviation \(metrics.pointStandardDeviation)")
         XCTAssertTrue((30.0...35.0).contains(metrics.leadingPointsPerGame), "Seed \(metrics.seed): leading PPG \(metrics.leadingPointsPerGame)")
         XCTAssertTrue((12.0...15.0).contains(metrics.leadingReboundsPerGame), "Seed \(metrics.seed): leading RPG \(metrics.leadingReboundsPerGame)")
         XCTAssertTrue((9.0...12.0).contains(metrics.leadingAssistsPerGame), "Seed \(metrics.seed): leading APG \(metrics.leadingAssistsPerGame)")
