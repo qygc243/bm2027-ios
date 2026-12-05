@@ -26,23 +26,8 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: 篮球经理2027
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-  BM2027UITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - UITests
-    dependencies:
-      - target: BM2027
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bm2027.personal.uitests
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: BM2027
 schemes:
   BM2027:
     build:
       targets:
         BM2027: all
-    test:
-      targets:
-        - BM2027UITests

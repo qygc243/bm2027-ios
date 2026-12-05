@@ -1,7 +1,4 @@
 import BMCore
-#if DEBUG
-import OSLog
-#endif
 import SwiftUI
 
 @main
@@ -51,16 +48,7 @@ final class GameController: ObservableObject {
 
     func simulate(through day: Int) async {
         await perform("正在后台模拟并保存…") {
-            #if DEBUG
-            let startDay = season?.day ?? 0
-            let startTime = ProcessInfo.processInfo.systemUptime
-            #endif
             let updated = try await store.simulate(through: day)
-            #if DEBUG
-            let milliseconds = (ProcessInfo.processInfo.systemUptime - startTime) * 1_000
-            Logger(subsystem: "com.bm2027.personal", category: "simulation")
-                .notice("Simulation + save: \(updated.day - startDay, privacy: .public) game days, \(milliseconds, format: .fixed(precision: 2), privacy: .public) ms")
-            #endif
             season = updated
             selectedResult = updated.userResults.last
             desk = .result
