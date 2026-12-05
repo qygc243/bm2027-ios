@@ -3,6 +3,7 @@ import Foundation
 public struct Season: Codable, Sendable {
     public let teams: [Team]
     public private(set) var players: [Player]
+    public let coaches: [Coach]
     public let userTeamID: Int
     public let calendar: [[Fixture]]
     public private(set) var day = 0
@@ -14,25 +15,40 @@ public struct Season: Codable, Sendable {
     public init(roster: Roster, userTeamID: Int = 1, seed: UInt64 = 2027) throws {
         let ids = Set(roster.teams.map(\.id))
         let squads = Dictionary(grouping: roster.players, by: \.teamID)
+        let teamCoaches = Dictionary(grouping: roster.coaches.filter { $0.teamID != 0 }, by: \.teamID)
         guard ids.count == 30, roster.teams.count == 30, ids.contains(userTeamID),
               Set(roster.players.map(\.id)).count == roster.players.count,
-              ids.allSatisfy({ (squads[$0]?.count ?? 0) >= 5 }) else {
+              roster.players.allSatisfy({ $0.teamID == 0 || ids.contains($0.teamID) }),
+              roster.coaches.allSatisfy({ $0.teamID == 0 || ids.contains($0.teamID) }),
+              ids.allSatisfy({ (squads[$0]?.count ?? 0) >= 5 }),
+              ids.allSatisfy({ teamCoaches[$0]?.count == 1 }) else {
             throw GameError.rosterUnavailable
         }
         teams = roster.teams
         players = roster.players
+        coaches = roster.coaches
         self.userTeamID = userTeamID
         calendar = Self.makeCalendar(teamIDs: roster.teams.map(\.id).sorted())
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
-        rotations = squads.mapValues(Self.autoRotation)
+        rotations = Dictionary(uniqueKeysWithValues: roster.teams.map {
+            ($0.id, Self.autoRotation(for: squads[$0.id, default: []]))
+        })
         random = GameRandom(state: seed)
     }
 
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
+    public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
 
     public func team(_ id: Int) -> Team? { teams.first { $0.id == id } }
-    public func roster(_ id: Int) -> [Player] { players.filter { $0.teamID == id } }
+    public func roster(_ id: Int) -> [Player] {
+        guard team(id) != nil else { return [] }
+        return players.filter { $0.teamID == id }
+    }
+    public func coach(of teamID: Int) -> Coach? {
+        guard team(teamID) != nil else { return nil }
+        return coaches.first { $0.teamID == teamID }
+    }
     public func rotation(_ id: Int) -> [RotationSlot] { rotations[id] ?? [] }
 
     public func upcoming(limit: Int) -> [Fixture] {
