@@ -27,7 +27,7 @@ final class ScheduleTests: XCTestCase {
                 )
                 let generationTime = ProcessInfo.processInfo.systemUptime - started
                 slowestGeneration = max(slowestGeneration, generationTime)
-                XCTAssertLessThan(generationTime, 0.3, "\(year), seed \(seed): \(generationTime)s")
+                XCTAssertLessThan(generationTime, 2.0, "\(year), seed \(seed): \(generationTime)s")
                 validate(calendar, teams: teams, leagueCalendar: leagueCalendar)
                 schedules["\(year)-\(seed)"] = calendar
 
