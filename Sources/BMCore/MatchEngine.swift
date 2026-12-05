@@ -56,8 +56,11 @@ enum MatchEngine {
             let totalMinutes = Double(max(1, roster.reduce(0) { $0 + $1.slot.minutes }))
             usage = roster.map { participant in
                 let player = participant.player
-                let skill = (0.45 * Double(player.rating) + 0.35 * Double(player.offense)
-                    + 0.1 * Double(player.insideTendency) + 0.1 * Double(player.outsideTendency)) / 75
+                let ratingAndOffense: Double = 0.45 * Double(player.rating) + 0.35 * Double(player.offense)
+                let insideTendency: Double = 0.1 * Double(player.insideTendency)
+                let outsideTendency: Double = 0.1 * Double(player.outsideTendency)
+                let skillBeforeOutside: Double = ratingAndOffense + insideTendency
+                let skill: Double = (skillBeforeOutside + outsideTendency) / 75
                 return Double(participant.slot.minutes) * pow(max(0.1, skill), 4.15)
             }
             rebounding = Self.selectionWeights(roster, stat: .rebounding, exponent: 2.5)
