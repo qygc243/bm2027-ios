@@ -24,6 +24,30 @@ public struct Team: Codable, Identifiable, Sendable {
     public let city: String
     public let name: String
     public let conference: Conference
+    public let division: Int
+}
+
+public struct PlayerHonors: Codable, Sendable {
+    public let allStars: Int
+    public let allStarsMvps: Int
+    public let allTeam1: Int
+    public let allTeam2: Int
+    public let allTeam3: Int
+    public let best3ptsers: Int
+    public let bestBlockers: Int
+    public let bestPassers: Int
+    public let bestRebounders: Int
+    public let bestRookie: Int
+    public let bestScorers: Int
+    public let bestStealers: Int
+    public let defTeam1: Int
+    public let defTeam2: Int
+    public let defTeam3: Int
+    public let dpoy: Int
+    public let fmvps: Int
+    public let mvps: Int
+    public let rings: Int
+    public let sixmans: Int
 }
 
 public struct Player: Codable, Identifiable, Sendable {
@@ -42,11 +66,46 @@ public struct Player: Codable, Identifiable, Sendable {
     public let perimeter: Int
     public let interior: Int
     public let outsideTendency: Int
+    public let potential: Int
+    public let freeThrow: Int
+    public let physique: Int
+    public let block: Int
+    public let steal: Int
+    public let insideTendency: Int
+    public let freeThrowTendency: Int
+    public let offense: Int
+    public let defense: Int
+    public let yearsLeague: Int
+    public let draft: Int
+    public let height: Int
+    public let weight: Int
+    public let nationality: String
+    public let injuryState: Int
+    public let honors: PlayerHonors
+}
+
+public struct Coach: Codable, Identifiable, Sendable {
+    public let id: Int
+    public let name: String
+    public let englishName: String
+    public let teamID: Int
+    public let age: Int
+    public let contractYears: Int
+    public let salary: Int
+    public let techLevel: Int
+    public let techDev: Int
+    public let shotInsideBase: Int
+    public let shotThreeBase: Int
+    public let offenseBase: Int
+    public let defenseBase: Int
+    public let loyalty: Int
+    public let yearsCoached: Int
 }
 
 public struct Roster: Codable, Sendable {
     public let teams: [Team]
     public let players: [Player]
+    public let coaches: [Coach]
 
     public static func bundled() throws -> Roster {
         guard let url = Bundle.module.url(forResource: "rosters", withExtension: "json") else {

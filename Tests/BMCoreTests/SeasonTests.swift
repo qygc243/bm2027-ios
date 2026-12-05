@@ -10,7 +10,7 @@ final class SeasonTests: XCTestCase {
     func testBundledRosterAndBalancedSchedule() throws {
         let league = try season()
         XCTAssertEqual(league.teams.count, 30)
-        XCTAssertEqual(league.players.count, 512)
+        XCTAssertEqual(league.players.count, 1191)
         XCTAssertEqual(league.roster(1).first { $0.englishName == "Jaylen Brown" }?.rating, 90)
         XCTAssertEqual(league.calendar.count, 82)
         let all = league.calendar.flatMap { $0 }

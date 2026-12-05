@@ -9,7 +9,7 @@
 - **比赛**：查看分节比分、最佳球员、双方技术统计和分节回顾。暂不提供动画或逐回合回放。
 - **交易**：选对手及双方球员，查看薪资匹配和 AI 接受意向。对方接受后，名单和受影响的轮换会更新。同一天的同一报价不会因为反复点提交而重抽。
 
-名单来自 `bm2027-mod` 的 `rosters01.csv`，保留 30 队现役球员和用于模拟的数值。赛程对阵顺序、交易规则和比赛算法是简化重写，不是官方 NBA 赛制、规则或实况。首版只覆盖一个常规赛，**不含季后赛、换季、选秀、自由市场或旧 Android 存档迁移**。
+名单来自 `bm2027-mod` 的 `rosters01.csv` 和 `coaches01.csv`，包含 1,191 名球员（含自由球员）及 70 名教练。赛程对阵顺序、交易规则和比赛算法是简化重写，不是官方 NBA 赛制、规则或实况。首版只覆盖一个常规赛，**不含季后赛、换季、选秀、自由市场或旧 Android 存档迁移**。
 
 ## 下载 IPA 并在自己的 iPhone 上安装
 
@@ -42,6 +42,6 @@ open BM2027.xcodeproj
 
 Xcode 中可以选择模拟器运行，或在 **Signing & Capabilities** 中填自己的 Team、用唯一 Bundle ID，然后连接手机运行。命令行无签名打包见 [Actions 配置](.github/workflows/ios.yml)。
 
-SwiftPM 的 `BMCore` 不依赖 SwiftUI 或其他库。比赛和存盘由独立 `GameStore` actor 处理；一次推进只在结束时原子写入一次存档，UI 在主线程只接收状态和结果。存档位于沙盒的 `Application Support/BM2027/season-v1.json`。
+SwiftPM 的 `BMCore` 不依赖 SwiftUI 或其他库。比赛和存盘由独立 `GameStore` actor 处理；一次推进只在结束时原子写入一次存档，UI 在主线程只接收状态和结果。存档位于沙盒的 `Application Support/BM2027/league-v2.json`；旧版 `season-v1.json` 不迁移或删除。
 
 本项目不代表 NBA 或原游戏官方。公开仓库及 GitHub Releases 中的 IPA 可被他人访问。

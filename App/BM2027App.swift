@@ -37,7 +37,7 @@ final class GameController: ObservableObject {
 
     private let store = GameStore(url: URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
-        .appendingPathComponent("season-v1.json"))
+        .appendingPathComponent("league-v2.json"))
 
     func load() async {
         guard season == nil else { return }
