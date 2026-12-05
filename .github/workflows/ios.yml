@@ -6,11 +6,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: ios-prerelease-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-ios:
     name: BMCore tests and unsigned IPA
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -33,9 +38,24 @@ jobs:
           cd build/package
           ditto -c -k --keepParent Payload BM2027.ipa
           unzip -Z1 BM2027.ipa | grep -x 'Payload/BM2027.app/BM2027'
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: BM2027-unsigned-ipa
-          path: build/package/BM2027.ipa
-          if-no-files-found: error
+      - name: Publish unsigned IPA to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          head_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipping release: this run is no longer at the tip of main."
+            exit 0
+          fi
+
+          notes="Unsigned iPhone build from commit $GITHUB_SHA."
+          ipa=build/package/BM2027.ipa
+          if gh release view latest >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" --silent
+            gh release upload latest "$ipa" --clobber
+            gh release edit latest --prerelease --notes "$notes"
+          else
+            gh release create latest "$ipa" --target "$GITHUB_SHA" --prerelease \
+              --title "BM2027 iOS — 未签名预发行版" --notes "$notes"
+          fi

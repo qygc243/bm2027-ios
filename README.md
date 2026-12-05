@@ -13,7 +13,7 @@
 
 ## 下载 IPA 并在自己的 iPhone 上安装
 
-1. 到 GitHub 仓库的 **Actions → 构建未签名 IPA**，打开一次绿色的运行。登录 GitHub 后下载 **BM2027-unsigned-ipa**，解压取得 `BM2027.ipa`。它未签名，不能直接点装。不要将 Apple ID、证书或描述文件上传到仓库或 Actions。
+1. 从 [GitHub 预发行版（latest）](https://github.com/qygc243/bm2027-ios/releases/tag/latest) 的 **Assets** 下载 [BM2027.ipa](https://github.com/qygc243/bm2027-ios/releases/download/latest/BM2027.ipa)。`main` 的新构建成功后会替换同名文件，无需从 Actions 下载或解压。它未签名，不能直接点装。不要将 Apple ID、证书或描述文件上传到仓库或 Actions。
 2. 任选一种安装方式：
 
    | 工具 | 操作 |
@@ -44,4 +44,4 @@ Xcode 中可以选择模拟器运行，或在 **Signing & Capabilities** 中填�
 
 SwiftPM 的 `BMCore` 不依赖 SwiftUI 或其他库。比赛和存盘由独立 `GameStore` actor 处理；一次推进只在结束时原子写入一次存档，UI 在主线程只接收状态和结果。存档位于沙盒的 `Application Support/BM2027/season-v1.json`。
 
-本项目不代表 NBA 或原游戏官方。公开仓库及 Actions 制品可被他人访问；若不希望名单或制品公开，请不要将它们另作分发。
+本项目不代表 NBA 或原游戏官方。公开仓库及 GitHub Releases 中的 IPA 可被他人访问。
