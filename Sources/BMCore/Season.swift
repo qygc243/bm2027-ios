@@ -5,6 +5,7 @@ public struct Season: Codable, Sendable {
     public private(set) var players: [Player]
     public let coaches: [Coach]
     public let userTeamID: Int
+    public let leagueCalendar: LeagueCalendar
     public let calendar: [[Fixture]]
     public private(set) var day = 0
     public private(set) var results: [GameResult] = []
@@ -12,7 +13,7 @@ public struct Season: Codable, Sendable {
     private var rotations: [Int: [RotationSlot]]
     private var random: GameRandom
 
-    public init(roster: Roster, userTeamID: Int = 1, seed: UInt64 = 2027) throws {
+    public init(roster: Roster, userTeamID: Int = 1, seed: UInt64 = 2027, startYear: Int = 2026) throws {
         let ids = Set(roster.teams.map(\.id))
         let squads = Dictionary(grouping: roster.players, by: \.teamID)
         let teamCoaches = Dictionary(grouping: roster.coaches.filter { $0.teamID != 0 }, by: \.teamID)
@@ -28,7 +29,8 @@ public struct Season: Codable, Sendable {
         players = roster.players
         coaches = roster.coaches
         self.userTeamID = userTeamID
-        calendar = Self.makeCalendar(teamIDs: roster.teams.map(\.id).sorted())
+        leagueCalendar = LeagueCalendar(startYear: startYear)
+        calendar = SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
         rotations = Dictionary(uniqueKeysWithValues: roster.teams.map {
             ($0.id, Self.autoRotation(for: squads[$0.id, default: []]))
@@ -39,6 +41,8 @@ public struct Season: Codable, Sendable {
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
     public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
+    public var currentDate: Date { leagueCalendar.date(of: min(day, lastDay)) }
+    public var lastDay: Int { calendar.count - 1 }
 
     public func team(_ id: Int) -> Team? { teams.first { $0.id == id } }
     public func roster(_ id: Int) -> [Player] {
@@ -49,11 +53,31 @@ public struct Season: Codable, Sendable {
         guard team(teamID) != nil else { return nil }
         return coaches.first { $0.teamID == teamID }
     }
+    public func nextGameDay(for teamID: Int) -> Int? {
+        guard day <= lastDay else { return nil }
+        return calendar[day...].firstIndex { fixtures in fixtures.contains { $0.includes(teamID) } }
+    }
+    public func gameDay(ofNext n: Int, for teamID: Int) -> Int? {
+        guard n > 0, day <= lastDay else { return nil }
+        var upcomingCount = 0
+        for gameDay in day...lastDay where calendar[gameDay].contains(where: { $0.includes(teamID) }) {
+            upcomingCount += 1
+            if upcomingCount == n { return gameDay }
+        }
+        return nil
+    }
     public func rotation(_ id: Int) -> [RotationSlot] { rotations[id] ?? [] }
 
     public func upcoming(limit: Int) -> [Fixture] {
-        guard limit > 0, day < calendar.count else { return [] }
-        return calendar[day...].prefix(limit).compactMap { $0.first { $0.includes(userTeamID) } }
+        guard limit > 0, day <= lastDay else { return [] }
+        var fixtures: [Fixture] = []
+        for games in calendar[day...] {
+            if let fixture = games.first(where: { $0.includes(userTeamID) }) {
+                fixtures.append(fixture)
+                if fixtures.count == limit { break }
+            }
+        }
+        return fixtures
     }
 
     public func standings(_ conference: Conference) -> [TeamRecord] {
@@ -97,8 +121,8 @@ public struct Season: Codable, Sendable {
     }
 
     @discardableResult
-    public mutating func simulate(through targetDay: Int) throws -> GameResult {
-        guard day < calendar.count, targetDay >= day else { throw GameError.seasonFinished }
+    public mutating func simulate(through targetDay: Int) throws -> GameResult? {
+        guard day <= lastDay, targetDay >= day else { throw GameError.seasonFinished }
         let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
         var squads: [Int: [Participant]] = [:]
         for (team, rotation) in rotations {
@@ -107,7 +131,7 @@ public struct Season: Codable, Sendable {
             }
         }
         var userResult: GameResult?
-        for round in calendar[day...min(targetDay, calendar.count - 1)] {
+        for round in calendar[day...min(targetDay, lastDay)] {
             for fixture in round {
                 let result = MatchEngine.play(fixture,
                     home: squads[fixture.homeID, default: []], away: squads[fixture.awayID, default: []], random: &random)
@@ -118,7 +142,6 @@ public struct Season: Codable, Sendable {
             }
             day += 1
         }
-        guard let userResult else { throw GameError.seasonFinished }
         return userResult
     }
 
@@ -128,27 +151,6 @@ public struct Season: Codable, Sendable {
         row.pointsAgainst += opponent.points
         if side.points > opponent.points { row.wins += 1 } else { row.losses += 1 }
         records[side.teamID] = row
-    }
-
-    private static func makeCalendar(teamIDs: [Int]) -> [[Fixture]] {
-        var wheel = teamIDs
-        var pairings: [[(Int, Int)]] = []
-        for round in 0..<(wheel.count - 1) {
-            pairings.append((0..<(wheel.count / 2)).map { i in
-                let a = wheel[i], b = wheel[wheel.count - 1 - i]
-                return (round + i).isMultiple(of: 2) ? (a, b) : (b, a)
-            })
-            let last = wheel.removeLast()
-            wheel.insert(last, at: 1)
-        }
-        let reverse = pairings.map { $0.map { ($0.1, $0.0) } }
-        let extra = (0..<12).map { (2 * $0 + 4) % pairings.count }
-        let rounds = pairings + reverse + extra.map { pairings[$0] } + extra.map { reverse[$0] }
-        return rounds.enumerated().map { day, matches in
-            matches.enumerated().map { index, pair in
-                Fixture(id: day * matches.count + index, day: day, homeID: pair.0, awayID: pair.1)
-            }
-        }
     }
 
     public func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {
