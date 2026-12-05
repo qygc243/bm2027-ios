@@ -25,11 +25,11 @@ public actor GameStore {
         }
     }
 
-    public func simulate(through day: Int) throws -> Season {
+    public func simulate(through day: Int) throws -> (season: Season, result: GameResult?) {
         var season = try load()
-        try season.simulate(through: day)
+        let result = try season.simulate(through: day)
         try persist(season)
-        return season
+        return (season, result)
     }
 
     public func setRotation(_ slots: [RotationSlot]) throws -> Season {

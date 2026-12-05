@@ -13,13 +13,15 @@ struct ScheduleDesk: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
-                       subtitle: "2025–26 常规赛 · " + (season.nextFixture == nil ? "已结束" : "第 \(season.day + 1) 比赛日"),
+                       subtitle: "2026–27 常规赛 · " + (season.nextFixture == nil ? "已结束" : fixtureDate(season.currentDate)),
                        control: "赛季", icon: "calendar") { showCalendar = true }
             if let next = season.nextFixture, let opponent = season.team(next.opponent(of: team.id)) {
                 matchup(next: next, opponent: opponent)
                 HStack(spacing: 8) {
                     DeskButton("模拟下一场", icon: "play.fill", primary: true) {
-                        Task { await game.simulate(through: next.day) }
+                        if let gameDay = season.nextGameDay(for: team.id) {
+                            Task { await game.simulate(through: gameDay) }
+                        }
                     }
                     DeskButton("模拟到…", icon: "forward.end") { pickingDay = true }
                 }
@@ -53,10 +55,10 @@ struct ScheduleDesk: View {
             .padding(.horizontal, 11).deskCard()
         }
         .confirmationDialog("模拟到指定比赛日", isPresented: $pickingDay, titleVisibility: .visible) {
-            if season.day < season.calendar.count {
+            if season.day <= season.lastDay {
                 Button("接下来 7 场") { advance(games: 7) }
                 Button("接下来 15 场") { advance(games: 15) }
-                Button("常规赛结束") { advance(games: season.calendar.count - season.day) }
+                Button("常规赛结束") { Task { await game.simulate(through: season.lastDay) } }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -101,7 +103,8 @@ struct ScheduleDesk: View {
     }
 
     private func advance(games: Int) {
-        Task { await game.simulate(through: min(season.calendar.count - 1, season.day + games - 1)) }
+        let targetDay = season.gameDay(ofNext: games, for: team.id) ?? season.lastDay
+        Task { await game.simulate(through: targetDay) }
     }
 
     private var recentForm: String {
