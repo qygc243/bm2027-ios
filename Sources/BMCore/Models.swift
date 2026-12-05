@@ -135,15 +135,11 @@ public struct Fixture: Codable, Identifiable, Equatable, Sendable {
     public let day: Int
     public let homeID: Int
     public let awayID: Int
+    public let date: Date
 
     public func includes(_ teamID: Int) -> Bool { homeID == teamID || awayID == teamID }
 
     public func opponent(of teamID: Int) -> Int { homeID == teamID ? awayID : homeID }
-
-    public var date: Date {
-        // 2025-10-21 12:00 UTC; one league round every two calendar days.
-        Date(timeIntervalSince1970: 1_761_048_000 + Double(day) * 172_800)
-    }
 }
 
 public struct TeamRecord: Codable, Identifiable, Equatable, Sendable {

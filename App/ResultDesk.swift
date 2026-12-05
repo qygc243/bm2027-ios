@@ -15,7 +15,7 @@ struct ResultDesk: View {
         VStack(alignment: .leading, spacing: 11) {
             DeskHeader(overline: team.code + " / 赛后报告", title: "比赛结果",
                        subtitle: result.map { fixtureDate($0.fixture.date) + " · 常规赛 · " + (season.team($0.home.teamID)?.city ?? "") }
-                           ?? "2025–26 常规赛",
+                           ?? "2026–27 常规赛",
                        control: "日历", icon: "chevron.left") { game.desk = .schedule }
             if let result, let home = season.team(result.home.teamID), let away = season.team(result.away.teamID) {
                 scoreboard(result, home: home, away: away)
