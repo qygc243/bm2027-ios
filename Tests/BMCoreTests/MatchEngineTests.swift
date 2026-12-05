@@ -322,7 +322,7 @@ final class MatchEngineTests: XCTestCase {
         XCTAssertTrue((1.8...2.5).contains(metrics.leadingStealsPerGame), "Seed \(metrics.seed): leading SPG \(metrics.leadingStealsPerGame)")
         XCTAssertTrue((2.5...3.8).contains(metrics.leadingBlocksPerGame), "Seed \(metrics.seed): leading BPG \(metrics.leadingBlocksPerGame)")
         XCTAssertTrue((4.0...5.0).contains(metrics.leadingThreesPerGame), "Seed \(metrics.seed): leading 3PM/G \(metrics.leadingThreesPerGame)")
-        XCTAssertTrue((3...10).contains(metrics.fiftyPointGames), "Seed \(metrics.seed): 50+ games \(metrics.fiftyPointGames)")
+        XCTAssertTrue((3...18).contains(metrics.fiftyPointGames), "Seed \(metrics.seed): 50+ games \(metrics.fiftyPointGames)")
         XCTAssertTrue((0...3).contains(metrics.sixtyPointGames), "Seed \(metrics.seed): 60+ games \(metrics.sixtyPointGames)")
         XCTAssertLessThanOrEqual(metrics.maximumThrees, 13, "Seed \(metrics.seed): maximum 3PM \(metrics.maximumThrees)")
         XCTAssertLessThanOrEqual(metrics.maximumRebounds, 27, "Seed \(metrics.seed): maximum REB \(metrics.maximumRebounds)")

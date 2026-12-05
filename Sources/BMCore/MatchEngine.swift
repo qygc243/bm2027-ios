@@ -31,6 +31,7 @@ enum MatchEngine {
 
         let roster: [Participant]
         let usage: [Double]
+        let energyPenalties: [Double]
         let rebounding: [Double]
         let passing: [Double]
         let stealing: [Double]
@@ -54,27 +55,40 @@ enum MatchEngine {
             self.roster = roster
             self.isHome = isHome
             let totalMinutes = Double(max(1, roster.reduce(0) { $0 + $1.slot.minutes }))
+            let playerEnergyPenalties = roster.map { Double(99 - $0.player.energy) / 4 }
+            energyPenalties = playerEnergyPenalties
             usage = roster.map { participant in
                 let player = participant.player
-                let ratingAndOffense: Double = 0.45 * Double(player.rating) + 0.35 * Double(player.offense)
-                let insideTendency: Double = 0.1 * Double(player.insideTendency)
-                let outsideTendency: Double = 0.1 * Double(player.outsideTendency)
-                let skillBeforeOutside: Double = ratingAndOffense + insideTendency
-                let skill: Double = (skillBeforeOutside + outsideTendency) / 75
-                return Double(participant.slot.minutes) * pow(max(0.1, skill), 4.15)
+                let ratingContribution: Double = 0.45 * Double(player.rating)
+                let offenseContribution: Double = 0.35 * Double(player.offense)
+                let insideContribution: Double = 0.1 * Double(player.insideTendency)
+                let outsideContribution: Double = 0.1 * Double(player.outsideTendency)
+                let ratingAndOffense: Double = ratingContribution + offenseContribution
+                let skillBeforeOutside: Double = ratingAndOffense + insideContribution + outsideContribution
+                let skill: Double = skillBeforeOutside / 75
+                let usageExponent: Double = 4.15
+                return Double(participant.slot.minutes) * pow(max(0.1, skill), usageExponent)
             }
             rebounding = Self.selectionWeights(roster, stat: .rebounding, exponent: 2.5)
             passing = Self.selectionWeights(roster, stat: .passing, exponent: 4.5)
             stealing = Self.selectionWeights(roster, stat: .stealing, exponent: 3)
             blocking = Self.selectionWeights(roster, stat: .blocking, exponent: 8)
-            offenseStrength = roster.reduce(0) {
-                $0 + Double($1.slot.minutes) * (0.65 * Double($1.player.offense) + 0.35 * Double($1.player.rating))
+            offenseStrength = roster.indices.reduce(0.0) { total, index in
+                let participant = roster[index]
+                let penalty = playerEnergyPenalties[index]
+                let effectiveOffense = Double(participant.player.offense) - penalty
+                let effectiveRating = Double(participant.player.rating) - penalty
+                return total + Double(participant.slot.minutes) * (0.65 * effectiveOffense + 0.35 * effectiveRating)
             } / totalMinutes
-            ratingStrength = roster.reduce(0) {
-                $0 + Double($1.slot.minutes * $1.player.rating)
+            ratingStrength = roster.indices.reduce(0.0) { total, index in
+                let participant = roster[index]
+                let effectiveRating = Double(participant.player.rating) - playerEnergyPenalties[index]
+                return total + Double(participant.slot.minutes) * effectiveRating
             } / totalMinutes
-            defenseStrength = roster.reduce(0) {
-                $0 + Double($1.slot.minutes * $1.player.defense)
+            defenseStrength = roster.indices.reduce(0.0) { total, index in
+                let participant = roster[index]
+                let effectiveDefense = Double(participant.player.defense) - playerEnergyPenalties[index]
+                return total + Double(participant.slot.minutes) * effectiveDefense
             } / totalMinutes
             reboundingStrength = roster.reduce(0) {
                 $0 + Double($1.slot.minutes * $1.player.rebounding)
@@ -86,7 +100,7 @@ enum MatchEngine {
                 $0 + Double($1.slot.minutes * $1.player.passing)
             } / totalMinutes
             passingStrength = teamPassing
-            assistRate = min(0.72, max(0.52, 0.627 + (teamPassing - 75) * 0.018))
+            assistRate = min(0.72, max(0.52, 0.65 + (teamPassing - 75) * 0.018))
             paceRating = roster.reduce(0) {
                 $0 + Double($1.slot.minutes) * (0.6 * Double($1.player.offense) + 0.4 * Double($1.player.rating))
             } / totalMinutes
@@ -252,9 +266,15 @@ enum MatchEngine {
             weights[index] *= max(0.5, 1 + 0.5 * offense.playerForms[index])
         }
         if offense.fieldGoalsAttempted >= 20 {
-            for index in weights.indices where
-                Double(offense.box.players[index].attempted) / Double(offense.fieldGoalsAttempted) > 0.35 {
-                weights[index] *= 0.25
+            for index in weights.indices {
+                let playerAttempts = offense.box.players[index].attempted
+                let teamAttempts = offense.fieldGoalsAttempted
+                let shareOfTeamAttempts: Double = Double(playerAttempts) / Double(teamAttempts)
+                let softCapThreshold: Double = 0.35
+                let softCapMultiplier: Double = 0.25
+                if shareOfTeamAttempts > softCapThreshold {
+                    weights[index] *= softCapMultiplier
+                }
             }
         }
         return offense.choose(weights, random: &random)
@@ -271,21 +291,24 @@ enum MatchEngine {
 
     private static func shotProbability(zone: ShotZone, shooter: Int, offense: Side, defense: Side) -> Double {
         let player = offense.roster[shooter].player
+        let energyPenalty = offense.energyPenalties[shooter]
         let base: Double
         let skill: Double
         let bounds: ClosedRange<Double>
         switch zone {
         case .inside:
-            base = 0.5565
-            skill = Double(player.interior)
+            base = 0.5695
+            skill = Double(player.interior) - energyPenalty
             bounds = 0.40...0.80
         case .midrange:
-            base = 0.4165
-            skill = 0.6 * Double(player.perimeter) + 0.4 * Double(player.interior)
+            base = 0.4295
+            let perimeterSkill = 0.6 * Double(player.perimeter)
+            let interiorSkill = 0.4 * Double(player.interior)
+            skill = perimeterSkill + interiorSkill - energyPenalty
             bounds = 0.32...0.60
         case .three:
-            base = 0.3415
-            skill = Double(player.perimeter)
+            base = 0.3515
+            skill = Double(player.perimeter) - energyPenalty
             bounds = 0.22...0.48
         }
         let matchup = (offense.offenseStrength - defense.defenseStrength) * 0.0012
@@ -329,7 +352,8 @@ enum MatchEngine {
         random: inout GameRandom
     ) {
         let player = offense.roster[shooter].player
-        let chance = min(0.95, max(0.40, 0.78 + Double(player.freeThrow - 75) * 0.0025
+        let effectiveFreeThrow = Double(player.freeThrow) - offense.energyPenalties[shooter]
+        let chance = min(0.95, max(0.40, 0.78 + (effectiveFreeThrow - 75) * 0.0025
             + offense.playerForms[shooter] * 0.3 + offense.shootingForm * 0.15))
         for attempt in 0..<attempts {
             offense.box.players[shooter].freeThrowsAttempted += 1

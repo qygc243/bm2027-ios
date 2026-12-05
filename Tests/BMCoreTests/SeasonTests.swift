@@ -33,7 +33,10 @@ final class SeasonTests: XCTestCase {
             XCTAssertEqual($0 as? GameError, .invalidRotation)
         }
         rotation[1].minutes -= 1
-        let extra = try XCTUnwrap(league.roster(1).first { !rotation.map(\.id).contains($0.id) })
+        let rotationIDs = Set(rotation.map(\.id))
+        let extra = try XCTUnwrap(league.roster(1).first {
+            $0.injuryState == 0 && !rotationIDs.contains($0.id)
+        })
         rotation[5] = RotationSlot(playerID: extra.id, position: extra.position,
                                    minutes: rotation[5].minutes, starter: false)
         try league.setRotation(rotation, for: 1)
@@ -152,13 +155,13 @@ final class SeasonTests: XCTestCase {
         }
     }
 
-    func testVersionTwoSaveIsUnsupported() async throws {
+    func testVersionThreeSaveIsUnsupported() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
-        try Data(#"{"version":2}"#.utf8).write(to: url)
+        try Data(#"{"version":3}"#.utf8).write(to: url)
         do {
             _ = try await GameStore(url: url).load()
-            XCTFail("Version 2 saves must be rejected")
+            XCTFail("Version 3 saves must be rejected")
         } catch {
             XCTAssertEqual(error as? GameError, .unsupportedSave)
         }

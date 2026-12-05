@@ -20,7 +20,7 @@ public actor GameStore {
         do {
             let data = try Data(contentsOf: url)
             let header = try JSONDecoder().decode(SaveHeader.self, from: data)
-            guard header.version == 3 else { throw GameError.unsupportedSave }
+            guard header.version == 4 else { throw GameError.unsupportedSave }
             let saved = try JSONDecoder().decode(Save.self, from: data)
             current = saved.season
             return saved.season
@@ -53,7 +53,7 @@ public actor GameStore {
     }
 
     private func persist(_ season: Season) throws {
-        let data = try JSONEncoder().encode(Save(version: 3, season: season))
+        let data = try JSONEncoder().encode(Save(version: 4, season: season))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
         current = season

@@ -61,18 +61,18 @@ public struct Player: Codable, Identifiable, Sendable {
     public let age: Int
     public let salary: Int
     public let contractYears: Int
-    public let passing: Int
-    public let rebounding: Int
-    public let perimeter: Int
-    public let interior: Int
-    public let outsideTendency: Int
-    public let potential: Int
-    public let freeThrow: Int
-    public let physique: Int
-    public let block: Int
-    public let steal: Int
-    public let insideTendency: Int
-    public let freeThrowTendency: Int
+    public internal(set) var passing: Int
+    public internal(set) var rebounding: Int
+    public internal(set) var perimeter: Int
+    public internal(set) var interior: Int
+    public internal(set) var outsideTendency: Int
+    public internal(set) var potential: Int
+    public internal(set) var freeThrow: Int
+    public internal(set) var physique: Int
+    public internal(set) var block: Int
+    public internal(set) var steal: Int
+    public internal(set) var insideTendency: Int
+    public internal(set) var freeThrowTendency: Int
     public let offense: Int
     public let defense: Int
     public let yearsLeague: Int
@@ -80,8 +80,61 @@ public struct Player: Codable, Identifiable, Sendable {
     public let height: Int
     public let weight: Int
     public let nationality: String
-    public let injuryState: Int
+    public internal(set) var injuryState: Int
+    public internal(set) var energy: Int = 99
     public let honors: PlayerHonors
+
+    private enum CodingKeys: String, CodingKey {
+        case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
+        case passing, rebounding, perimeter, interior, outsideTendency, potential, freeThrow, physique
+        case block, steal, insideTendency, freeThrowTendency, offense, defense, yearsLeague, draft
+        case height, weight, nationality, injuryState, energy, honors
+    }
+}
+
+extension Player {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        teamID = try container.decode(Int.self, forKey: .teamID)
+        name = try container.decode(String.self, forKey: .name)
+        englishName = try container.decode(String.self, forKey: .englishName)
+        position = try container.decode(Position.self, forKey: .position)
+        secondaryPosition = try container.decodeIfPresent(Position.self, forKey: .secondaryPosition)
+        rating = try container.decode(Int.self, forKey: .rating)
+        age = try container.decode(Int.self, forKey: .age)
+        salary = try container.decode(Int.self, forKey: .salary)
+        contractYears = try container.decode(Int.self, forKey: .contractYears)
+        passing = try container.decode(Int.self, forKey: .passing)
+        rebounding = try container.decode(Int.self, forKey: .rebounding)
+        perimeter = try container.decode(Int.self, forKey: .perimeter)
+        interior = try container.decode(Int.self, forKey: .interior)
+        outsideTendency = try container.decode(Int.self, forKey: .outsideTendency)
+        potential = try container.decode(Int.self, forKey: .potential)
+        freeThrow = try container.decode(Int.self, forKey: .freeThrow)
+        physique = try container.decode(Int.self, forKey: .physique)
+        block = try container.decode(Int.self, forKey: .block)
+        steal = try container.decode(Int.self, forKey: .steal)
+        insideTendency = try container.decode(Int.self, forKey: .insideTendency)
+        freeThrowTendency = try container.decode(Int.self, forKey: .freeThrowTendency)
+        offense = try container.decode(Int.self, forKey: .offense)
+        defense = try container.decode(Int.self, forKey: .defense)
+        yearsLeague = try container.decode(Int.self, forKey: .yearsLeague)
+        draft = try container.decode(Int.self, forKey: .draft)
+        height = try container.decode(Int.self, forKey: .height)
+        weight = try container.decode(Int.self, forKey: .weight)
+        nationality = try container.decode(String.self, forKey: .nationality)
+        injuryState = try container.decode(Int.self, forKey: .injuryState)
+        energy = min(99, max(10, try container.decodeIfPresent(Int.self, forKey: .energy) ?? 99))
+        honors = try container.decode(PlayerHonors.self, forKey: .honors)
+    }
+}
+
+public struct InjuryRecord: Codable, Equatable, Sendable {
+    public let playerID: Int
+    public let teamID: Int
+    public let date: Date
+    public let days: Int
 }
 
 public struct Coach: Codable, Identifiable, Sendable {

@@ -10,12 +10,19 @@ public struct Season: Codable, Sendable {
     public private(set) var day = 0
     public private(set) var results: [GameResult] = []
     public private(set) var records: [Int: TeamRecord]
+    public internal(set) var injuriesEnabled = true
+    public internal(set) var staminaEnabled = true
+    public internal(set) var injuryLog: [InjuryRecord] = []
     private var rotations: [Int: [RotationSlot]]
     private var random: GameRandom
 
     public init(roster: Roster, userTeamID: Int = 1, seed: UInt64 = 2027, startYear: Int = 2026) throws {
         let ids = Set(roster.teams.map(\.id))
-        let squads = Dictionary(grouping: roster.players, by: \.teamID)
+        var initialPlayers = roster.players
+        for index in initialPlayers.indices {
+            initialPlayers[index].energy = 99
+        }
+        let squads = Dictionary(grouping: initialPlayers, by: \.teamID)
         let teamCoaches = Dictionary(grouping: roster.coaches.filter { $0.teamID != 0 }, by: \.teamID)
         guard ids.count == 30, roster.teams.count == 30, ids.contains(userTeamID),
               Set(roster.players.map(\.id)).count == roster.players.count,
@@ -26,14 +33,15 @@ public struct Season: Codable, Sendable {
             throw GameError.rosterUnavailable
         }
         teams = roster.teams
-        players = roster.players
+        players = initialPlayers
         coaches = roster.coaches
         self.userTeamID = userTeamID
         leagueCalendar = LeagueCalendar(startYear: startYear)
         calendar = SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
+        let healthySquads = Dictionary(grouping: initialPlayers.filter { $0.injuryState == 0 }, by: \.teamID)
         rotations = Dictionary(uniqueKeysWithValues: roster.teams.map {
-            ($0.id, Self.autoRotation(for: squads[$0.id, default: []]))
+            ($0.id, Self.autoRotation(for: healthySquads[$0.id, default: []]))
         })
         random = GameRandom(state: seed)
     }
@@ -67,6 +75,24 @@ public struct Season: Codable, Sendable {
         return nil
     }
     public func rotation(_ id: Int) -> [RotationSlot] { rotations[id] ?? [] }
+
+    public mutating func setInjuriesEnabled(_ enabled: Bool) {
+        injuriesEnabled = enabled
+        if !enabled {
+            for index in players.indices {
+                players[index].injuryState = 0
+            }
+        }
+    }
+
+    public mutating func setStaminaEnabled(_ enabled: Bool) {
+        staminaEnabled = enabled
+        if !enabled {
+            for index in players.indices {
+                players[index].energy = 99
+            }
+        }
+    }
 
     public func upcoming(limit: Int) -> [Fixture] {
         guard limit > 0, day <= lastDay else { return [] }
@@ -123,26 +149,200 @@ public struct Season: Codable, Sendable {
     @discardableResult
     public mutating func simulate(through targetDay: Int) throws -> GameResult? {
         guard day <= lastDay, targetDay >= day else { throw GameError.seasonFinished }
-        let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
-        var squads: [Int: [Participant]] = [:]
-        for (team, rotation) in rotations {
-            squads[team] = rotation.compactMap { slot in
-                indexed[slot.id].map { Participant(player: $0, slot: slot) }
-            }
-        }
         var userResult: GameResult?
-        for round in calendar[day...min(targetDay, lastDay)] {
-            for fixture in round {
-                let result = MatchEngine.play(fixture,
-                    home: squads[fixture.homeID, default: []], away: squads[fixture.awayID, default: []], random: &random)
+        let finalDay = min(targetDay, lastDay)
+        while day <= finalDay {
+            rebuildAIRotations()
+            let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
+            var dayResults: [GameResult] = []
+            for fixture in calendar[day] {
+                let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
+                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+                }
+                let away = effectiveRotation(for: fixture.awayID).compactMap { slot in
+                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+                }
+                let result = MatchEngine.play(fixture, home: home, away: away, random: &random)
                 results.append(result)
+                dayResults.append(result)
                 if fixture.includes(userTeamID) { userResult = result }
                 record(result.home, opponent: result.away)
                 record(result.away, opponent: result.home)
             }
+            processConditions(afterDay: day, results: dayResults)
             day += 1
         }
         return userResult
+    }
+
+    static func applyLongInjury(days: Int, to player: inout Player, random: inout GameRandom) {
+        for _ in 0..<(days / 50) {
+            switch randomInt(0...14, random: &random) {
+            case 0...4: player.physique = max(1, player.physique - 1)
+            case 5: player.block = max(1, player.block - 1)
+            case 6: player.passing = max(1, player.passing - 1)
+            case 7: player.rebounding = max(1, player.rebounding - 1)
+            case 8: player.perimeter = max(1, player.perimeter - 1)
+            case 9: player.freeThrow = max(1, player.freeThrow - 1)
+            case 10: player.interior = max(1, player.interior - 1)
+            case 11: player.steal = max(1, player.steal - 1)
+            case 12: player.insideTendency = max(1, player.insideTendency - 1)
+            case 13: player.outsideTendency = max(1, player.outsideTendency - 1)
+            default: player.freeThrowTendency = max(1, player.freeThrowTendency - 1)
+            }
+        }
+        if days / 50 >= 3 {
+            player.potential = max(1, player.potential - 1)
+        }
+    }
+
+    private mutating func rebuildAIRotations() {
+        for team in teams where team.id != userTeamID {
+            let healthyPlayers = roster(team.id).filter { $0.injuryState == 0 }
+            var available = healthyPlayers.filter { $0.energy >= readinessThreshold(for: $0) }
+            if available.count < 9 {
+                let selectedIDs = Set(available.map(\.id))
+                let restedFirst = healthyPlayers.filter { !selectedIDs.contains($0.id) }.sorted {
+                    if $0.energy != $1.energy { return $0.energy > $1.energy }
+                    if $0.rating != $1.rating { return $0.rating > $1.rating }
+                    return $0.id < $1.id
+                }
+                let fillCount = min(9 - available.count, restedFirst.count)
+                available.append(contentsOf: restedFirst.prefix(fillCount))
+            }
+            rotations[team.id] = Self.autoRotation(for: available)
+        }
+    }
+
+    private func readinessThreshold(for player: Player) -> Int {
+        let threshold = (player.rating - 60) * 67 / 100 + 30
+        return min(60, max(30, threshold))
+    }
+
+    private func effectiveRotation(for teamID: Int) -> [RotationSlot] {
+        let stored = rotation(teamID)
+        guard teamID == userTeamID else { return stored }
+        let teamPlayers = roster(teamID)
+        let healthy = teamPlayers.filter { $0.injuryState == 0 }
+        var effective = stored
+        var usedIDs = Set(stored.map(\.playerID))
+        for index in effective.indices {
+            let slot = effective[index]
+            guard let player = teamPlayers.first(where: { $0.id == slot.playerID }), player.injuryState > 0 else {
+                continue
+            }
+            let spares = healthy.filter { !usedIDs.contains($0.id) }.sorted {
+                if $0.rating != $1.rating { return $0.rating > $1.rating }
+                return $0.id < $1.id
+            }
+            let replacement = spares.first(where: { $0.position == slot.position })
+                ?? spares.first(where: { $0.secondaryPosition == slot.position })
+                ?? spares.first
+            guard let replacement else { return Self.autoRotation(for: healthy) }
+            effective[index] = RotationSlot(
+                playerID: replacement.id,
+                position: slot.position,
+                minutes: slot.minutes,
+                starter: slot.starter
+            )
+            usedIDs.insert(replacement.id)
+        }
+        return effective
+    }
+
+    private mutating func processConditions(afterDay dayIndex: Int, results dayResults: [GameResult]) {
+        var linesByPlayer: [Int: PlayerLine] = [:]
+        for result in dayResults {
+            for side in [result.home, result.away] {
+                for line in side.players {
+                    linesByPlayer[line.playerID] = line
+                }
+            }
+        }
+
+        var healthyCounts: [Int: Int] = [:]
+        if injuriesEnabled {
+            for player in players where player.teamID > 0 && player.injuryState == 0 {
+                healthyCounts[player.teamID, default: 0] += 1
+            }
+        }
+
+        for index in players.indices where players[index].teamID > 0 {
+            let playerID = players[index].id
+            let teamID = players[index].teamID
+            let line = linesByPlayer[playerID]
+            let minutes = line?.minutes ?? 0
+
+            if injuriesEnabled {
+                if players[index].injuryState > 0 {
+                    players[index].injuryState -= 1
+                    if players[index].injuryState == 0 {
+                        healthyCounts[teamID, default: 0] += 1
+                    }
+                } else if minutes > 0 && healthyCounts[teamID, default: 0] > 12 {
+                    let injuryCheckMaximum = max(0, 99 - minutes)
+                    let injuryCheck = Self.randomInt(0...injuryCheckMaximum, random: &random) < 5
+                    if injuryCheck {
+                        let fatigueCheck = Self.randomInt(0...99, random: &random)
+                        let threshold = (players[index].energy + players[index].physique) / 2
+                        if fatigueCheck > threshold {
+                            let severity = Self.randomInt(0...100, random: &random)
+                            var daysOut = 0
+                            if severity >= 99 {
+                                daysOut = Self.randomInt(50...180, random: &random)
+                                Self.applyLongInjury(days: daysOut, to: &players[index], random: &random)
+                            } else if severity >= 95 {
+                                daysOut = Self.randomInt(8...50, random: &random)
+                            } else if severity >= 80 {
+                                daysOut = Self.randomInt(2...8, random: &random)
+                            }
+                            if daysOut > 0 {
+                                players[index].injuryState = daysOut
+                                healthyCounts[teamID, default: 0] -= 1
+                                injuryLog.append(InjuryRecord(
+                                    playerID: playerID,
+                                    teamID: teamID,
+                                    date: leagueCalendar.date(of: dayIndex),
+                                    days: daysOut
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if staminaEnabled {
+                var gain = 0
+                let recoveryCheck = Self.randomInt(0...(players[index].age + 31), random: &random)
+                if recoveryCheck < players[index].physique {
+                    gain += Self.randomInt(0...5, random: &random)
+                }
+                if minutes == 0 {
+                    gain += Self.randomInt(0...5, random: &random)
+                    let fatigueMaximum = max(0, 99 - players[index].potential)
+                    let fatigueCheck = Self.randomInt(0...fatigueMaximum, random: &random)
+                    if fatigueCheck > players[index].energy {
+                        gain += Self.randomInt(0...5, random: &random)
+                    }
+                } else {
+                    gain -= Self.randomInt(0...(minutes / 2), random: &random)
+                    let fieldGoals = line?.attempted ?? 0
+                    let freeThrows = line?.freeThrowsAttempted ?? 0
+                    if fieldGoals > 25 {
+                        gain -= (fieldGoals - 25) * 2 / 3
+                    }
+                    if freeThrows > 20 {
+                        gain -= (freeThrows - 20) / 3
+                    }
+                }
+                players[index].energy = min(99, max(10, players[index].energy + gain))
+            }
+        }
+    }
+
+    private static func randomInt(_ range: ClosedRange<Int>, random: inout GameRandom) -> Int {
+        let width = UInt64(range.upperBound - range.lowerBound + 1)
+        return range.lowerBound + Int(random.next() % width)
     }
 
     private mutating func record(_ side: BoxScore, opponent: BoxScore) {
@@ -151,6 +351,29 @@ public struct Season: Codable, Sendable {
         row.pointsAgainst += opponent.points
         if side.points > opponent.points { row.wins += 1 } else { row.losses += 1 }
         records[side.teamID] = row
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
+        case injuriesEnabled, staminaEnabled, injuryLog, rotations, random
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        teams = try container.decode([Team].self, forKey: .teams)
+        players = try container.decode([Player].self, forKey: .players)
+        coaches = try container.decode([Coach].self, forKey: .coaches)
+        userTeamID = try container.decode(Int.self, forKey: .userTeamID)
+        leagueCalendar = try container.decode(LeagueCalendar.self, forKey: .leagueCalendar)
+        calendar = try container.decode([[Fixture]].self, forKey: .calendar)
+        day = try container.decode(Int.self, forKey: .day)
+        results = try container.decode([GameResult].self, forKey: .results)
+        records = try container.decode([Int: TeamRecord].self, forKey: .records)
+        injuriesEnabled = try container.decodeIfPresent(Bool.self, forKey: .injuriesEnabled) ?? true
+        staminaEnabled = try container.decodeIfPresent(Bool.self, forKey: .staminaEnabled) ?? true
+        injuryLog = try container.decodeIfPresent([InjuryRecord].self, forKey: .injuryLog) ?? []
+        rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
+        random = try container.decode(GameRandom.self, forKey: .random)
     }
 
     public func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {
