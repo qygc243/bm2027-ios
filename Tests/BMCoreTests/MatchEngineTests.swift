@@ -46,6 +46,11 @@ final class MatchEngineTests: XCTestCase {
         let aboveRangeGames: Int
         let teamReboundSpread: Double
         let teamAssistSpread: Double
+        let bestWins: Int
+        let bestLosses: Int
+        let worstWins: Int
+        let worstLosses: Int
+        let strengthWinSpearman: Double
 
         var row: String {
             [
@@ -60,7 +65,9 @@ final class MatchEngineTests: XCTestCase {
                 "\(fiftyPointGames)/\(sixtyPointGames)",
                 "\(maximumPlayerPoints)/\(maximumThrees)/\(maximumRebounds)/\(maximumAssists)",
                 "\(belowRangeGames)/\(aboveRangeGames)",
-                "\(formatted(teamReboundSpread))/\(formatted(teamAssistSpread))"
+                "\(formatted(teamReboundSpread))/\(formatted(teamAssistSpread))",
+                "\(bestWins)-\(bestLosses)/\(worstWins)-\(worstLosses)",
+                formatted(strengthWinSpearman)
             ].joined(separator: " | ")
         }
 
@@ -78,7 +85,7 @@ final class MatchEngineTests: XCTestCase {
         let started = Date()
         var metrics: [SeasonMetrics] = []
         print("M1.4 calibration metrics")
-        print("seed | PTS FG% 3PA 3P% FTA FT% REB AST STL BLK TOV | team PPG min–max | 85–145% SD | leaders P/R/A/S/B/3PM | 50+/60+ | max PTS/3PM/REB/AST | low/high | team RPG/APG spread")
+        print("seed | PTS FG% 3PA 3P% FTA FT% REB AST STL BLK TOV | team PPG min–max | 85–145% SD | leaders P/R/A/S/B/3PM | 50+/60+ | max PTS/3PM/REB/AST | low/high | team RPG/APG spread | best/worst W-L | strength/wins Spearman")
 
         for seed in seeds {
             let season = try simulateSeason(seed: seed)
@@ -86,7 +93,7 @@ final class MatchEngineTests: XCTestCase {
             for (gameIndex, result) in season.results.enumerated() {
                 assertAccounting(result, gameIndex: gameIndex)
             }
-            let measured = measure(seed: seed, results: season.results)
+            let measured = measure(seed: seed, season: season)
             metrics.append(measured)
             print(measured.row)
             assertCalibration(measured)
@@ -124,7 +131,8 @@ final class MatchEngineTests: XCTestCase {
         }
     }
 
-    private func measure(seed: UInt64, results: [GameResult]) -> SeasonMetrics {
+    private func measure(seed: UInt64, season: Season) -> SeasonMetrics {
+        let results = season.results
         let teamGameCount = results.count * 2
         let teamGames = results.flatMap { [$0.home, $0.away] }
         let pointsByGame = teamGames.map(\.points)
@@ -206,6 +214,17 @@ final class MatchEngineTests: XCTestCase {
         let teamPointAverages = teamPoints.map { Double($0.value) / Double(teamGamesPlayed[$0.key, default: 1]) }
         let teamReboundAverages = teamRebounds.map { Double($0.value) / Double(teamGamesPlayed[$0.key, default: 1]) }
         let teamAssistAverages = teamAssists.map { Double($0.value) / Double(teamGamesPlayed[$0.key, default: 1]) }
+        let playersByID = Dictionary(uniqueKeysWithValues: season.players.map { ($0.id, $0) })
+        let teamStrengths = season.teams.map { team in
+            let rotation = season.rotation(team.id)
+            let minutes = max(1, rotation.reduce(0) { $0 + $1.minutes })
+            return rotation.reduce(0.0) {
+                $0 + Double($1.minutes * (playersByID[$1.playerID]?.rating ?? 0))
+            } / Double(minutes)
+        }
+        let teamRecords = season.teams.compactMap { season.records[$0.id] }
+        let bestRecord = teamRecords.max { $0.wins < $1.wins }
+        let worstRecord = teamRecords.min { $0.wins < $1.wins }
 
         return SeasonMetrics(
             seed: seed,
@@ -239,8 +258,45 @@ final class MatchEngineTests: XCTestCase {
             belowRangeGames: belowRangeGames,
             aboveRangeGames: aboveRangeGames,
             teamReboundSpread: (teamReboundAverages.max() ?? 0) - (teamReboundAverages.min() ?? 0),
-            teamAssistSpread: (teamAssistAverages.max() ?? 0) - (teamAssistAverages.min() ?? 0)
+            teamAssistSpread: (teamAssistAverages.max() ?? 0) - (teamAssistAverages.min() ?? 0),
+            bestWins: bestRecord?.wins ?? 0,
+            bestLosses: bestRecord?.losses ?? 0,
+            worstWins: worstRecord?.wins ?? 0,
+            worstLosses: worstRecord?.losses ?? 0,
+            strengthWinSpearman: spearmanRankCorrelation(teamStrengths, teamRecords.map { Double($0.wins) })
         )
+    }
+
+    private func spearmanRankCorrelation(_ first: [Double], _ second: [Double]) -> Double {
+        guard first.count == second.count, !first.isEmpty else { return 0 }
+
+        func ranks(_ values: [Double]) -> [Double] {
+            let orderedIndices = values.indices.sorted { values[$0] < values[$1] }
+            var result = Array(repeating: 0.0, count: values.count)
+            var start = 0
+            while start < orderedIndices.count {
+                var end = start + 1
+                while end < orderedIndices.count && values[orderedIndices[start]] == values[orderedIndices[end]] {
+                    end += 1
+                }
+                let rank = Double(start + 1 + end) / 2
+                for position in start..<end {
+                    result[orderedIndices[position]] = rank
+                }
+                start = end
+            }
+            return result
+        }
+
+        let firstRanks = ranks(first)
+        let secondRanks = ranks(second)
+        let meanRank = Double(first.count + 1) / 2
+        let covariance = zip(firstRanks, secondRanks).reduce(0.0) {
+            $0 + ($1.0 - meanRank) * ($1.1 - meanRank)
+        }
+        let firstVariance = firstRanks.reduce(0.0) { $0 + pow($1 - meanRank, 2) }
+        let secondVariance = secondRanks.reduce(0.0) { $0 + pow($1 - meanRank, 2) }
+        return covariance / sqrt(firstVariance * secondVariance)
     }
 
     private func assertCalibration(_ metrics: SeasonMetrics) {
@@ -272,5 +328,8 @@ final class MatchEngineTests: XCTestCase {
         XCTAssertLessThanOrEqual(metrics.maximumAssists, 22, "Seed \(metrics.seed): maximum AST \(metrics.maximumAssists)")
         XCTAssertTrue((5.0...10.0).contains(metrics.teamReboundSpread), "Seed \(metrics.seed): team RPG spread \(metrics.teamReboundSpread)")
         XCTAssertTrue((5.0...10.0).contains(metrics.teamAssistSpread), "Seed \(metrics.seed): team APG spread \(metrics.teamAssistSpread)")
+        XCTAssertGreaterThanOrEqual(metrics.bestWins, 55, "Seed \(metrics.seed): best record \(metrics.bestWins)-\(metrics.bestLosses)")
+        XCTAssertLessThanOrEqual(metrics.worstWins, 27, "Seed \(metrics.seed): worst record \(metrics.worstWins)-\(metrics.worstLosses)")
+        XCTAssertGreaterThanOrEqual(metrics.strengthWinSpearman, 0.6, "Seed \(metrics.seed): strength/wins Spearman \(metrics.strengthWinSpearman)")
     }
 }

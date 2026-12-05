@@ -36,6 +36,7 @@ enum MatchEngine {
         let stealing: [Double]
         let blocking: [Double]
         let offenseStrength: Double
+        let ratingStrength: Double
         let defenseStrength: Double
         let reboundingStrength: Double
         let blockStrength: Double
@@ -48,8 +49,6 @@ enum MatchEngine {
         var box: BoxScore
         var score = 0
         var fieldGoalsAttempted = 0
-        var possessionsPlayed = 0
-        var plannedPossessions = 0
 
         init(teamID: Int, roster: [Participant], isHome: Bool, random: inout GameRandom) {
             self.roster = roster
@@ -59,7 +58,7 @@ enum MatchEngine {
                 let player = participant.player
                 let skill = (0.45 * Double(player.rating) + 0.35 * Double(player.offense)
                     + 0.1 * Double(player.insideTendency) + 0.1 * Double(player.outsideTendency)) / 75
-                return Double(participant.slot.minutes) * pow(max(0.1, skill), 4.35)
+                return Double(participant.slot.minutes) * pow(max(0.1, skill), 4.0)
             }
             rebounding = Self.selectionWeights(roster, stat: .rebounding, exponent: 2.5)
             passing = Self.selectionWeights(roster, stat: .passing, exponent: 4.5)
@@ -67,6 +66,9 @@ enum MatchEngine {
             blocking = Self.selectionWeights(roster, stat: .blocking, exponent: 8)
             offenseStrength = roster.reduce(0) {
                 $0 + Double($1.slot.minutes) * (0.65 * Double($1.player.offense) + 0.35 * Double($1.player.rating))
+            } / totalMinutes
+            ratingStrength = roster.reduce(0) {
+                $0 + Double($1.slot.minutes * $1.player.rating)
             } / totalMinutes
             defenseStrength = roster.reduce(0) {
                 $0 + Double($1.slot.minutes * $1.player.defense)
@@ -81,16 +83,16 @@ enum MatchEngine {
                 $0 + Double($1.slot.minutes * $1.player.passing)
             } / totalMinutes
             passingStrength = teamPassing
-            assistRate = min(0.72, max(0.52, 0.625 + (teamPassing - 75) * 0.018))
+            assistRate = min(0.72, max(0.52, 0.627 + (teamPassing - 75) * 0.018))
             paceRating = roster.reduce(0) {
                 $0 + Double($1.slot.minutes) * (0.6 * Double($1.player.offense) + 0.4 * Double($1.player.rating))
             } / totalMinutes
             var forms: [Double] = []
-            for participant in roster {
-                forms.append(Self.drawPlayerForm(random: &random, width: 0.02, rating: participant.player.rating))
+            for _ in roster {
+                forms.append(Self.drawForm(random: &random, standardDeviation: 0.04))
             }
             playerForms = forms
-            shootingForm = Self.drawForm(random: &random, width: 0.001)
+            shootingForm = Self.drawForm(random: &random, standardDeviation: 0.015)
             box = BoxScore(teamID: teamID, players: roster.map {
                 PlayerLine(playerID: $0.player.id, name: $0.player.name, minutes: $0.slot.minutes)
             })
@@ -153,14 +155,10 @@ enum MatchEngine {
             return weights.count - 1
         }
 
-        private static func drawPlayerForm(random: inout GameRandom, width: Double, rating: Int) -> Double {
-            let draw = random.unit()
-            if draw < 0.002 && rating >= 90 { return 0.35 }
-            return (draw * 2 - 1) * width
-        }
-
-        private static func drawForm(random: inout GameRandom, width: Double) -> Double {
-            (random.unit() * 2 - 1) * width
+        private static func drawForm(random: inout GameRandom, standardDeviation: Double) -> Double {
+            let radius = sqrt(-2 * log(max(1e-12, random.unit())))
+            let angle = 2 * Double.pi * random.unit()
+            return radius * cos(angle) * standardDeviation
         }
     }
 
@@ -169,10 +167,8 @@ enum MatchEngine {
         var visitor = Side(teamID: fixture.awayID, roster: away, isHome: false, random: &random)
         let averagePace = (local.paceRating + visitor.paceRating) / 2
         let skillPace = Int(((averagePace - 75) * 0.12).rounded())
-        let paceFactor = Int(random.next() % 2)
-        let possessions = min(102, max(96, 100 + skillPace + paceFactor))
-        local.plannedPossessions = possessions
-        visitor.plannedPossessions = possessions
+        let paceFactor = Int(random.next() % 11) - 5
+        let possessions = min(104, max(94, 102 + skillPace + paceFactor))
         let basePerPeriod = possessions / 4
         let extraPeriods = possessions % 4
         for periodNumber in 0..<4 {
@@ -183,8 +179,6 @@ enum MatchEngine {
             for i in local.roster.indices where local.roster[i].slot.starter { local.box.players[i].minutes += 5 }
             for i in visitor.roster.indices where visitor.roster[i].slot.starter { visitor.box.players[i].minutes += 5 }
             let overtimePossessions = 9 + Int(random.next() % 3)
-            local.plannedPossessions += overtimePossessions
-            visitor.plannedPossessions += overtimePossessions
             period(count: overtimePossessions, home: &local, away: &visitor, random: &random)
         }
         return GameResult(fixture: fixture, home: local.box, away: visitor.box)
@@ -201,8 +195,7 @@ enum MatchEngine {
     }
 
     private static func possession(offense: inout Side, defense: inout Side, random: inout GameRandom) {
-        offense.possessionsPlayed += 1
-        if random.unit() < 0.135 {
+        if random.unit() < 0.13 {
             let offender = offense.choose(offense.usage, random: &random)
             offense.box.players[offender].turnovers += 1
             if random.unit() < 0.55 {
@@ -252,8 +245,8 @@ enum MatchEngine {
 
     private static func chooseShooter(offense: Side, random: inout GameRandom) -> Int {
         var weights = offense.usage
-        for index in weights.indices where offense.playerForms[index] > 0.3 {
-            weights[index] *= 2.0
+        for index in weights.indices {
+            weights[index] *= max(0.5, 1 + 0.5 * offense.playerForms[index])
         }
         if offense.fieldGoalsAttempted >= 20 {
             for index in weights.indices where
@@ -280,24 +273,24 @@ enum MatchEngine {
         let bounds: ClosedRange<Double>
         switch zone {
         case .inside:
-            base = 0.555
+            base = 0.5565
             skill = Double(player.interior)
             bounds = 0.40...0.80
         case .midrange:
-            base = 0.415
-            skill = Double(player.interior)
+            base = 0.4165
+            skill = 0.6 * Double(player.perimeter) + 0.4 * Double(player.interior)
             bounds = 0.32...0.60
         case .three:
-            base = 0.34
+            base = 0.3415
             skill = Double(player.perimeter)
             bounds = 0.22...0.48
         }
         let matchup = (offense.offenseStrength - defense.defenseStrength) * 0.0012
+            + (offense.ratingStrength - defense.ratingStrength) * 0.0038
         let homeEdge = offense.isHome ? 0.006 : 0
-        let form = offense.playerForms[shooter] + offense.shootingForm
-        let scorePace = scorePaceAdjustment(for: offense)
+        let form = 0.75 * offense.playerForms[shooter] + offense.shootingForm
         return min(bounds.upperBound, max(bounds.lowerBound, base + (skill - 75) * 0.0032
-            + matchup + homeEdge + form + scorePace))
+            + matchup + homeEdge + form))
     }
 
     private static func blockProbability(for defense: Side) -> Double {
@@ -334,8 +327,7 @@ enum MatchEngine {
     ) {
         let player = offense.roster[shooter].player
         let chance = min(0.95, max(0.40, 0.78 + Double(player.freeThrow - 75) * 0.0025
-            + offense.playerForms[shooter] * 0.3 + offense.shootingForm * 0.15
-            + scorePaceAdjustment(for: offense) * 0.25))
+            + offense.playerForms[shooter] * 0.3 + offense.shootingForm * 0.15))
         for attempt in 0..<attempts {
             offense.box.players[shooter].freeThrowsAttempted += 1
             if random.unit() < chance {
@@ -370,20 +362,4 @@ enum MatchEngine {
         defense.box.players[player].fouls += 1
     }
 
-    private static func scorePaceAdjustment(for side: Side) -> Double {
-        let remaining = max(1, side.plannedPossessions - side.possessionsPlayed)
-        let expectedScore = 1.14 * Double(side.possessionsPlayed)
-        let difference = expectedScore - Double(side.score)
-        var adjustment = difference * 0.05 / (Double(remaining) * 2.4)
-        if side.possessionsPlayed * 2 >= side.plannedPossessions {
-            let projectedPoints = Double(side.score) * Double(side.plannedPossessions)
-                / Double(max(1, side.possessionsPlayed))
-            if projectedPoints > 145 {
-                adjustment -= (projectedPoints - 145) * 0.18 / (Double(remaining) * 2.4)
-            } else if projectedPoints < 85 {
-                adjustment += (85 - projectedPoints) * 0.18 / (Double(remaining) * 2.4)
-            }
-        }
-        return min(0.08, max(-0.08, adjustment))
-    }
 }
