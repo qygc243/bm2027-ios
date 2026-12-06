@@ -87,12 +87,22 @@ struct RotationDesk: View {
             }
             ForEach(slots) { slot in
                 if let player = byID[slot.id] {
-                    Button { editor = slot } label: {
-                        row(position: slot.position.code, name: player.name,
-                            rating: String(player.rating), minutes: "\(slot.minutes) 分")
+                    HStack(spacing: 5) {
+                        Button { editor = slot } label: {
+                            row(position: slot.position.code, name: player.name,
+                                rating: String(player.rating), minutes: "\(slot.minutes) 分")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(game.busy)
+                        PlayerDetailButton(playerID: player.id, season: season, team: team) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.muted)
+                                .frame(width: 26, height: 36)
+                        }
+                        .accessibilityLabel("查看\(player.name)详情")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(game.busy)
                     if slots.last?.id != slot.id { Divider().background(Theme.line) }
                 }
             }

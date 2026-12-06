@@ -107,19 +107,22 @@ struct ResultDesk: View {
     }
 
     private func standout(_ player: PlayerLine) -> some View {
-        HStack(spacing: 9) {
-            PlayerCard(playerID: player.playerID, name: player.name, width: 64)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(player.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                Text("\(player.points) 分 · \(player.rebounds) 篮板 · \(player.assists) 助攻")
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
-                Text("投篮 \(player.made)-\(player.attempted) · 三分 \(player.threeMade)-\(player.threeAttempted) · 抢断 \(player.steals)")
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
+        PlayerDetailButton(playerID: player.playerID, season: season, team: team) {
+            HStack(spacing: 9) {
+                PlayerCard(playerID: player.playerID, name: player.name, width: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(player.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                    Text("\(player.points) 分 · \(player.rebounds) 篮板 · \(player.assists) 助攻")
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    Text("投篮 \(player.made)-\(player.attempted) · 三分 \(player.threeMade)-\(player.threeAttempted) · 抢断 \(player.steals)")
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Badge(title: "本场最佳")
             }
-            Spacer()
-            Badge(title: "本场最佳")
+            .padding(10)
+            .deskCard()
         }
-        .padding(10).deskCard()
     }
 
     private func teamStats(home: Team, away: Team) -> some View {
@@ -222,17 +225,20 @@ struct ResultDesk: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: 26)
                 ForEach(players) { player in
-                    HStack(spacing: 6) {
-                        PlayerThumb(playerID: player.playerID, name: player.name, width: 30, height: 36)
-                        Text(player.name)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    PlayerDetailButton(playerID: player.playerID, season: season, team: team) {
+                        HStack(spacing: 6) {
+                            PlayerThumb(playerID: player.playerID, name: player.name, width: 30, height: 36)
+                            Text(player.name)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 44)
+                        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
                     }
-                    .frame(height: 44)
-                    .overlay(alignment: .top) { Theme.line.frame(height: 1) }
                 }
                 Text("全队合计")
                     .font(.system(size: 11, weight: .bold))

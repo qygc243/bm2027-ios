@@ -268,13 +268,15 @@ private struct TeamOverview: View {
                           warm: !injured.isEmpty, tone: injured.isEmpty ? .win : nil)
             }
             ForEach(Array(injured.prefix(3))) { player in
-                HStack(spacing: 6) {
-                    PlayerThumb(playerID: player.id, name: player.name, width: 28, height: 32)
-                    Text("\(player.name) 伤停 \(player.injuryState) 天")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+                PlayerDetailButton(playerID: player.id, season: season, team: team) {
+                    HStack(spacing: 6) {
+                        PlayerThumb(playerID: player.id, name: player.name, width: 28, height: 32)
+                        Text("\(player.name) 伤停 \(player.injuryState) 天")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
             if season.staminaEnabled, let averageEnergy {
@@ -321,21 +323,23 @@ private struct TeamOverview: View {
     }
 
     private func leaderColumn(_ title: String, player: PlayerAverages, value: Double) -> some View {
-        VStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.muted)
-            PlayerCard(playerID: player.playerID, name: player.name, width: 86)
-            Text(player.name)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
-            Text(value.formatted(.number.precision(.fractionLength(1))))
-                .font(.system(size: 18, weight: .heavy))
-                .monospacedDigit()
-                .foregroundStyle(Theme.mint)
+        PlayerDetailButton(playerID: player.playerID, season: season, team: team) {
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                PlayerCard(playerID: player.playerID, name: player.name, width: 86)
+                Text(player.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+                Text(value.formatted(.number.precision(.fractionLength(1))))
+                    .font(.system(size: 18, weight: .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.mint)
+            }
         }
         .frame(maxWidth: .infinity)
     }

@@ -21,7 +21,13 @@ struct NewsItemRow: View {
                 gameRow(result)
             }
         case .injury(let injury):
-            injuryRow(injury)
+            if let player = season.players.first(where: { $0.id == injury.playerID }) {
+                PlayerDetailButton(playerID: player.id, season: season, team: team) {
+                    injuryRow(injury)
+                }
+            } else {
+                injuryRow(injury)
+            }
         }
     }
 

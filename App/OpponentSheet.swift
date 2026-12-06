@@ -343,20 +343,22 @@ struct OpponentSheet: View {
                     .padding(.vertical, 6)
             } else {
                 ForEach(Array(summary.topScorers.enumerated()), id: \.element.playerID) { index, player in
-                    HStack(spacing: 5) {
-                        PlayerThumb(playerID: player.playerID, name: player.name, width: 28, height: 32)
-                        Text(player.name)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                        Spacer(minLength: 0)
-                        Text(decimal(player.points))
-                            .font(.system(size: 11, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(index == 0 ? color : Theme.ink)
+                    PlayerDetailButton(playerID: player.playerID, season: season, team: leftTeam) {
+                        HStack(spacing: 5) {
+                            PlayerThumb(playerID: player.playerID, name: player.name, width: 28, height: 32)
+                            Text(player.name)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                            Spacer(minLength: 0)
+                            Text(decimal(player.points))
+                                .font(.system(size: 11, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(index == 0 ? color : Theme.ink)
+                        }
+                        .padding(.vertical, 5)
                     }
-                    .padding(.vertical, 5)
                     if index < summary.topScorers.count - 1 {
                         Divider().overlay(Theme.line)
                     }
@@ -390,18 +392,20 @@ struct OpponentSheet: View {
                     .padding(.vertical, 3)
             } else {
                 ForEach(summary.injuredPlayers) { player in
-                    HStack(spacing: 8) {
-                        PlayerThumb(playerID: player.id, name: player.name, width: 28, height: 32)
-                        Text(player.name)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 5)
-                        Text("伤停 \(player.injuryState) 天")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.gold)
+                    PlayerDetailButton(playerID: player.id, season: season, team: leftTeam) {
+                        HStack(spacing: 8) {
+                            PlayerThumb(playerID: player.id, name: player.name, width: 28, height: 32)
+                            Text(player.name)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 5)
+                            Text("伤停 \(player.injuryState) 天")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.gold)
+                        }
+                        .padding(.vertical, 3)
                     }
-                    .padding(.vertical, 3)
                 }
             }
         }

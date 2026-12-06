@@ -111,7 +111,12 @@ enum MatchEngine {
             playerForms = forms
             shootingForm = Self.drawForm(random: &random, standardDeviation: 0.015)
             box = BoxScore(teamID: teamID, players: roster.map {
-                PlayerLine(playerID: $0.player.id, name: $0.player.name, minutes: $0.slot.minutes)
+                PlayerLine(
+                    playerID: $0.player.id,
+                    name: $0.player.name,
+                    minutes: $0.slot.minutes,
+                    starter: $0.slot.starter
+                )
             })
         }
 

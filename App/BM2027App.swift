@@ -206,6 +206,8 @@ final class GameController: ObservableObject {
 struct Dashboard: View {
     @StateObject private var game = GameController()
     @EnvironmentObject private var themeStore: ThemeStore
+    @State private var debugPlayerDetail: PlayerDetailRequest?
+    @State private var inspectedDebugPlayerArguments = false
 
     var body: some View {
         ZStack {
@@ -229,6 +231,16 @@ struct Dashboard: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
                 .scrollIndicators(.hidden)
+                .sheet(item: $debugPlayerDetail) { request in
+                    PlayerDetailSheet(
+                        playerID: request.playerID,
+                        season: season,
+                        team: team,
+                        initialTab: request.initialTab
+                    )
+                    .environmentObject(themeStore)
+                }
+                .onAppear { presentDebugPlayerIfRequested(in: season) }
                 .overlay {
                     if let progress = game.progress {
                         AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
@@ -321,6 +333,22 @@ struct Dashboard: View {
     private func updateThemeTeam() {
         guard let season = game.season, let team = season.team(season.userTeamID) else { return }
         themeStore.setTeamCode(team.code)
+    }
+
+    private func presentDebugPlayerIfRequested(in season: Season) {
+        #if DEBUG
+        guard !inspectedDebugPlayerArguments else { return }
+        inspectedDebugPlayerArguments = true
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let detailIndex = arguments.firstIndex(of: "-debugPlayerDetail"),
+              arguments.indices.contains(detailIndex + 1),
+              let playerID = Int(arguments[detailIndex + 1]),
+              season.players.contains(where: { $0.id == playerID }) else { return }
+        let tabIndex = arguments.firstIndex(of: "-debugPlayerTab").flatMap { index in
+            arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) : nil
+        } ?? 0
+        debugPlayerDetail = PlayerDetailRequest(playerID: playerID, initialTab: tabIndex)
+        #endif
     }
 }
 

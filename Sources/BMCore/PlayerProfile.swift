@@ -1,0 +1,172 @@
+import Foundation
+
+public struct PlayerSeasonTotals: Sendable {
+    public let games: Int
+    public let starts: Int
+    public let minutes: Int
+    public let points: Int
+    public let insideMade: Int
+    public let insideAttempted: Int
+    public let midMade: Int
+    public let midAttempted: Int
+    public let threeMade: Int
+    public let threeAttempted: Int
+    public let freeThrowsMade: Int
+    public let freeThrowsAttempted: Int
+    public let offensiveRebounds: Int
+    public let defensiveRebounds: Int
+    public let assists: Int
+    public let steals: Int
+    public let blocks: Int
+    public let turnovers: Int
+    public let fouls: Int
+
+    public var rebounds: Int { offensiveRebounds + defensiveRebounds }
+    public var made: Int { insideMade + midMade + threeMade }
+    public var attempted: Int { insideAttempted + midAttempted + threeAttempted }
+    public var trueShooting: Double? {
+        let attempts = Double(attempted) + 0.44 * Double(freeThrowsAttempted)
+        guard attempts > 0 else { return nil }
+        return Double(points) / (2 * attempts)
+    }
+}
+
+public struct PlayerGameLogEntry: Identifiable, Sendable {
+    public let result: GameResult
+    public let teamID: Int
+    public let line: PlayerLine?
+
+    public var id: Int { result.id }
+    public var opponentID: Int { result.fixture.opponent(of: teamID) }
+    public var isHome: Bool { result.fixture.homeID == teamID }
+    public var won: Bool { result.winnerID == teamID }
+    public var teamPoints: Int { result.home.teamID == teamID ? result.home.points : result.away.points }
+    public var opponentPoints: Int { result.home.teamID == teamID ? result.away.points : result.home.points }
+}
+
+public struct PlayerProfile: Sendable {
+    public let player: Player
+    public let totals: PlayerSeasonTotals
+    public let gameLog: [PlayerGameLogEntry]
+    public let injuries: [InjuryRecord]
+}
+
+public enum PotentialGrade {
+    public static func label(for potential: Int) -> String {
+        switch potential {
+        case 11...: "S+"
+        case 10: "S"
+        case 9: "A"
+        case 7...8: "B"
+        case 6: "C"
+        default: "D"
+        }
+    }
+}
+
+public enum PlayerDraft {
+    public static func label(for draft: Int) -> String {
+        guard draft > 0 else { return "—" }
+        let year = draft / 100
+        let pick = draft % 100
+        return pick == 0 ? "\(year) · 落选" : "\(year) · 第 \(pick) 顺位"
+    }
+}
+
+public extension PlayerHonors {
+    var entries: [(title: String, count: Int, major: Bool)] {
+        [
+            ("总冠军", rings, true),
+            ("MVP", mvps, true),
+            ("FMVP", fmvps, true),
+            ("全明星", allStars, false),
+            ("全明星 MVP", allStarsMvps, false),
+            ("最佳一阵", allTeam1, false),
+            ("最佳二阵", allTeam2, false),
+            ("最佳三阵", allTeam3, false),
+            ("防守一阵", defTeam1, false),
+            ("防守二阵", defTeam2, false),
+            ("防守三阵", defTeam3, false),
+            ("最佳防守球员", dpoy, false),
+            ("最佳第六人", sixmans, false),
+            ("得分王", bestScorers, false),
+            ("篮板王", bestRebounders, false),
+            ("助攻王", bestPassers, false),
+            ("抢断王", bestStealers, false),
+            ("盖帽王", bestBlockers, false),
+            ("三分王", best3ptsers, false),
+            ("最佳新秀", bestRookie, false)
+        ]
+        .filter { $0.count > 0 }
+    }
+}
+
+public extension Season {
+    func playerProfile(_ playerID: Int) -> PlayerProfile? {
+        guard let player = players.first(where: { $0.id == playerID }) else { return nil }
+
+        var playedEntries: [PlayerGameLogEntry] = []
+        for result in results {
+            for box in [result.home, result.away] {
+                guard let line = box.players.first(where: { $0.playerID == playerID && $0.minutes > 0 }) else {
+                    continue
+                }
+                playedEntries.append(PlayerGameLogEntry(result: result, teamID: box.teamID, line: line))
+            }
+        }
+
+        let playedIDs = Set(playedEntries.map(\.id))
+        var gameLog = playedEntries
+        var loggedIDs = playedIDs
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        for injury in injuryLog where injury.playerID == playerID {
+            guard let endDate = utc.date(byAdding: .day, value: injury.days, to: injury.date) else { continue }
+            for result in results where result.fixture.includes(injury.teamID)
+                && result.fixture.date >= injury.date
+                && result.fixture.date < endDate
+                && !loggedIDs.contains(result.id) {
+                let played = [result.home, result.away].contains { box in
+                    box.players.contains { $0.playerID == playerID && $0.minutes > 0 }
+                }
+                guard !played else { continue }
+                gameLog.append(PlayerGameLogEntry(result: result, teamID: injury.teamID, line: nil))
+                loggedIDs.insert(result.id)
+            }
+        }
+
+        gameLog.sort {
+            if $0.result.fixture.date != $1.result.fixture.date {
+                return $0.result.fixture.date > $1.result.fixture.date
+            }
+            return $0.id > $1.id
+        }
+
+        let lines = playedEntries.compactMap(\.line)
+        let totals = PlayerSeasonTotals(
+            games: lines.count,
+            starts: lines.filter { $0.starter == true }.count,
+            minutes: lines.reduce(0) { $0 + $1.minutes },
+            points: lines.reduce(0) { $0 + $1.points },
+            insideMade: lines.reduce(0) { $0 + $1.insideMade },
+            insideAttempted: lines.reduce(0) { $0 + $1.insideAttempted },
+            midMade: lines.reduce(0) { $0 + $1.midMade },
+            midAttempted: lines.reduce(0) { $0 + $1.midAttempted },
+            threeMade: lines.reduce(0) { $0 + $1.threeMade },
+            threeAttempted: lines.reduce(0) { $0 + $1.threeAttempted },
+            freeThrowsMade: lines.reduce(0) { $0 + $1.freeThrowsMade },
+            freeThrowsAttempted: lines.reduce(0) { $0 + $1.freeThrowsAttempted },
+            offensiveRebounds: lines.reduce(0) { $0 + $1.offensiveRebounds },
+            defensiveRebounds: lines.reduce(0) { $0 + $1.defensiveRebounds },
+            assists: lines.reduce(0) { $0 + $1.assists },
+            steals: lines.reduce(0) { $0 + $1.steals },
+            blocks: lines.reduce(0) { $0 + $1.blocks },
+            turnovers: lines.reduce(0) { $0 + $1.turnovers },
+            fouls: lines.reduce(0) { $0 + $1.fouls }
+        )
+        let injuries = injuryLog.filter { $0.playerID == playerID }.sorted { $0.date > $1.date }
+
+        return PlayerProfile(player: player, totals: totals, gameLog: gameLog, injuries: injuries)
+    }
+}

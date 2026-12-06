@@ -227,6 +227,7 @@ public struct PlayerLine: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var blocks = 0
     public internal(set) var turnovers = 0
     public internal(set) var fouls = 0
+    public internal(set) var starter: Bool? = nil
 
     public var id: Int { playerID }
     public var made: Int { insideMade + midMade + threeMade }
