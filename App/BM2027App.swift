@@ -613,9 +613,7 @@ struct Dashboard: View {
                 if !$0 {
                     if shouldShowSummaryAlert {
                         didDismissSummaryAlert = true
-                    } else if game.renewalGate != nil {
-                        game.dismissRenewalGate()
-                    } else {
+                    } else if game.renewalGate == nil {
                         game.message = nil
                         game.incompleteLineupAlert = false
                     }

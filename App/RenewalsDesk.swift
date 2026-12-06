@@ -190,7 +190,7 @@ struct RenewalDesk: View {
                             Spacer(minLength: 2)
                             statusPill(negotiation)
                         }
-                        Text("\(player.position.code) · \(player.age) 岁 · 评分 \(player.rating) · 忠诚 \(loyaltyLabel(player.loyalty))")
+                        Text("\(player.position.code) · \(player.age) 岁 · 综评 \(player.rating) · 忠诚 \(loyaltyLabel(player.loyalty))")
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
@@ -231,7 +231,7 @@ struct RenewalDesk: View {
                             Spacer()
                             statusPill(negotiation)
                         }
-                        Text("主教练 · \(coach.age) 岁 · 技能 \(coach.techLevel + coach.techDev) · 忠诚 \(loyaltyLabel(coach.loyalty))")
+                        Text("主教练 · \(coach.age) 岁 · 忠诚 \(loyaltyLabel(coach.loyalty))")
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
@@ -384,26 +384,32 @@ private struct RenewalNegotiationSheet: View {
     private var isFinished: Bool { negotiation.status == .signed || negotiation.status == .broken }
 
     var body: some View {
-        ZStack {
-            Theme.background.ignoresSafeArea()
+            ZStack {
+                Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 11) {
-                        summaryCard
-                        conversation
-                        if isFinished {
-                            finishedState
-                        } else {
-                            contractControls
-                            probabilityCard
+                GeometryReader { geometry in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 11) {
+                            Spacer(minLength: 0)
+                            summaryCard
+                            if !negotiation.history.isEmpty {
+                                conversation
+                            }
+                            if isFinished {
+                                finishedState
+                            } else {
+                                contractControls
+                                probabilityCard
+                            }
                         }
+                        .padding(.horizontal, 15)
+                        .padding(.top, 9)
+                        .padding(.bottom, 16)
+                        .frame(minHeight: geometry.size.height)
                     }
-                    .padding(.horizontal, 15)
-                    .padding(.top, 9)
-                    .padding(.bottom, 16)
+                    .scrollIndicators(.hidden)
                 }
-                .scrollIndicators(.hidden)
                 actionBar
             }
             .frame(maxWidth: 540)
@@ -437,16 +443,21 @@ private struct RenewalNegotiationSheet: View {
                 Text(name)
                     .font(.system(size: 17, weight: .heavy))
                     .foregroundStyle(Theme.ink)
-                Text("\(team.name) · 耐心")
+                Text(subtitle)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
-            HStack(spacing: 3) {
-                ForEach(0..<5) { index in
-                    Circle()
-                        .fill(index < negotiation.patience ? Theme.gold : Theme.line)
-                        .frame(width: 7, height: 7)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text("耐心")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 3) {
+                    ForEach(0..<5) { index in
+                        Circle()
+                            .fill(index < negotiation.patience ? Theme.gold : Theme.line)
+                            .frame(width: 7, height: 7)
+                    }
                 }
             }
             Button { dismiss() } label: {
@@ -461,6 +472,20 @@ private struct RenewalNegotiationSheet: View {
         .padding(.horizontal, 15)
         .padding(.vertical, 9)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+    }
+
+    private var subtitle: String {
+        if let player {
+            return "\(player.position.code) · \(player.age) 岁 · 综评 \(player.rating) · 忠诚 \(loyaltyLabel(player.loyalty))"
+        }
+        if let coach {
+            return "主教练 · \(coach.age) 岁 · 忠诚 \(loyaltyLabel(coach.loyalty))"
+        }
+        return "续约谈判"
+    }
+
+    private func loyaltyLabel(_ value: Int) -> String {
+        ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
     }
 
     private var summaryCard: some View {
@@ -491,14 +516,8 @@ private struct RenewalNegotiationSheet: View {
             Text("谈判记录")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(Theme.muted)
-            if negotiation.history.isEmpty {
-                Text("尚未提交报价")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-            } else {
-                ForEach(negotiation.history) { message in
-                    messageBubble(message.text, speaker: message.speaker)
-                }
+            ForEach(negotiation.history) { message in
+                messageBubble(message.text, speaker: message.speaker)
             }
         }
         .padding(11)
@@ -649,16 +668,20 @@ private struct RenewalNegotiationSheet: View {
                 HStack(spacing: 7) {
                     Button("取消") { dismiss() }
                         .buttonStyle(RenewalActionStyle(primary: false))
-                    Button(counterSalary.map { "接受还价 \(money($0)) × \(negotiation.counterYears ?? 1)" } ?? "接受还价") {
-                        Task {
-                            let outcome = await game.acceptRenewalCounter(asset)
-                            if outcome?.result == .capExceeded {
-                                game.message = "超出工资帽空间，还价签不下来"
+                    if let counterSalary, negotiation.status == .negotiating {
+                        Button {
+                            Task {
+                                let outcome = await game.acceptRenewalCounter(asset)
+                                if outcome?.result == .capExceeded {
+                                    game.message = "超出工资帽空间，还价签不下来"
+                                }
                             }
+                        } label: {
+                            Text("接受还价 $\(money(counterSalary)) × \(negotiation.counterYears ?? 1)")
                         }
+                        .buttonStyle(RenewalActionStyle(primary: false))
+                        .disabled(game.busy || counterOverCap)
                     }
-                    .buttonStyle(RenewalActionStyle(primary: false))
-                    .disabled(game.busy || negotiation.counterStep == nil || negotiation.status != .negotiating || counterOverCap)
                     Button("提出报价") {
                         Task {
                             let outcome = await game.submitRenewal(asset, years: years, step: offerStep)

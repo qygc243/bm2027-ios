@@ -39,6 +39,35 @@ final class RenewalsTests: XCTestCase {
         XCTAssertEqual(RenewalRules.askingStep(years: 3, loyalty: 3), 20)
     }
 
+    func testBundledRenewalRosterUsesRealSalariesAndExpiringPlayers() throws {
+        var season = try Season(roster: .bundled(), seed: 24)
+        let teamID = season.userTeamID
+        let white = try XCTUnwrap(season.players.first { $0.name == "德里克·怀特" })
+        XCTAssertEqual(white.salary, 20_071_429)
+        XCTAssertEqual(white.contractYears, 4)
+
+        let playerPayroll = season.players
+            .filter { $0.teamID == teamID }
+            .reduce(0) { $0 + ($1.contractYears >= 2 ? $1.salary : 0) }
+        let coachSalary = season.coaches.first { $0.teamID == teamID }?.salary ?? 0
+        XCTAssertEqual(
+            season.renewalCommittedPayroll(teamID: teamID),
+            playerPayroll + coachSalary
+        )
+
+        season = try settingDay(season, day: season.leagueCalendar.renewalsDay)
+        let expiringNames = season.renewalAssets(for: teamID).compactMap { asset in
+            season.players.first { $0.id == asset.assetID }?.name
+        }
+        XCTAssertEqual(
+            expiringNames,
+            ["尼古拉·武切维奇", "小罗恩·哈珀", "马克斯·舒尔加", "约翰·汤杰"]
+        )
+        XCTAssertEqual(season.players.first { $0.id == white.id }?.salary, 20_071_429)
+        XCTAssertEqual(season.players.first { $0.id == white.id }?.contractYears, 4)
+        XCTAssertGreaterThanOrEqual(season.renewalCommittedPayroll(teamID: teamID), white.salary)
+    }
+
     func testSeededContractYearsStayWithinOriginalAgeRanges() throws {
         let roster = try Roster.bundled()
         let source = try XCTUnwrap(roster.players.first)

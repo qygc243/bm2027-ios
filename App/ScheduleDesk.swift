@@ -9,6 +9,7 @@ struct ScheduleDesk: View {
     @State private var pickingDay = false
     @State private var showCalendar = false
     @State private var showNews = false
+    @State private var showSeasonSummary = false
     @State private var scoutingFixture: Fixture?
     @State private var pendingScoutingResult: GameResult?
 
@@ -47,13 +48,28 @@ struct ScheduleDesk: View {
                     }
                 }
             }
-            newsSection
+            if isRenewalWindow {
+                offseasonNewsSection
+            } else {
+                newsSection
+            }
         }
         .sheet(isPresented: $showCalendar) {
             SeasonCalendarSheet(season: season, teamID: team.id)
         }
         .sheet(isPresented: $showNews) {
             AllNewsSheet(season: season, team: team)
+        }
+        .sheet(isPresented: $showSeasonSummary) {
+            NavigationStack {
+                SeasonSummaryDesk(season: season, archives: game.archives, team: team)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("关闭") { showSeasonSummary = false }
+                        }
+                    }
+            }
+            .environmentObject(game)
         }
         .sheet(isPresented: $pickingDay) {
             AdvancePickerSheet(season: season, teamID: team.id) { target, label in
@@ -398,6 +414,57 @@ struct ScheduleDesk: View {
                 .deskCard()
             }
         }
+    }
+
+    private var offseasonNewsSection: some View {
+        let champion = season.summary.flatMap { season.team($0.championID)?.name }
+        return VStack(spacing: 8) {
+            Button { showNews = true } label: {
+                offseasonRow(
+                    title: "联盟续约动态",
+                    detail: season.renewalNews ?? "查看今天的联盟续约动态",
+                    symbol: "arrow.left.arrow.right",
+                    accent: Theme.gold
+                )
+            }
+            .buttonStyle(.plain)
+            Button { showSeasonSummary = true } label: {
+                offseasonRow(
+                    title: "赛季总结",
+                    detail: champion.map { "总冠军 · \($0)" } ?? "查看本赛季总结",
+                    symbol: "trophy.fill",
+                    accent: Theme.mint
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func offseasonRow(title: String, detail: String, symbol: String, accent: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(accent)
+                .frame(width: 30, height: 30)
+                .background(Theme.tab, in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Text(detail)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.muted)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .deskCard()
     }
 
     private func matchup(next: Fixture, opponent: Team) -> some View {
