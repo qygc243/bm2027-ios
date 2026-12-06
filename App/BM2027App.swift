@@ -205,6 +205,7 @@ final class GameController: ObservableObject {
 @MainActor
 struct Dashboard: View {
     @StateObject private var game = GameController()
+    @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var debugPlayerDetail: PlayerDetailRequest?
     @State private var inspectedDebugPlayerArguments = false
@@ -231,7 +232,7 @@ struct Dashboard: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
                 .scrollIndicators(.hidden)
-                .sheet(item: $debugPlayerDetail) { request in
+                .fullScreenCover(item: $debugPlayerDetail) { request in
                     PlayerDetailSheet(
                         playerID: request.playerID,
                         season: season,
@@ -239,6 +240,7 @@ struct Dashboard: View {
                         initialTab: request.initialTab
                     )
                     .environmentObject(themeStore)
+                    .environmentObject(assets)
                 }
                 .onAppear { presentDebugPlayerIfRequested(in: season) }
                 .overlay {

@@ -18,6 +18,8 @@ struct PlayerDetailButton<Label: View>: View {
     let playerID: Int
     let season: Season
     let team: Team
+    @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var themeStore: ThemeStore
     @ViewBuilder let label: () -> Label
     @State private var request: PlayerDetailRequest?
 
@@ -28,13 +30,15 @@ struct PlayerDetailButton<Label: View>: View {
             label()
         }
         .buttonStyle(.plain)
-        .sheet(item: $request) { request in
+        .fullScreenCover(item: $request) { request in
             PlayerDetailSheet(
                 playerID: request.playerID,
                 season: season,
                 team: team,
                 initialTab: request.initialTab
             )
+            .environmentObject(themeStore)
+            .environmentObject(assets)
         }
     }
 }
@@ -75,6 +79,8 @@ struct PlayerDetailSheet: View {
     let season: Season
     let team: Team
     private let logStatAreaWidth: CGFloat = 221
+    @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTab: PlayerDetailTab
     @State private var shownResult: GameResult?
@@ -90,39 +96,43 @@ struct PlayerDetailSheet: View {
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
-            if let profile = season.playerProfile(playerID) {
-                ScrollView {
-                    VStack(spacing: 8) {
-                        navigationHeader
-                        hero(profile)
-                        informationGrid(profile.player)
-                        staminaStrip(profile.player)
-                        tabPicker
-                        selectedContent(profile)
-                    }
+            VStack(spacing: 0) {
+                navigationHeader
                     .padding(.horizontal, 14)
                     .padding(.top, 5)
-                    .padding(.bottom, 22)
-                    .frame(maxWidth: 540)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollIndicators(.hidden)
-            } else {
-                VStack(spacing: 12) {
-                    navigationHeader
+                    .padding(.bottom, 3)
+                if let profile = season.playerProfile(playerID) {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            hero(profile)
+                            informationGrid(profile.player)
+                            staminaStrip(profile.player)
+                            tabPicker
+                            selectedContent(profile)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 5)
+                        .padding(.bottom, 22)
+                        .frame(maxWidth: 540)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollIndicators(.hidden)
+                } else {
                     Text("暂无球员资料")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 100)
                         .deskCard()
+                        .padding(16)
                 }
-                .padding(16)
             }
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
         .sheet(item: $shownResult) { result in
             ResultSheet(result: result, season: season, team: team)
+                .environmentObject(themeStore)
+                .environmentObject(assets)
         }
     }
 
