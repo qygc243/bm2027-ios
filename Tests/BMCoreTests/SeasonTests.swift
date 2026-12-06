@@ -27,17 +27,18 @@ final class SeasonTests: XCTestCase {
 
     func testRotationValidationAndSubstitution() throws {
         var league = try season()
-        var rotation = league.rotation(1)
-        rotation[0].minutes += 1
-        XCTAssertThrowsError(try league.setRotation(rotation, for: 1)) {
+        let original = league.rotation(1)
+        var invalid = original
+        invalid[0].minutes += 1
+        XCTAssertThrowsError(try league.setRotation(invalid, for: 1)) {
             XCTAssertEqual($0 as? GameError, .invalidRotation)
         }
-        rotation[1].minutes -= 1
-        let rotationIDs = Set(rotation.map(\.id))
+        let rotationIDs = Set(original.map(\.id))
         let extra = try XCTUnwrap(league.roster(1).first {
             $0.injuryState == 0 && !rotationIDs.contains($0.id)
         })
-        rotation[5] = RotationSlot(playerID: extra.id, position: extra.position,
+        var rotation = original
+        rotation[5] = RotationSlot(playerID: extra.id, position: rotation[5].position,
                                    minutes: rotation[5].minutes, starter: false)
         try league.setRotation(rotation, for: 1)
         let gameDay = try XCTUnwrap(league.nextGameDay(for: 1))

@@ -115,6 +115,10 @@ public struct Season: Codable, Sendable {
         return nil
     }
     public func rotation(_ id: Int) -> [RotationSlot] { rotations[id] ?? [] }
+    public func lineupComplete(_ teamID: Int) -> Bool {
+        let starters = rotation(teamID).filter(\.starter)
+        return starters.count == 5 && Set(starters.map(\.position)).count == 5
+    }
 
     public func targetDay(for span: AdvanceSpan) -> Int? {
         guard day <= lastDay else { return nil }
@@ -233,28 +237,52 @@ public struct Season: Codable, Sendable {
     public static func autoRotation(for players: [Player]) -> [RotationSlot] {
         guard players.count >= 5 else { return [] }
         var available = players.sorted { $0.rating == $1.rating ? $0.id < $1.id : $0.rating > $1.rating }
-        let starterMinutes = players.count >= 9 ? [34, 35, 36, 35, 30] : Array(repeating: 48, count: 5)
+        let starterMinutes = [36, 36, 37, 36, 32]
         var slots = Position.allCases.enumerated().map { index, position in
             let match = available.firstIndex { $0.position == position }
                 ?? available.firstIndex { $0.secondaryPosition == position } ?? 0
             let player = available.remove(at: match)
             return RotationSlot(playerID: player.id, position: position, minutes: starterMinutes[index], starter: true)
         }
-        if players.count >= 9 {
-            for (player, minutes) in zip(available, [23, 19, 16, 12]) {
-                slots.append(RotationSlot(playerID: player.id, position: player.position, minutes: minutes, starter: false))
+        for position in Position.allCases {
+            let starterIndex = slots.firstIndex { $0.starter && $0.position == position }!
+            let benchIndex = available.firstIndex { $0.position == position }
+                ?? available.firstIndex { $0.secondaryPosition == position } ?? available.indices.first
+            if let benchIndex {
+                let player = available.remove(at: benchIndex)
+                slots.append(RotationSlot(
+                    playerID: player.id,
+                    position: position,
+                    minutes: 48 - slots[starterIndex].minutes,
+                    starter: false
+                ))
+            } else {
+                slots[starterIndex].minutes = 48
             }
         }
         return slots
     }
 
     public func validRotation(_ slots: [RotationSlot], for teamID: Int) -> Bool {
-        let starters = slots.filter(\.starter)
         let members = Set(roster(teamID).map(\.id))
-        return starters.count == 5 && Set(starters.map(\.position)).count == 5
-            && Set(slots.map(\.id)).count == slots.count
-            && slots.allSatisfy { members.contains($0.playerID) && ($0.starter ? 1...48 : 0...48).contains($0.minutes) }
-            && slots.reduce(0) { $0 + $1.minutes } == 240
+        guard team(teamID) != nil,
+              Set(slots.map(\.id)).count == slots.count,
+              slots.allSatisfy({ members.contains($0.playerID) }) else { return false }
+        for position in Position.allCases {
+            let atPosition = slots.filter { $0.position == position }
+            guard atPosition.count <= 2,
+                  Set(atPosition.map(\.starter)).count == atPosition.count else { return false }
+            if atPosition.count == 1 {
+                guard atPosition[0].minutes == 48 else { return false }
+            } else if atPosition.count == 2 {
+                guard let starter = atPosition.first(where: \.starter),
+                      let bench = atPosition.first(where: { !$0.starter }),
+                      (1...48).contains(starter.minutes),
+                      (1...47).contains(bench.minutes),
+                      starter.minutes + bench.minutes == 48 else { return false }
+            }
+        }
+        return true
     }
 
     public mutating func setRotation(_ slots: [RotationSlot], for teamID: Int) throws {
@@ -265,6 +293,7 @@ public struct Season: Codable, Sendable {
     @discardableResult
     public mutating func simulate(through targetDay: Int) throws -> GameResult? {
         guard day <= lastDay, targetDay >= day else { throw GameError.seasonFinished }
+        guard lineupComplete(userTeamID) else { throw GameError.incompleteLineup }
         var userResult: GameResult?
         let finalDay = min(targetDay, lastDay)
         while day <= finalDay {
@@ -276,6 +305,7 @@ public struct Season: Codable, Sendable {
 
     public mutating func simulateNextDay() throws -> DayReport {
         guard day <= lastDay else { throw GameError.seasonFinished }
+        guard lineupComplete(userTeamID) else { throw GameError.incompleteLineup }
         let simulatedDay = day
         let previousInjuryCount = injuryLog.count
         rebuildAIRotations()
@@ -508,6 +538,9 @@ public struct Season: Codable, Sendable {
         injuryLog = try container.decodeIfPresent([InjuryRecord].self, forKey: .injuryLog) ?? []
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
         random = try container.decode(GameRandom.self, forKey: .random)
+        for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
+            rotations[team.id] = Self.autoRotation(for: roster(team.id))
+        }
     }
 
     public func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {
