@@ -17,6 +17,12 @@ private enum RankingScope: String, CaseIterable {
     case awards = "奖项榜"
 }
 
+private enum HistoryScope: String, CaseIterable {
+    case champions = "历届冠军"
+    case awards = "各项奖项"
+    case myTeam = "我的球队"
+}
+
 private struct BracketMatchup: Identifiable {
     let id: String
     let slot: Int
@@ -36,15 +42,21 @@ struct LeagueDesk: View {
     @EnvironmentObject private var assets: AssetLibrary
     let season: Season
     let team: Team
+    let archives: [SeasonArchive]
+    @ObservedObject var game: GameController
     @State private var section: LeagueSection = .rankings
     @State private var scope: RankingScope
+    @State private var selectedAward: SeasonAwardCategory = .mvp
+    @State private var historyScope: HistoryScope = .champions
     @State private var selectedSeries: PostseasonSeriesView?
     @State private var selectedResult: GameResult?
     @State private var seriesResult: GameResult?
 
-    init(season: Season, team: Team) {
+    init(season: Season, team: Team, archives: [SeasonArchive], game: GameController) {
         self.season = season
         self.team = team
+        self.archives = archives
+        self.game = game
         _scope = State(initialValue: team.conference == .east ? .east : .west)
     }
 
@@ -54,10 +66,16 @@ struct LeagueDesk: View {
             sectionPicker
             if section == .rankings {
                 rankingContent
+            } else if section == .history {
+                historyContent
             } else {
                 placeholder("将在 M5 做")
             }
         }
+        .onAppear(perform: consumeBracketRequest)
+        .onChange(of: game.openLeagueBracket) { _ in consumeBracketRequest() }
+        .onChange(of: game.openLeagueAwards) { _ in consumeNavigationRequest() }
+        .onChange(of: game.openLeagueHistory) { _ in consumeNavigationRequest() }
     }
 
     private var sectionPicker: some View {
@@ -82,7 +100,7 @@ struct LeagueDesk: View {
             if scope == .matchups {
                 bracketContent
             } else if scope == .awards {
-                placeholder("将在 M3 做")
+                awardContent
             } else {
                 rankingsTable
                 Text("1–6 直通季后赛 · 7–10 附加赛")
@@ -100,6 +118,263 @@ struct LeagueDesk: View {
         .sheet(item: $selectedResult) { result in
             ResultSheet(result: result, season: season, team: team)
                 .environmentObject(assets)
+        }
+    }
+
+    private var awardContent: some View {
+        let race = season.awardRace(for: selectedAward)
+        return VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(SeasonAwardCategory.allCases) { category in
+                        sectionChip(category.title, selected: selectedAward == category, compact: true) {
+                            selectedAward = category
+                        }
+                    }
+                }
+            }
+            Text(awardRuleText(race))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                if selectedAward == .coach {
+                    VStack(spacing: 0) {
+                        ForEach(Array(race.coaches.enumerated()), id: \.element.id) { index, entry in
+                            HStack(spacing: 8) {
+                                Text("\(index + 1)")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(index == 0 ? Theme.gold : Theme.muted)
+                                    .frame(width: 18)
+                                if let coachTeam = season.team(entry.teamID) {
+                                    TeamMark(team: coachTeam, size: 30, bare: true)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.coachName).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.ink)
+                                    Text("\(entry.teamName) · \(entry.wins) 胜 · 预期 \(String(format: "%.1f", entry.expectedWins)) 胜")
+                                        .font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                Text(String(format: "%+.1f", entry.score))
+                                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(Theme.win)
+                            }
+                            .frame(minHeight: 45)
+                            if index < race.coaches.count - 1 { Divider().overlay(Theme.line) }
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .deskCard()
+                } else if race.players.isEmpty {
+                    Text("达到出场门槛后显示实时排名。")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .deskCard()
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(race.players.enumerated()), id: \.element.id) { index, entry in
+                            awardRaceRow(entry, rank: index + 1)
+                            if index < race.players.count - 1 { Divider().overlay(Theme.line) }
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .deskCard()
+                }
+            Text("点球员打开球员详情。赛季结束时按最终排名颁奖。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func awardRaceRow(_ entry: AwardRaceEntry, rank: Int) -> some View {
+        let player = season.players.first { $0.id == entry.playerID }
+        let opponent = season.team(entry.teamID)
+        return PlayerDetailButton(playerID: entry.playerID, season: season, team: team) {
+            HStack(spacing: 7) {
+                Text(entry.exclusionReason == nil ? "\(rank)" : "–")
+                    .font(.system(size: 12, weight: .heavy))
+                    .foregroundStyle(rank == 1 ? Theme.gold : Theme.muted)
+                    .frame(width: 18)
+                if let player { PlayerThumb(playerID: player.id, name: player.name, width: 34, height: 40) }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(player?.name ?? "球员")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        if entry.teamID == team.id {
+                            Text("我的球队")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(Theme.onAccent)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .background(Theme.mint, in: Capsule())
+                        }
+                    }
+                    if let reason = entry.exclusionReason {
+                        Text(reason).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(2)
+                    } else {
+                        Text("\(opponent?.name ?? "球队") · \(opponent?.conference == .east ? "东部" : "西部")第 \(entry.seed) · "
+                             + "\(String(format: "%.1f", average(entry.totals.points, entry.totals.games)))分 "
+                             + "\(String(format: "%.1f", average(entry.totals.rebounds, entry.totals.games)))板 "
+                             + "\(String(format: "%.1f", average(entry.totals.assists, entry.totals.games)))助")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 2)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(String(format: "%.1f", entry.value))
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(entry.exclusionReason == nil ? Theme.win : Theme.muted)
+                    Text(selectedAward.valueLabel)
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(minHeight: 51)
+            .opacity(entry.exclusionReason == nil ? 1 : 0.55)
+        }
+    }
+
+    private func awardRuleText(_ race: AwardRace) -> String {
+        let threshold = "出场 ≥ \(race.requiredGames) 场（赛季进行中按已赛 \(race.gamesPlayed) 场折算）"
+        switch selectedAward {
+        case .mvp: return "\(threshold)，球队需进入分区前 4，按效率值排名。"
+        case .defense: return "\(threshold)，球队需进入分区前 8，按防守值排名。"
+        case .rookie: return "\(threshold)，仅限联盟年限为 0 的新秀，按效率值排名。"
+        case .sixthMan: return "\(threshold)，首发比例不超过 30%，按效率值排名。"
+        case .coach: return "按季前阵容实力计算预期胜场，实际胜场超出越多排名越高。"
+        }
+    }
+
+    private var historyContent: some View {
+        let summaries = historySummaries
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                ForEach(HistoryScope.allCases, id: \.self) { value in
+                    sectionChip(value.rawValue, selected: historyScope == value, compact: true) {
+                        historyScope = value
+                    }
+                }
+            }
+            if summaries.isEmpty {
+                Text("总决赛结束后，这里会保存每个赛季的总结。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .deskCard()
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(summaries, id: \.startYear) { summary in
+                        if historyScope == .awards {
+                            ForEach(Array(historyAwards(summary).enumerated()), id: \.offset) { _, item in
+                                summaryHistoryLink(summary, text: "\(yearLabel(summary.startYear)) · \(item.0) \(item.1)")
+                            }
+                        } else {
+                            let text = historyScope == .champions
+                                ? championHistoryText(summary)
+                                : userHistoryText(summary)
+                            summaryHistoryLink(summary, text: text)
+                        }
+                        Divider().overlay(Theme.line)
+                    }
+                }
+                .padding(.horizontal, 11)
+                .deskCard()
+            }
+            Text("点一季打开该赛季的总结；各项奖项记录也会累加到球员荣誉。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+        }
+        .navigationDestination(isPresented: $showSummaryFromHistory) {
+            if let selectedHistorySummary {
+                SeasonSummaryDesk(season: season, archives: archives, team: team, initialYear: selectedHistorySummary.startYear)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            }
+        }
+    }
+
+    @State private var selectedHistorySummary: SeasonSummary?
+    @State private var showSummaryFromHistory = false
+
+    private var historySummaries: [SeasonSummary] {
+        var values = archives.compactMap(\.summary)
+        if let summary = season.summary { values.append(summary) }
+        var seen = Set<Int>()
+        return values.sorted { $0.startYear > $1.startYear }.filter { seen.insert($0.startYear).inserted }
+    }
+
+    private func summaryHistoryLink(_ summary: SeasonSummary, text: String) -> some View {
+        Button {
+            selectedHistorySummary = summary
+            showSummaryFromHistory = true
+        } label: {
+            HStack(spacing: 7) {
+                Text(text)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.muted)
+            }
+            .frame(minHeight: 38)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func historyAwards(_ summary: SeasonSummary) -> [(String, String)] {
+        [
+            ("MVP", summary.awards.mvp?.name),
+            ("最佳防守", summary.awards.defense?.name),
+            ("最佳新秀", summary.awards.rookie?.name),
+            ("最佳第六人", summary.awards.sixthMan?.name),
+            ("最佳教练", summary.awards.coach?.name),
+            ("FMVP", summary.awards.fmvp?.name)
+        ].compactMap { title, name in name.map { (title, $0) } }
+    }
+
+    private func championHistoryText(_ summary: SeasonSummary) -> String {
+        let champion = summary.allTeams.first { $0.teamID == summary.championID }?.teamName ?? "总冠军"
+        let runner = summary.allTeams.first { $0.teamID == summary.runnerUpID }?.teamName ?? "对手"
+        return "\(yearLabel(summary.startYear)) · \(champion) \(summary.championWins)–\(summary.runnerUpWins) 胜 \(runner)"
+    }
+
+    private func userHistoryText(_ summary: SeasonSummary) -> String {
+        guard let team = summary.userTeam else { return "\(yearLabel(summary.startYear)) · 未进季后赛" }
+        return "\(yearLabel(summary.startYear)) · \(team.wins)–\(team.losses) \(team.conference == .east ? "东部" : "西部")第 \(team.seed) · \(team.playoffResult)"
+    }
+
+    private func yearLabel(_ year: Int) -> String {
+        "\(year)–\(String(format: "%02d", (year + 1) % 100))"
+    }
+
+    private func average(_ total: Int, _ games: Int) -> Double {
+        games > 0 ? Double(total) / Double(games) : 0
+    }
+
+    private func consumeBracketRequest() {
+        consumeNavigationRequest()
+    }
+
+    private func consumeNavigationRequest() {
+        if game.openLeagueBracket {
+            section = .rankings
+            scope = .matchups
+            game.openLeagueBracket = false
+        }
+        if game.openLeagueAwards {
+            section = .rankings
+            scope = .awards
+            game.openLeagueAwards = false
+        }
+        if game.openLeagueHistory {
+            section = .history
+            game.openLeagueHistory = false
         }
     }
 

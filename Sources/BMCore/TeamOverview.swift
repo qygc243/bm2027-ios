@@ -139,11 +139,69 @@ public extension Season {
            let finalsDate = allPostseasonSeries().first(where: { $0.series.round == .finals })?
             .games.compactMap(\.result).last?.fixture.date {
             let champion = team(championID)?.name ?? "球队"
+            let finals = allPostseasonSeries().first { $0.series.round == .finals }
+            let runnerUpID = finals.map {
+                $0.series.higherSeedTeamID == championID
+                    ? $0.series.lowerSeedTeamID : $0.series.higherSeedTeamID
+            } ?? championID
+            let championWins = finals?.wins(for: championID) ?? 0
+            let runnerUpWins = finals?.wins(for: runnerUpID) ?? 0
             items.append(NewsItem(
                 id: "champion-\(championID)",
                 date: finalsDate,
-                kind: .story("季后赛结束 · 总冠军 \(champion)")
+                kind: .story("总冠军：\(champion) \(championWins)–\(runnerUpWins) \(team(runnerUpID)?.name ?? "球队")")
             ))
+            if let awards {
+                let majorPlayers: [(String, SeasonAwardPlayer?)] = [
+                    ("MVP", awards.mvp),
+                    ("最佳防守球员", awards.defense),
+                    ("最佳新秀", awards.rookie),
+                    ("最佳第六人", awards.sixthMan),
+                    ("FMVP", awards.fmvp)
+                ]
+                for (title, player) in majorPlayers {
+                    guard let player else { continue }
+                    items.append(NewsItem(
+                        id: "award-\(summary?.startYear ?? leagueCalendar.startYear)-\(title)",
+                        date: finalsDate,
+                        kind: .story("\(title)：\(player.name)（\(player.teamName)）")
+                    ))
+                }
+                if let coach = awards.coach {
+                    items.append(NewsItem(
+                        id: "award-\(leagueCalendar.startYear)-coach",
+                        date: finalsDate,
+                        kind: .story("最佳教练：\(coach.name)（\(coach.teamName)）")
+                    ))
+                }
+                for (index, team) in awards.allLeagueTeams.enumerated() {
+                    let tier = ["一阵", "二阵", "三阵"].indices.contains(index) ? ["一阵", "二阵", "三阵"][index] : "\(index + 1) 阵"
+                    for player in team {
+                        items.append(NewsItem(
+                            id: "award-\(leagueCalendar.startYear)-all-league-\(index)-\(player.playerID)",
+                            date: finalsDate,
+                            kind: .story("\(player.name) 入选最佳阵容\(tier)（\(player.teamName)）")
+                        ))
+                    }
+                }
+                for (index, team) in awards.allDefenseTeams.enumerated() {
+                    let tier = ["一阵", "二阵", "三阵"].indices.contains(index) ? ["一阵", "二阵", "三阵"][index] : "\(index + 1) 阵"
+                    for player in team {
+                        items.append(NewsItem(
+                            id: "award-\(leagueCalendar.startYear)-all-defense-\(index)-\(player.playerID)",
+                            date: finalsDate,
+                            kind: .story("\(player.name) 入选最佳防守阵容\(tier)（\(player.teamName)）")
+                        ))
+                    }
+                }
+                for leader in awards.leaders {
+                    items.append(NewsItem(
+                        id: "leader-\(leagueCalendar.startYear)-\(leader.category.rawValue)",
+                        date: finalsDate,
+                        kind: .story("\(leader.category.honorTitle)：\(leader.player.name)（\(leader.player.teamName)）")
+                    ))
+                }
+            }
         }
         return items.sorted { lhs, rhs in
             if lhs.date != rhs.date { return lhs.date > rhs.date }

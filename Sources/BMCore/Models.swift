@@ -28,26 +28,26 @@ public struct Team: Codable, Identifiable, Sendable {
 }
 
 public struct PlayerHonors: Codable, Sendable {
-    public let allStars: Int
-    public let allStarsMvps: Int
-    public let allTeam1: Int
-    public let allTeam2: Int
-    public let allTeam3: Int
-    public let best3ptsers: Int
-    public let bestBlockers: Int
-    public let bestPassers: Int
-    public let bestRebounders: Int
-    public let bestRookie: Int
-    public let bestScorers: Int
-    public let bestStealers: Int
-    public let defTeam1: Int
-    public let defTeam2: Int
-    public let defTeam3: Int
-    public let dpoy: Int
-    public let fmvps: Int
-    public let mvps: Int
-    public let rings: Int
-    public let sixmans: Int
+    public internal(set) var allStars: Int
+    public internal(set) var allStarsMvps: Int
+    public internal(set) var allTeam1: Int
+    public internal(set) var allTeam2: Int
+    public internal(set) var allTeam3: Int
+    public internal(set) var best3ptsers: Int
+    public internal(set) var bestBlockers: Int
+    public internal(set) var bestPassers: Int
+    public internal(set) var bestRebounders: Int
+    public internal(set) var bestRookie: Int
+    public internal(set) var bestScorers: Int
+    public internal(set) var bestStealers: Int
+    public internal(set) var defTeam1: Int
+    public internal(set) var defTeam2: Int
+    public internal(set) var defTeam3: Int
+    public internal(set) var dpoy: Int
+    public internal(set) var fmvps: Int
+    public internal(set) var mvps: Int
+    public internal(set) var rings: Int
+    public internal(set) var sixmans: Int
 }
 
 public struct Player: Codable, Identifiable, Sendable {
@@ -83,7 +83,7 @@ public struct Player: Codable, Identifiable, Sendable {
     public let nationality: String
     public internal(set) var injuryState: Int
     public internal(set) var energy: Int = 99
-    public let honors: PlayerHonors
+    public internal(set) var honors: PlayerHonors
 
     private enum CodingKeys: String, CodingKey {
         case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
