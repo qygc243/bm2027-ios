@@ -333,6 +333,9 @@ private struct RenewalNegotiationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var years: Int
     @State private var step: Double
+    @State private var measurements = RenewalNegotiationLayout()
+    @State private var maximumSheetHeight: CGFloat = 0
+    @State private var selectedDetent: PresentationDetent = .large
 
     init(
         asset: RenewalAsset,
@@ -382,16 +385,38 @@ private struct RenewalNegotiationSheet: View {
         return !season.renewalOfferWithinCeiling(asset, salary: counterSalary)
     }
     private var isFinished: Bool { negotiation.status == .signed || negotiation.status == .broken }
+    private var contentHeight: CGFloat {
+        measurements.header + measurements.content + measurements.actions
+    }
+    private var compactSheetHeight: CGFloat {
+        contentHeight
+    }
+    private var needsLargeDetent: Bool {
+        maximumSheetHeight > 0 && contentHeight > maximumSheetHeight
+    }
+    private var sheetDetents: Set<PresentationDetent> {
+        guard maximumSheetHeight > 0, contentHeight > 0, !needsLargeDetent else {
+            return [.large]
+        }
+        return [.height(compactSheetHeight), .large]
+    }
 
     var body: some View {
+        GeometryReader { geometry in
             ZStack {
                 Theme.background.ignoresSafeArea()
-            VStack(spacing: 0) {
-                header
-                GeometryReader { geometry in
+                VStack(spacing: 0) {
+                    header
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: RenewalNegotiationLayoutKey.self,
+                                    value: RenewalNegotiationLayout(header: proxy.size.height)
+                                )
+                            }
+                        }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 11) {
-                            Spacer(minLength: 0)
                             summaryCard
                             if !negotiation.history.isEmpty {
                                 conversation
@@ -406,22 +431,58 @@ private struct RenewalNegotiationSheet: View {
                         .padding(.horizontal, 15)
                         .padding(.top, 9)
                         .padding(.bottom, 16)
-                        .frame(minHeight: geometry.size.height)
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: RenewalNegotiationLayoutKey.self,
+                                    value: RenewalNegotiationLayout(content: proxy.size.height)
+                                )
+                            }
+                        }
                     }
                     .scrollIndicators(.hidden)
+                    .frame(maxHeight: .infinity)
+                    actionBar
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: RenewalNegotiationLayoutKey.self,
+                                    value: RenewalNegotiationLayout(actions: proxy.size.height)
+                                )
+                            }
+                        }
                 }
-                actionBar
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
+            .onAppear {
+                updateSheetGeometry(size: geometry.size.height)
+            }
+            .onChange(of: geometry.size.height) { height in
+                updateSheetGeometry(size: height)
+            }
+            .onPreferenceChange(RenewalNegotiationLayoutKey.self) { value in
+                measurements = value
+                updateSelectedDetent()
+            }
         }
-        .presentationDetents([.large])
+        .presentationDetents(sheetDetents, selection: $selectedDetent)
         .presentationDragIndicator(.visible)
         .onChange(of: negotiation.counterStep) { newValue in
             guard let newValue else { return }
             step = Double(newValue)
             years = negotiation.counterYears ?? years
         }
+    }
+
+    private func updateSheetGeometry(size: CGFloat) {
+        maximumSheetHeight = max(maximumSheetHeight, size)
+        updateSelectedDetent()
+    }
+
+    private func updateSelectedDetent() {
+        guard maximumSheetHeight > 0, contentHeight > 0 else { return }
+        selectedDetent = needsLargeDetent ? .large : .height(compactSheetHeight)
     }
 
     private var header: some View {
@@ -706,6 +767,23 @@ private struct RenewalNegotiationSheet: View {
             return String(format: "%.2f 亿", Double(amount) / 100_000_000)
         }
         return String(format: "%.0f 万", Double(amount) / 10_000)
+    }
+}
+
+private struct RenewalNegotiationLayout: Equatable {
+    var header: CGFloat = 0
+    var content: CGFloat = 0
+    var actions: CGFloat = 0
+}
+
+private struct RenewalNegotiationLayoutKey: PreferenceKey {
+    static var defaultValue = RenewalNegotiationLayout()
+
+    static func reduce(value: inout RenewalNegotiationLayout, nextValue: () -> RenewalNegotiationLayout) {
+        let next = nextValue()
+        if next.header > 0 { value.header = next.header }
+        if next.content > 0 { value.content = next.content }
+        if next.actions > 0 { value.actions = next.actions }
     }
 }
 
