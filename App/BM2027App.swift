@@ -79,10 +79,12 @@ final class GameController: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var progress: AdvanceProgress?
     @Published var message: String?
+    @Published var incompleteLineupAlert = false
     @Published var desk: Desk = .home
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
     @Published var summary: AdvanceSummary?
+    private var pendingRotation: [RotationSlot]?
 
     private let store = GameStore(url: URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
@@ -178,7 +180,7 @@ final class GameController: ObservableObject {
             if let updatedSeason = try? await store.load() {
                 season = updatedSeason
             }
-            message = error.localizedDescription
+            handle(error)
         }
     }
 
@@ -187,9 +189,24 @@ final class GameController: ObservableObject {
     }
 
     func saveRotation(_ slots: [RotationSlot]) async {
-        await perform("正在保存轮换…") {
+        if busy {
+            pendingRotation = slots
+            return
+        }
+        await perform("正在保存阵容…") {
             season = try await store.setRotation(slots)
         }
+        if let pendingRotation {
+            self.pendingRotation = nil
+            await saveRotation(pendingRotation)
+        }
+    }
+
+    func autoRotation() async {
+        guard let season else { return }
+        let roster = season.roster(season.userTeamID)
+        let healthy = roster.filter { $0.injuryState == 0 }
+        await saveRotation(Season.autoRotation(for: healthy.count >= 5 ? healthy : roster))
     }
 
     func editPlayer(_ id: Int, _ edit: PlayerEdit) async -> Bool {
@@ -220,7 +237,15 @@ final class GameController: ObservableObject {
         busy = true
         defer { busy = false }
         do { try await action() }
-        catch { message = error.localizedDescription }
+        catch { handle(error) }
+    }
+
+    private func handle(_ error: Error) {
+        if let gameError = error as? GameError, gameError == .incompleteLineup {
+            incompleteLineupAlert = true
+        } else {
+            message = error.localizedDescription
+        }
     }
 }
 
@@ -237,24 +262,34 @@ struct Dashboard: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             if let season = game.season, let team = season.team(season.userTeamID) {
-                ScrollView {
-                    Group {
-                        switch game.desk {
-                        case .home: ScheduleDesk(season: season, team: team, game: game)
-                        case .team: TeamDesk(season: season, team: team, game: game)
-                        case .league: LeagueDesk(season: season, team: team)
-                        case .trade: TradeDesk(season: season, team: team, game: game)
-                        case .more: MoreDesk(team: team, teams: season.teams)
+                Group {
+                    if game.desk == .team && game.teamSection == .lineup {
+                        TeamDesk(season: season, team: team, game: game)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 5)
+                            .frame(maxWidth: 540)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    } else {
+                        ScrollView {
+                            Group {
+                                switch game.desk {
+                                case .home: ScheduleDesk(season: season, team: team, game: game)
+                                case .team: TeamDesk(season: season, team: team, game: game)
+                                case .league: LeagueDesk(season: season, team: team)
+                                case .trade: TradeDesk(season: season, team: team, game: game)
+                                case .more: MoreDesk(team: team, teams: season.teams)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 5)
+                            .padding(.bottom, 12)
+                            .frame(maxWidth: 540)
+                            .frame(maxWidth: .infinity)
                         }
+                        .scrollIndicators(.hidden)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 5)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: 540)
-                    .frame(maxWidth: .infinity)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
-                .scrollIndicators(.hidden)
                 .fullScreenCover(item: $debugPlayerDetail) { request in
                     PlayerDetailSheet(
                         playerID: request.playerID,
@@ -302,13 +337,30 @@ struct Dashboard: View {
             updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
-        .alert("经理办公室", isPresented: Binding(
-            get: { game.message != nil },
-            set: { if !$0 { game.message = nil } }
+        .alert(game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室", isPresented: Binding(
+            get: { game.message != nil || game.incompleteLineupAlert },
+            set: {
+                if !$0 {
+                    game.message = nil
+                    game.incompleteLineupAlert = false
+                }
+            }
         )) {
-            Button("确定", role: .cancel) { game.message = nil }
+            if game.incompleteLineupAlert {
+                Button("自动排阵") { Task { await game.autoRotation() } }
+                Button("去排阵") {
+                    game.incompleteLineupAlert = false
+                    game.desk = .team
+                    game.teamSection = .lineup
+                }
+                Button("取消", role: .cancel) { game.incompleteLineupAlert = false }
+            } else {
+                Button("确定", role: .cancel) { game.message = nil }
+            }
         } message: {
-            Text(game.message ?? "")
+            Text(game.incompleteLineupAlert
+                 ? "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
+                 : game.message ?? "")
         }
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {
@@ -374,6 +426,11 @@ struct Dashboard: View {
         guard !inspectedDebugPlayerArguments else { return }
         inspectedDebugPlayerArguments = true
         let arguments = ProcessInfo.processInfo.arguments
+        if let lineupIndex = arguments.firstIndex(of: "-debugLineupScene"),
+           arguments.indices.contains(lineupIndex + 1) {
+            game.desk = .team
+            game.teamSection = .lineup
+        }
         if let editorIndex = arguments.firstIndex(of: "-debugPlayerEditor"),
            arguments.indices.contains(editorIndex + 1),
            let playerID = Int(arguments[editorIndex + 1]),

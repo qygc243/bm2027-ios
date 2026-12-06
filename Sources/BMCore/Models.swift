@@ -314,12 +314,13 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
 }
 
 public enum GameError: LocalizedError, Equatable, Sendable {
-    case rosterUnavailable, invalidRotation, seasonFinished, invalidTrade, salaryMismatch, unsupportedSave, playerNotFound
+    case rosterUnavailable, invalidRotation, incompleteLineup, seasonFinished, invalidTrade, salaryMismatch, unsupportedSave, playerNotFound
 
     public var errorDescription: String? {
         switch self {
         case .rosterUnavailable: return "无法读取内置名单。"
-        case .invalidRotation: return "需要五个不同位置的首发球员，全队时间合计 240 分钟；单人最多 48 分钟。"
+        case .invalidRotation: return "每个位置需要分配 48 分钟，且不能重复安排球员或位置。"
+        case .incompleteLineup: return "首发阵容未满 5 人，请先完成排阵。"
         case .seasonFinished: return "常规赛已结束。"
         case .invalidTrade: return "请选择双方各至少一名球员，并确保交易后双方均至少有五人。"
         case .salaryMismatch: return "报价未通过游戏内薪资匹配。"

@@ -19,24 +19,43 @@ struct TeamDesk: View {
     @ObservedObject var game: GameController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: game.teamSection == .lineup ? 7 : 12) {
             let record = season.records[team.id]
-            HStack(spacing: 9) {
-                if assets.teamLogo(team.id) != nil {
-                    TeamMark(team: team, size: 58)
+            if game.teamSection == .lineup {
+                HStack(spacing: 7) {
+                    TeamMark(team: team, size: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(team.code + " / 我的球队")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .tracking(0.8).foregroundStyle(Theme.mint)
+                        Text(team.name)
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                        Text("\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负")
+                            .font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
                 }
-                DeskHeader(
-                    overline: team.code + " / 我的球队",
-                    title: team.name,
-                    subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
-                )
+                .padding(.horizontal, 2)
+                .padding(.bottom, 3)
+            } else {
+                HStack(spacing: 9) {
+                    if assets.teamLogo(team.id) != nil {
+                        TeamMark(team: team, size: 58)
+                    }
+                    DeskHeader(
+                        overline: team.code + " / 我的球队",
+                        title: team.name,
+                        subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
+                    )
+                }
             }
             sectionPicker
             switch game.teamSection {
             case .overview:
                 TeamOverview(season: season, team: team, game: game)
             case .lineup:
-                RotationDesk(season: season, team: team, game: game)
+                LineupDesk(season: season, team: team, game: game)
+                    .frame(maxHeight: .infinity)
             case .coach, .training:
                 placeholder("将在 M4 做")
             case .finances:
@@ -48,18 +67,19 @@ struct TeamDesk: View {
     }
 
     private var sectionPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
+        let compact = game.teamSection == .lineup
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: compact ? 5 : 7) {
                 ForEach(TeamSection.allCases, id: \.self) { section in
                     let selected = game.teamSection == section
                     Button {
                         game.teamSection = section
                     } label: {
                         Text(section.rawValue)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: compact ? 9 : 12, weight: .semibold))
                             .foregroundStyle(selected ? Theme.onAccent : Theme.ink)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 34)
+                            .padding(.horizontal, compact ? 9 : 14)
+                            .frame(minHeight: compact ? 24 : 34)
                             .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                             .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                     }
