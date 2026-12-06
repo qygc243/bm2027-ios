@@ -109,6 +109,15 @@ public actor GameStore {
         return league.season
     }
 
+    public func dismissSeasonSummaryPrompt() throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.markSeasonSummaryPromptDismissed()
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     private func persist(_ league: League) throws {
         let data = try JSONEncoder().encode(Save(version: 5, league: league))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

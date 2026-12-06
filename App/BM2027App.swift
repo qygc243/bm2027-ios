@@ -75,12 +75,16 @@ struct PlayerEditorRequest: Identifiable {
 @MainActor
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
+    @Published private(set) var archives: [SeasonArchive] = []
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var progress: AdvanceProgress?
     @Published var message: String?
     @Published var incompleteLineupAlert = false
     @Published var desk: Desk = .home
+    @Published var openLeagueBracket = false
+    @Published var openLeagueAwards = false
+    @Published var openLeagueHistory = false
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
     @Published var summary: AdvanceSummary?
@@ -93,8 +97,21 @@ final class GameController: ObservableObject {
     func load() async {
         guard season == nil else { return }
         await perform("正在读取本地存档…") {
-            season = try await store.load()
+            let league = try await store.loadLeague()
+            season = league.season
+            archives = league.history
         }
+    }
+
+    func dismissSeasonSummaryPrompt() async {
+        await perform("正在保存赛季总结状态…") {
+            season = try await store.dismissSeasonSummaryPrompt()
+        }
+    }
+
+    func openPostseasonBracket() {
+        openLeagueBracket = true
+        desk = .league
     }
 
     #if DEBUG
@@ -113,6 +130,33 @@ final class GameController: ObservableObject {
                 return preview
             }.value
             season = preview
+            return preview
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+    #endif
+
+    #if DEBUG
+    func loadAwardsPreview(_ scene: String) async -> Season? {
+        busy = true
+        status = "正在准备奖项预览…"
+        defer { busy = false }
+        do {
+            let preview = try await Task.detached(priority: .userInitiated) {
+                var preview = try Season(roster: .bundled(), seed: 2027)
+                if scene == "live" {
+                    _ = try preview.simulate(through: max(1, preview.lastDay / 2))
+                    return preview
+                }
+                while preview.summary == nil && preview.day <= preview.yearLastDay {
+                    _ = try preview.simulateNextDay()
+                }
+                return preview
+            }.value
+            season = preview
+            archives = []
             return preview
         } catch {
             handle(error)
@@ -296,6 +340,9 @@ struct Dashboard: View {
     @State private var inspectedDebugPlayerArguments = false
     @State private var tabPageScrollOffset: CGFloat = 0
     @State private var tabPageScrollOrigin: CGFloat?
+    @State private var showSummaryFromAlert = false
+    @State private var didDismissSummaryAlert = false
+    @State private var debugSummaryTeam = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -418,20 +465,55 @@ struct Dashboard: View {
                 }
                 return
             }
+            if let sceneIndex = arguments.firstIndex(of: "-debugAwardsScene"),
+               arguments.indices.contains(sceneIndex + 1) {
+                let scene = arguments[sceneIndex + 1]
+                if let preview = await game.loadAwardsPreview(scene) {
+                    switch scene {
+                    case "live":
+                        game.desk = .league
+                        game.openLeagueAwards = true
+                    case "history":
+                        game.desk = .league
+                        game.openLeagueHistory = true
+                    case "summary", "team":
+                        didDismissSummaryAlert = true
+                        debugSummaryTeam = scene == "team"
+                        showSummaryFromAlert = true
+                    case "honors":
+                        if let playerID = preview.awards?.mvp?.playerID {
+                            debugPlayerDetail = PlayerDetailRequest(playerID: playerID, initialTab: 3)
+                        }
+                    default:
+                        break
+                    }
+                    return
+                }
+            }
             #endif
             updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
-        .alert(game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室", isPresented: Binding(
-            get: { game.message != nil || game.incompleteLineupAlert },
+        .alert(shouldShowSummaryAlert ? seasonSummaryAlertTitle : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室"), isPresented: Binding(
+            get: { shouldShowSummaryAlert || game.message != nil || game.incompleteLineupAlert },
             set: {
                 if !$0 {
-                    game.message = nil
-                    game.incompleteLineupAlert = false
+                    if shouldShowSummaryAlert {
+                        didDismissSummaryAlert = true
+                    } else {
+                        game.message = nil
+                        game.incompleteLineupAlert = false
+                    }
                 }
             }
         )) {
-            if game.incompleteLineupAlert {
+            if shouldShowSummaryAlert {
+                Button("稍后", role: .cancel) { dismissSeasonSummaryAlert() }
+                Button("查看总结") {
+                    dismissSeasonSummaryAlert()
+                    showSummaryFromAlert = true
+                }
+            } else if game.incompleteLineupAlert {
                 Button("自动排阵") { Task { await game.autoRotation() } }
                 Button("去排阵") {
                     game.incompleteLineupAlert = false
@@ -443,9 +525,11 @@ struct Dashboard: View {
                 Button("确定", role: .cancel) { game.message = nil }
             }
         } message: {
-            Text(game.incompleteLineupAlert
-                 ? "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
-                 : game.message ?? "")
+            Text(shouldShowSummaryAlert
+                 ? "本赛季奖项、总决赛和球队数据已保存。"
+                 : (game.incompleteLineupAlert
+                    ? "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
+                    : game.message ?? ""))
         }
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {
@@ -460,6 +544,36 @@ struct Dashboard: View {
             }
         }
         .environmentObject(game)
+        .navigationDestination(isPresented: $showSummaryFromAlert) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                SeasonSummaryDesk(
+                    season: season,
+                    archives: game.archives,
+                    team: team,
+                    initialTeam: debugSummaryTeam
+                )
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            }
+        }
+    }
+
+    private var shouldShowSummaryAlert: Bool {
+        guard game.desk == .home, let season = game.season,
+              season.summary != nil, !season.summaryPromptDismissed else { return false }
+        return !didDismissSummaryAlert
+    }
+
+    private var seasonSummaryAlertTitle: String {
+        guard let season = game.season, let summary = season.summary else { return "赛季结束" }
+        let champion = season.team(summary.championID)?.name ?? "总冠军"
+        let opponent = season.team(summary.runnerUpID)?.name ?? "对手"
+        return "🏆 \(seasonYearLabel(season)) 赛季结束 · \(champion) \(summary.championWins)–\(summary.runnerUpWins) \(opponent) 夺冠"
+    }
+
+    private func dismissSeasonSummaryAlert() {
+        didDismissSummaryAlert = true
+        Task { await game.dismissSeasonSummaryPrompt() }
     }
 
     @ViewBuilder
@@ -469,9 +583,9 @@ struct Dashboard: View {
                 switch game.desk {
                 case .home: ScheduleDesk(season: season, team: team, game: game)
                 case .team: TeamDesk(season: season, team: team, game: game)
-                case .league: LeagueDesk(season: season, team: team)
+                case .league: LeagueDesk(season: season, team: team, archives: game.archives, game: game)
                 case .trade: TradeDesk(season: season, team: team, game: game)
-                case .more: MoreDesk(team: team, teams: season.teams, season: season)
+                case .more: MoreDesk(team: team, teams: season.teams, season: season, archives: game.archives)
                 }
             }
             .padding(.horizontal, 16)
