@@ -51,23 +51,29 @@ public struct OpponentScouting: Sendable {
 
     public static func make(season: Season, userTeamID: Int, fixture: Fixture) -> OpponentScouting? {
         guard fixture.includes(userTeamID),
-              (0...season.lastDay).contains(fixture.day),
+              ((0...season.lastDay).contains(fixture.day) || season.postseasonGame(for: fixture.id) != nil),
               let userTeam = season.team(userTeamID),
               let opponent = season.team(fixture.opponent(of: userTeamID)) else {
             return nil
         }
 
-        let resultByID = Dictionary(uniqueKeysWithValues: season.results
+        let resultByID = Dictionary(uniqueKeysWithValues: (season.results + season.postseasonResults)
             .filter { $0.fixture.day < fixture.day }
             .map { ($0.id, $0) })
         let userSummary = makeSummary(season: season, team: userTeam, before: fixture.day)
         let opponentSummary = makeSummary(season: season, team: opponent, before: fixture.day)
-        let userFixtures = season.calendar
+        var userFixtures = season.calendar
             .flatMap { $0 }
             .filter { $0.includes(userTeamID) }
+        if fixture.day > season.lastDay {
+            userFixtures.append(contentsOf: season.postseasonResults.map(\.fixture).filter { $0.includes(userTeamID) })
+            userFixtures.append(fixture)
+        }
+        userFixtures = Dictionary(uniqueKeysWithValues: userFixtures.map { ($0.id, $0) })
+            .values
             .sorted { $0.day < $1.day }
 
-        let meetings = season.calendar
+        var meetings = season.calendar
             .flatMap { $0 }
             .filter { $0.includes(userTeamID) && $0.includes(opponent.id) }
             .sorted { $0.day < $1.day }
@@ -78,6 +84,9 @@ public struct OpponentScouting: Sendable {
                     isCurrent: scheduled.id == fixture.id
                 )
             }
+        if !meetings.contains(where: { $0.fixture.id == fixture.id }) {
+            meetings.append(HeadToHead(fixture: fixture, result: nil, isCurrent: true))
+        }
 
         let playedMeetings = meetings.compactMap(\.result)
         let wins = playedMeetings.filter { $0.winnerID == userTeamID }.count
@@ -133,9 +142,16 @@ public struct OpponentScouting: Sendable {
             defenseRank: season.defenseRank(of: team.id)
         )
 
-        let previousGameDay = season.calendar.prefix(day).enumerated().reversed().first { _, fixtures in
+        let previousRegularGameDay = season.calendar.prefix(day).enumerated().reversed().first { _, fixtures in
             fixtures.contains { $0.includes(team.id) }
         }?.offset
+        let previousPostseasonGameDay = season.postseasonResults
+            .filter { $0.fixture.includes(team.id) && $0.fixture.day < day }
+            .map(\.fixture.day)
+            .max()
+        let previousGameDay = [previousRegularGameDay, previousPostseasonGameDay]
+            .compactMap { $0 }
+            .max()
         let restDays = previousGameDay.map { day - $0 - 1 }
         let rosterIDs = Set(season.roster(team.id).map(\.id))
         let scorers = season.playerAverages(teamID: team.id)

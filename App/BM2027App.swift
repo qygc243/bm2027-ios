@@ -97,6 +97,30 @@ final class GameController: ObservableObject {
         }
     }
 
+    #if DEBUG
+    func loadPostseasonPreview(_ scene: String) async -> Season? {
+        busy = true
+        status = "正在准备季后赛预览…"
+        defer { busy = false }
+        do {
+            let preview = try await Task.detached(priority: .userInitiated) {
+                var preview = try Season(roster: .bundled(), seed: 2027)
+                _ = try preview.simulate(through: preview.lastDay)
+                if scene != "playIn" {
+                    _ = try preview.simulate(through: preview.leagueCalendar.playIn.upperBound)
+                    _ = try preview.simulate(through: preview.leagueCalendar.playoffsStartDay + 4)
+                }
+                return preview
+            }.value
+            season = preview
+            return preview
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+    #endif
+
     func simulate(through day: Int) async {
         await perform("正在后台模拟并保存…") {
             let simulation = try await store.simulate(through: day)
@@ -106,9 +130,10 @@ final class GameController: ObservableObject {
     }
 
     func advance(through targetDay: Int, label: String) async {
-        guard !busy, let startingSeason = season, startingSeason.day <= startingSeason.lastDay else { return }
+        guard !busy, let startingSeason = season,
+              startingSeason.day < startingSeason.leagueCalendar.renewalsDay else { return }
         let startDay = startingSeason.day
-        let target = min(startingSeason.lastDay, max(startDay, targetDay))
+        let target = min(startingSeason.leagueCalendar.renewalsDay - 1, max(startDay, targetDay))
         let total = target - startDay + 1
         let rankBefore = startingSeason.conferenceRank(of: startingSeason.userTeamID)
         let stopOnInjury = UserDefaults.standard.object(forKey: "stopOnUserInjury") as? Bool ?? true
@@ -152,13 +177,17 @@ final class GameController: ObservableObject {
                     stopInjury = injury
                     break
                 }
+                let current = try await store.load()
+                if current.day > startDay && current.keyDates.contains(where: { $0.day == current.day }) {
+                    break
+                }
             }
             let updatedSeason = try await store.save()
             season = updatedSeason
             desk = .home
             let endingDay = reports.last?.day ?? startDay
             let endingDate = reports.last?.date ?? startingSeason.currentDate
-            let recent = updatedSeason.userResults.filter {
+            let recent = (updatedSeason.userResults + updatedSeason.userPostseasonResults).filter {
                 $0.fixture.day >= startDay && $0.fixture.day <= endingDay
             }.sorted { $0.fixture.day < $1.fixture.day }
             summary = AdvanceSummary(
@@ -334,6 +363,28 @@ struct Dashboard: View {
         }
         .task {
             await game.load()
+            #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if let sceneIndex = arguments.firstIndex(of: "-debugPostseasonScene"),
+               arguments.indices.contains(sceneIndex + 1),
+               let preview = await game.loadPostseasonPreview(arguments[sceneIndex + 1]) {
+                game.desk = arguments.contains("-debugPostseasonHome") ? .home : .league
+                updateThemeTeam()
+                let userTeamBox = preview.userPostseasonResults
+                    .flatMap({ [$0.home, $0.away] })
+                    .first(where: { $0.teamID == preview.userTeamID })
+                let userPlayerID = userTeamBox?.players.first(where: { $0.minutes > 0 })?.playerID
+                let playerID = userPlayerID ?? preview.postseasonResults
+                    .flatMap({ [$0.home, $0.away] })
+                    .flatMap(\.players)
+                    .first(where: { $0.minutes > 0 })?.playerID
+                if arguments.contains("-debugPostseasonPlayer"), let playerID {
+                    debugPlayerDetail = PlayerDetailRequest(playerID: playerID, initialTab: 1)
+                    inspectedDebugPlayerArguments = true
+                }
+                return
+            }
+            #endif
             updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
@@ -426,6 +477,7 @@ struct Dashboard: View {
         guard !inspectedDebugPlayerArguments else { return }
         inspectedDebugPlayerArguments = true
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-debugPostseasonScene") { return }
         if let lineupIndex = arguments.firstIndex(of: "-debugLineupScene"),
            arguments.indices.contains(lineupIndex + 1) {
             game.desk = .team

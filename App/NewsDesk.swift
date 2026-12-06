@@ -28,6 +28,8 @@ struct NewsItemRow: View {
             } else {
                 injuryRow(injury)
             }
+        case .story(let text):
+            storyRow(text)
         }
     }
 
@@ -49,7 +51,8 @@ struct NewsItemRow: View {
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(seasonDateLabel(item.date, includeWeekday: false) + " · 比赛")
+                Text(seasonDateLabel(item.date, includeWeekday: false) + " · "
+                    + (season.postseasonRoundLabel(for: result.fixture) ?? "比赛"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
@@ -74,6 +77,27 @@ struct NewsItemRow: View {
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2)
                 Text(seasonDateLabel(item.date, includeWeekday: false) + " · 伤病")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func storyRow(_ text: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: text.contains("总冠军") ? "trophy.fill" : "basketball.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Theme.gold)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(text)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                Text(seasonDateLabel(item.date, includeWeekday: false) + " · 季后赛")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }

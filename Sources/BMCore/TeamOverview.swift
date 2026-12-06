@@ -13,6 +13,7 @@ public struct NewsItem: Identifiable, Sendable {
     public enum Kind: Sendable {
         case game(GameResult)
         case injury(InjuryRecord)
+        case story(String)
     }
 
     public let id: String
@@ -112,7 +113,7 @@ public extension Season {
     }
 
     func userNews() -> [NewsItem] {
-        var items = userResults.map { result in
+        var items = (userResults + userPostseasonResults).map { result in
             NewsItem(id: "game-\(result.id)", date: result.fixture.date, kind: .game(result))
         }
         items.append(contentsOf: injuryLog.filter { $0.teamID == userTeamID }.map { injury in
@@ -123,6 +124,27 @@ public extension Season {
                 kind: .injury(injury)
             )
         })
+        for series in allPostseasonSeries() where series.isComplete
+            && (series.series.higherSeedTeamID == userTeamID || series.series.lowerSeedTeamID == userTeamID) {
+            guard let winnerID = series.winnerID,
+                  let resultDate = series.games.compactMap(\.result).last?.fixture.date else { continue }
+            let loserID = winnerID == series.series.higherSeedTeamID
+                ? series.series.lowerSeedTeamID : series.series.higherSeedTeamID
+            let winnerWins = series.wins(for: winnerID)
+            let loserWins = series.wins(for: loserID)
+            let text = "\(team(winnerID)?.name ?? "球队") \(winnerWins)–\(loserWins) 淘汰 \(team(loserID)?.name ?? "球队")"
+            items.append(NewsItem(id: "series-\(series.id)", date: resultDate, kind: .story(text)))
+        }
+        if let championID = postseason?.championID,
+           let finalsDate = allPostseasonSeries().first(where: { $0.series.round == .finals })?
+            .games.compactMap(\.result).last?.fixture.date {
+            let champion = team(championID)?.name ?? "球队"
+            items.append(NewsItem(
+                id: "champion-\(championID)",
+                date: finalsDate,
+                kind: .story("季后赛结束 · 总冠军 \(champion)")
+            ))
+        }
         return items.sorted { lhs, rhs in
             if lhs.date != rhs.date { return lhs.date > rhs.date }
             let leftPriority = newsPriority(lhs.kind)
@@ -140,6 +162,7 @@ public extension Season {
         switch kind {
         case .game: return 0
         case .injury: return 1
+        case .story: return 0
         }
     }
 }

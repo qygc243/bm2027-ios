@@ -23,9 +23,17 @@ final class AdvanceTests: XCTestCase {
         XCTAssertEqual(season.targetDay(for: .month), season.lastDay)
 
         _ = try season.simulate(through: season.lastDay)
-        XCTAssertNil(season.targetDay(for: .day))
+        XCTAssertEqual(season.targetDay(for: .day), season.day)
         XCTAssertNil(season.targetDay(for: .week))
         XCTAssertNil(season.targetDay(for: .month))
+        XCTAssertEqual(
+            season.targetDay(for: .playoffRound),
+            season.leagueCalendar.playoffsStartDay - 1
+        )
+        XCTAssertEqual(
+            season.targetDay(for: .postseason),
+            season.leagueCalendar.renewalsDay - 1
+        )
         while season.phase != .complete {
             _ = try season.simulate(through: season.yearLastDay)
         }

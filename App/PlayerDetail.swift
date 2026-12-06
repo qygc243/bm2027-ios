@@ -86,6 +86,7 @@ struct PlayerDetailSheet: View {
     @State private var selectedTab: PlayerDetailTab
     @State private var shownResult: GameResult?
     @State private var editing = false
+    @State private var showPostseasonStats = false
 
     init(playerID: Int, season: Season, team: Team, initialTab: Int = 0) {
         self.playerID = playerID
@@ -402,14 +403,18 @@ struct PlayerDetailSheet: View {
     }
 
     private func dataTab(_ profile: PlayerProfile) -> some View {
-        let totals = profile.totals
-        let hasStarterData = profile.gameLog.contains { $0.line?.starter != nil }
+        let totals = showPostseasonStats ? profile.postseasonTotals : profile.totals
+        let selectedLog = showPostseasonStats ? profile.postseasonGameLog : profile.gameLog
+        let hasStarterData = selectedLog.contains { $0.line?.starter != nil }
         let gameSummary = hasStarterData
             ? "\(totals.games) 场 · 首发 \(totals.starts)"
             : "\(totals.games) 场"
         return VStack(alignment: .leading, spacing: 7) {
+            if !profile.postseasonGameLog.isEmpty {
+                postseasonStatsPicker
+            }
             HStack {
-                Text("本季场均")
+                Text(showPostseasonStats ? "季后赛场均" : "常规赛场均")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
@@ -438,6 +443,31 @@ struct PlayerDetailSheet: View {
                 shootingTable(totals)
             }
         }
+    }
+
+    private var postseasonStatsPicker: some View {
+        HStack(spacing: 3) {
+            statsSegment("常规赛", selected: !showPostseasonStats) {
+                showPostseasonStats = false
+            }
+            statsSegment("季后赛", selected: showPostseasonStats) {
+                showPostseasonStats = true
+            }
+        }
+        .padding(3)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line) }
+    }
+
+    private func statsSegment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(selected ? Theme.mint : .clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
     }
 
     private func statTile(_ title: String, value: String, highlighted: Bool = false) -> some View {
@@ -518,8 +548,14 @@ struct PlayerDetailSheet: View {
     }
 
     private func gameLogTab(_ profile: PlayerProfile) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if profile.gameLog.isEmpty {
+        let entries = (profile.gameLog + profile.postseasonGameLog).sorted {
+            if $0.result.fixture.date != $1.result.fixture.date {
+                return $0.result.fixture.date > $1.result.fixture.date
+            }
+            return $0.id > $1.id
+        }
+        return VStack(alignment: .leading, spacing: 5) {
+            if entries.isEmpty {
                 Text("暂无比赛")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.muted)
@@ -528,7 +564,7 @@ struct PlayerDetailSheet: View {
             } else {
                 VStack(spacing: 0) {
                     logHeader
-                    ForEach(profile.gameLog) { entry in
+                    ForEach(entries) { entry in
                         if entry.line == nil {
                             dnpLogRow(entry)
                         } else {
@@ -633,6 +669,13 @@ struct PlayerDetailSheet: View {
                 Text(opponent.code)
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(Theme.ink)
+            }
+            if let roundLabel = entry.roundLabel {
+                Text(roundLabel)
+                    .font(.system(size: 6.5, weight: .semibold))
+                    .foregroundStyle(Theme.mint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
             }
         }
         .lineLimit(1)

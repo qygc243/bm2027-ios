@@ -36,6 +36,7 @@ final class LeagueTests: XCTestCase {
                 var edit = PlayerEdit(player)
                 edit.injuryState = 10
                 try season.editPlayer(player.id, edit)
+                let completeRotation = season.rotation(season.userTeamID)
                 let incompleteRotation = season.rotation(season.userTeamID)
                     .filter { $0.position != .pointGuard }
                 try season.setRotation(incompleteRotation, for: season.userTeamID)
@@ -47,11 +48,11 @@ final class LeagueTests: XCTestCase {
                     season.players.first { $0.id == player.id }?.injuryState,
                     9
                 )
+                try season.setRotation(completeRotation, for: season.userTeamID)
                 checkedOffseasonRecovery = true
             }
 
             _ = try season.simulate(through: season.yearLastDay)
-            XCTAssertEqual(season.day, nextKeyDate.day)
             if startingDay > season.lastDay {
                 XCTAssertEqual(season.results.count, resultsBefore)
             }
@@ -61,11 +62,23 @@ final class LeagueTests: XCTestCase {
             case .playIn: expectedPhase = .playIn
             case .playoffs: expectedPhase = .playoffs
             case .renewals: expectedPhase = .renewals
+            case .secondRound, .conferenceFinals, .finalsStart: expectedPhase = .playoffs
             case .draftRound1, .draftRound2: expectedPhase = .draft
             case .freeAgency: expectedPhase = .freeAgency
             case .newSeason: expectedPhase = .complete
             }
-            XCTAssertEqual(season.phase, expectedPhase)
+            let conditionalRoundStart = [
+                SeasonKeyDate.Kind.secondRound,
+                .conferenceFinals,
+                .finalsStart
+            ].contains(nextKeyDate.kind)
+            if conditionalRoundStart && !season.userAliveInPlayoffs {
+                XCTAssertGreaterThan(season.day, nextKeyDate.day)
+                XCTAssertEqual(season.phase, .renewals)
+            } else {
+                XCTAssertEqual(season.day, nextKeyDate.day)
+                XCTAssertEqual(season.phase, expectedPhase)
+            }
         }
 
         XCTAssertTrue(checkedOffseasonRecovery)
@@ -138,7 +151,7 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(archive.records.reduce(0) { $0 + $1.wins }, 1_230)
         XCTAssertEqual(archive.salaryCap, previous.salaryCap)
         XCTAssertEqual(archive.injuryLog, previous.injuryLog)
-        XCTAssertNil(archive.champion)
+        XCTAssertNotNil(archive.champion)
         XCTAssertEqual(archive.playerLines.count, previous.players.count)
         let pointsInResults = previous.results.reduce(0) { $0 + $1.home.points + $1.away.points }
         let archivedPoints = archive.playerLines.reduce(0) { $0 + $1.totals.points }

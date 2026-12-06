@@ -10,10 +10,28 @@ public struct DayReport: Sendable {
     public let conferenceRank: Int
 }
 
+public struct StandingsGameOutcome: Equatable, Sendable {
+    public let homeTeamID: Int
+    public let awayTeamID: Int
+    public let homePoints: Int
+    public let awayPoints: Int
+
+    public init(homeTeamID: Int, awayTeamID: Int, homePoints: Int, awayPoints: Int) {
+        self.homeTeamID = homeTeamID
+        self.awayTeamID = awayTeamID
+        self.homePoints = homePoints
+        self.awayPoints = awayPoints
+    }
+
+    public var winnerID: Int { homePoints > awayPoints ? homeTeamID : awayTeamID }
+}
+
 public enum AdvanceSpan: Sendable {
     case day
     case week
     case month
+    case playoffRound
+    case postseason
 }
 
 public enum SeasonPhase: Sendable, Equatable {
@@ -30,6 +48,9 @@ public struct SeasonKeyDate: Identifiable, Equatable, Sendable {
     public enum Kind: String, CaseIterable, Equatable, Sendable {
         case playIn
         case playoffs
+        case secondRound
+        case conferenceFinals
+        case finalsStart
         case renewals
         case draftRound1
         case draftRound2
@@ -71,6 +92,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var injuriesEnabled = true
     public internal(set) var staminaEnabled = true
     public internal(set) var injuryLog: [InjuryRecord] = []
+    public internal(set) var postseason: Postseason? = nil
     public internal(set) var salaryIndex: Double
     public internal(set) var salaryPenalties: [Int: Int]
     private var rotations: [Int: [RotationSlot]]
@@ -164,7 +186,7 @@ public struct Season: Codable, Sendable {
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
     public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
-    public var currentDate: Date { leagueCalendar.date(of: min(day, lastDay)) }
+    public var currentDate: Date { leagueCalendar.date(of: min(day, yearLastDay)) }
     public var lastDay: Int { calendar.count - 1 }
     public var yearLastDay: Int { leagueCalendar.nextOpeningDay - 1 }
     public var phase: SeasonPhase {
@@ -177,8 +199,22 @@ public struct Season: Codable, Sendable {
         if day > calendar.regularSeasonLastDay { return .playIn }
         return .regularSeason
     }
+    public var phaseTitle: String {
+        switch phase {
+        case .regularSeason: return "常规赛"
+        case .playIn: return "附加赛"
+        case .playoffs:
+            let start = leagueCalendar.playoffsStartDay
+            if day < start + PostseasonRound.secondRound.dayOffset { return "季后赛首轮" }
+            if day < start + PostseasonRound.conferenceFinals.dayOffset { return "次轮" }
+            if day < start + PostseasonRound.finals.dayOffset { return "分区决赛" }
+            return "总决赛"
+        case .renewals, .draft, .freeAgency: return "休赛期"
+        case .complete: return "休赛期"
+        }
+    }
     public var keyDates: [SeasonKeyDate] {
-        [
+        var dates = [
             SeasonKeyDate(kind: .playIn, day: leagueCalendar.regularSeasonLastDay + 1, title: "附加赛"),
             SeasonKeyDate(kind: .playoffs, day: leagueCalendar.playoffsStartDay, title: "季后赛"),
             SeasonKeyDate(kind: .renewals, day: leagueCalendar.renewalsDay, title: "续约"),
@@ -187,6 +223,26 @@ public struct Season: Codable, Sendable {
             SeasonKeyDate(kind: .freeAgency, day: leagueCalendar.freeAgencyDay, title: "自由市场"),
             SeasonKeyDate(kind: .newSeason, day: leagueCalendar.nextOpeningDay, title: "新赛季")
         ]
+        if postseason?.isAliveInPlayoffs(userTeamID, day: day, calendar: leagueCalendar) == true {
+            dates.append(contentsOf: [
+                SeasonKeyDate(
+                    kind: .secondRound,
+                    day: leagueCalendar.playoffsStartDay + PostseasonRound.secondRound.dayOffset,
+                    title: "季后赛半决赛"
+                ),
+                SeasonKeyDate(
+                    kind: .conferenceFinals,
+                    day: leagueCalendar.playoffsStartDay + PostseasonRound.conferenceFinals.dayOffset,
+                    title: "分区决赛"
+                ),
+                SeasonKeyDate(
+                    kind: .finalsStart,
+                    day: leagueCalendar.playoffsStartDay + PostseasonRound.finals.dayOffset,
+                    title: "总决赛"
+                )
+            ])
+        }
+        return dates.sorted { $0.day < $1.day }
     }
     public var salaryCap: Int { SalaryRules.scaled(SalaryRules.baseCap, index: salaryIndex) }
     public var milestones: [SeasonMilestone] {
@@ -216,13 +272,33 @@ public struct Season: Codable, Sendable {
     }
     public func capRoom(_ teamID: Int) -> Int { salaryCap - payroll(teamID) }
     public func nextGameDay(for teamID: Int) -> Int? {
-        guard day <= lastDay else { return nil }
-        return calendar[day...].firstIndex { fixtures in fixtures.contains { $0.includes(teamID) } }
+        guard day <= yearLastDay else { return nil }
+        if day <= lastDay {
+            for gameDay in day...lastDay where calendar[gameDay].contains(where: { $0.includes(teamID) }) {
+                return gameDay
+            }
+        }
+        guard let postseason else { return nil }
+        return (max(day, lastDay + 1)...yearLastDay).first { gameDay in
+            postseason.fixtures(on: gameDay, calendar: leagueCalendar).contains {
+                $0.fixture.includes(teamID)
+            }
+        }
     }
     public func gameDay(ofNext n: Int, for teamID: Int) -> Int? {
-        guard n > 0, day <= lastDay else { return nil }
+        guard n > 0, day <= yearLastDay else { return nil }
         var upcomingCount = 0
-        for gameDay in day...lastDay where calendar[gameDay].contains(where: { $0.includes(teamID) }) {
+        if day <= lastDay {
+            for gameDay in day...lastDay where calendar[gameDay].contains(where: { $0.includes(teamID) }) {
+                upcomingCount += 1
+                if upcomingCount == n { return gameDay }
+            }
+        }
+        guard let postseason else { return nil }
+        for gameDay in max(day, lastDay + 1)...yearLastDay
+        where postseason.fixtures(on: gameDay, calendar: leagueCalendar).contains(where: {
+            $0.fixture.includes(teamID)
+        }) {
             upcomingCount += 1
             if upcomingCount == n { return gameDay }
         }
@@ -235,22 +311,35 @@ public struct Season: Codable, Sendable {
     }
 
     public func targetDay(for span: AdvanceSpan) -> Int? {
-        guard day <= lastDay else { return nil }
+        guard day < leagueCalendar.renewalsDay else { return nil }
         let target: Int
         switch span {
         case .day:
             target = day
         case .week:
-            target = day + 6
+            guard day <= lastDay else { return nil }
+            target = min(lastDay, day + 6)
         case .month:
+            guard day <= lastDay else { return nil }
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = TimeZone(secondsFromGMT: 0)!
             let currentDate = leagueCalendar.date(of: day)
             let nextMonth = utc.date(byAdding: .month, value: 1, to: currentDate) ?? currentDate
             let monthEnd = utc.date(byAdding: .day, value: -1, to: nextMonth) ?? currentDate
-            target = leagueCalendar.day(of: monthEnd)
+            target = min(lastDay, leagueCalendar.day(of: monthEnd))
+        case .playoffRound:
+            let nextStart = [
+                leagueCalendar.playoffsStartDay + PostseasonRound.firstRound.dayOffset,
+                leagueCalendar.playoffsStartDay + PostseasonRound.secondRound.dayOffset,
+                leagueCalendar.playoffsStartDay + PostseasonRound.conferenceFinals.dayOffset,
+                leagueCalendar.playoffsStartDay + PostseasonRound.finals.dayOffset,
+                leagueCalendar.renewalsDay
+            ].first { $0 > day } ?? leagueCalendar.renewalsDay
+            target = nextStart - 1
+        case .postseason:
+            target = leagueCalendar.renewalsDay - 1
         }
-        return min(lastDay, max(day, target))
+        return max(day, target)
     }
 
     public func conferenceRank(of teamID: Int) -> Int {
@@ -329,10 +418,20 @@ public struct Season: Codable, Sendable {
     }
 
     public func upcoming(limit: Int) -> [Fixture] {
-        guard limit > 0, day <= lastDay else { return [] }
+        guard limit > 0, day <= yearLastDay else { return [] }
         var fixtures: [Fixture] = []
-        for games in calendar[day...] {
-            if let fixture = games.first(where: { $0.includes(userTeamID) }) {
+        if day <= lastDay {
+            for games in calendar[day...] {
+                if let fixture = games.first(where: { $0.includes(userTeamID) }) {
+                    fixtures.append(fixture)
+                    if fixtures.count == limit { return fixtures }
+                }
+            }
+        }
+        guard let postseason, day <= yearLastDay else { return fixtures }
+        for gameDay in max(day, lastDay + 1)...yearLastDay {
+            if let fixture = postseason.fixtures(on: gameDay, calendar: leagueCalendar)
+                .first(where: { $0.fixture.includes(userTeamID) })?.fixture {
                 fixtures.append(fixture)
                 if fixtures.count == limit { break }
             }
@@ -340,12 +439,216 @@ public struct Season: Codable, Sendable {
         return fixtures
     }
 
-    public func standings(_ conference: Conference) -> [TeamRecord] {
-        teams.filter { $0.conference == conference }.compactMap { records[$0.id] }.sorted {
-            if $0.winRate != $1.winRate { return $0.winRate > $1.winRate }
-            if $0.differential != $1.differential { return $0.differential > $1.differential }
-            return $0.teamID < $1.teamID
+    public var playInGames: [PostseasonGame] {
+        postseason?.games(forPlayIn: nil, calendar: leagueCalendar) ?? []
+    }
+
+    public func series(round: PostseasonRound, conference: Conference? = nil) -> [PostseasonSeriesView] {
+        postseason?.seriesViews(round: round, conference: conference, calendar: leagueCalendar) ?? []
+    }
+
+    public func allPostseasonSeries() -> [PostseasonSeriesView] {
+        postseason?.allSeriesViews(calendar: leagueCalendar) ?? []
+    }
+
+    public var userCurrentSeries: PostseasonSeriesView? {
+        postseason?.currentSeries(for: userTeamID, calendar: leagueCalendar)
+    }
+
+    public var userPostseasonStatus: PostseasonTeamStatus {
+        postseason?.status(for: userTeamID, day: day, calendar: leagueCalendar) ?? .notStarted
+    }
+
+    public var userEliminatedFromPostseason: Bool {
+        userPostseasonStatus == .eliminated
+    }
+
+    public var userMissedPlayoffs: Bool {
+        userPostseasonStatus == .missedPlayoffs
+    }
+
+    public var userAliveInPlayoffs: Bool {
+        postseason?.isAliveInPlayoffs(userTeamID, day: day, calendar: leagueCalendar) == true
+    }
+
+    public func postseasonFixtures(on day: Int) -> [PostseasonGame] {
+        postseason?.fixtures(on: day, calendar: leagueCalendar) ?? []
+    }
+
+    public func postseasonSchedule(on day: Int) -> [PostseasonGame] {
+        guard let postseason else { return [] }
+        let played = postseason.results
+            .filter { $0.fixture.day == day }
+            .compactMap { postseasonGame(for: $0.fixture.id) }
+        let scheduled = postseason.fixtures(on: day, calendar: leagueCalendar)
+        return (played + scheduled).sorted { $0.fixture.id < $1.fixture.id }
+    }
+
+    public var postseasonResults: [GameResult] { postseason?.results ?? [] }
+    public var userPostseasonResults: [GameResult] {
+        postseasonResults.filter { $0.fixture.includes(userTeamID) }
+    }
+
+    public func postseasonRoundLabel(for fixture: Fixture) -> String? {
+        postseason?.roundLabel(for: fixture, calendar: leagueCalendar)
+    }
+
+    public func postseasonGame(for fixtureID: Int) -> PostseasonGame? {
+        for series in allPostseasonSeries() {
+            if let game = series.games.first(where: { $0.fixture.id == fixtureID }) { return game }
         }
+        return playInGames.first { $0.fixture.id == fixtureID }
+    }
+
+    public func upcomingPostseasonGames(limit: Int) -> [PostseasonGame] {
+        guard limit > 0, day <= yearLastDay else { return [] }
+        var games: [PostseasonGame] = []
+        for gameDay in max(day, lastDay + 1)...yearLastDay {
+            games.append(contentsOf: postseasonFixtures(on: gameDay))
+            if games.count >= limit { return Array(games.prefix(limit)) }
+        }
+        return games
+    }
+
+    public func standings(_ conference: Conference) -> [TeamRecord] {
+        Self.standingsOrder(
+            teams: teams,
+            records: records,
+            outcomes: results.map {
+                StandingsGameOutcome(
+                    homeTeamID: $0.home.teamID,
+                    awayTeamID: $0.away.teamID,
+                    homePoints: $0.home.points,
+                    awayPoints: $0.away.points
+                )
+            },
+            conference: conference
+        )
+    }
+
+    public static func standingsOrder(
+        teams: [Team],
+        records: [Int: TeamRecord],
+        outcomes: [StandingsGameOutcome],
+        conference: Conference
+    ) -> [TeamRecord] {
+        let teamsByID = Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0) })
+        let conferenceRecords = teams
+            .filter { $0.conference == conference }
+            .compactMap { records[$0.id] }
+        let playoffEligible = Dictionary(grouping: teams, by: \.conference).mapValues { conferenceTeams in
+            let ranked = conferenceTeams.compactMap { records[$0.id] }.sorted {
+                $0.winRate == $1.winRate ? $0.teamID < $1.teamID : $0.winRate > $1.winRate
+            }
+            guard !ranked.isEmpty else { return Set<Int>() }
+            let cutoff = ranked[min(9, ranked.count - 1)].winRate
+            return Set(ranked.filter { $0.winRate >= cutoff }.map(\.teamID))
+        }
+        var divisionWinners = Set<Int>()
+
+        func percentage(_ teamID: Int, opponentMatches: (Team) -> Bool) -> Double {
+            let games = outcomes.filter { outcome in
+                let opponentID: Int
+                if outcome.homeTeamID == teamID {
+                    opponentID = outcome.awayTeamID
+                } else if outcome.awayTeamID == teamID {
+                    opponentID = outcome.homeTeamID
+                } else {
+                    return false
+                }
+                guard let opponent = teamsByID[opponentID] else { return false }
+                return opponentMatches(opponent)
+            }
+            guard !games.isEmpty else { return 0 }
+            return Double(games.filter { $0.winnerID == teamID }.count) / Double(games.count)
+        }
+
+        func orderedTiedGroup(_ group: [TeamRecord], includeDivisionWinner: Bool) -> [TeamRecord] {
+            guard group.count > 1 else { return group }
+
+            func split(by score: (TeamRecord) -> Double) -> [TeamRecord]? {
+                let buckets = Dictionary(grouping: group, by: score)
+                guard buckets.count > 1 else { return nil }
+                return buckets.keys.sorted(by: >).flatMap { value in
+                    orderByWinRate(buckets[value]!, includeDivisionWinner: includeDivisionWinner)
+                }
+            }
+
+            func headToHead(_ record: TeamRecord) -> Double {
+                let tiedIDs = Set(group.map(\.teamID))
+                return percentage(record.teamID) { tiedIDs.contains($0.id) }
+            }
+
+            let oneDivision = Set(group.compactMap { teamsByID[$0.teamID]?.division }).count == 1
+            let criteria: [(TeamRecord) -> Double] = {
+                let headToHeadFirst = group.count == 2
+                var values: [(TeamRecord) -> Double] = []
+                if headToHeadFirst {
+                    values.append(headToHead)
+                }
+                if includeDivisionWinner {
+                    values.append { divisionWinners.contains($0.teamID) ? 1 : 0 }
+                }
+                if !headToHeadFirst {
+                    values.append(headToHead)
+                }
+                if oneDivision {
+                    values.append { record in
+                        guard let team = teamsByID[record.teamID] else { return 0 }
+                        return percentage(record.teamID) {
+                            $0.conference == team.conference && $0.division == team.division
+                        }
+                    }
+                }
+                values.append { record in
+                    guard let team = teamsByID[record.teamID] else { return 0 }
+                    return percentage(record.teamID) { $0.conference == team.conference }
+                }
+                values.append { record in
+                    guard let team = teamsByID[record.teamID] else { return 0 }
+                    return percentage(record.teamID) {
+                        $0.conference == team.conference
+                            && playoffEligible[team.conference, default: []].contains($0.id)
+                    }
+                }
+                values.append { record in
+                    guard let team = teamsByID[record.teamID] else { return 0 }
+                    let otherConference: Conference = team.conference == .east ? .west : .east
+                    return percentage(record.teamID) {
+                        $0.conference == otherConference
+                            && playoffEligible[otherConference, default: []].contains($0.id)
+                    }
+                }
+                values.append { row in Double(records[row.teamID]?.differential ?? 0) }
+                return values
+            }()
+
+            for criterion in criteria {
+                if let separated = split(by: criterion) {
+                    return separated
+                }
+            }
+            return group.sorted { $0.teamID < $1.teamID }
+        }
+
+        func orderByWinRate(_ rows: [TeamRecord], includeDivisionWinner: Bool) -> [TeamRecord] {
+            let groups = Dictionary(grouping: rows, by: \.winRate)
+            return groups.keys.sorted(by: >).flatMap { rate in
+                orderedTiedGroup(groups[rate]!, includeDivisionWinner: includeDivisionWinner)
+            }
+        }
+
+        let divisionGroups = Dictionary(grouping: teams.filter { $0.conference == conference }) {
+            $0.division
+        }
+        for divisionTeams in divisionGroups.values {
+            let divisionRecords = divisionTeams.compactMap { records[$0.id] }
+            if let winner = orderByWinRate(divisionRecords, includeDivisionWinner: false).first {
+                divisionWinners.insert(winner.teamID)
+            }
+        }
+
+        return orderByWinRate(conferenceRecords, includeDivisionWinner: true)
     }
 
     public static func autoRotation(for players: [Player]) -> [RotationSlot] {
@@ -409,13 +712,11 @@ public struct Season: Codable, Sendable {
         guard day <= yearLastDay, targetDay >= day, targetDay <= yearLastDay else {
             throw GameError.seasonFinished
         }
-        if day <= lastDay, !lineupComplete(userTeamID) { throw GameError.incompleteLineup }
+        createPostseasonIfNeeded()
+        let startingDay = day
         var userResult: GameResult?
-        var finalDay = targetDay
-        if let nextKeyDate = keyDates.first(where: { $0.day > day }) {
-            finalDay = min(finalDay, nextKeyDate.day - 1)
-        }
-        while day <= finalDay {
+        while day <= targetDay {
+            if day > startingDay && keyDates.contains(where: { $0.day == day }) { break }
             let report = try simulateNextDay()
             if let result = report.userResult { userResult = result }
         }
@@ -424,14 +725,29 @@ public struct Season: Codable, Sendable {
 
     public mutating func simulateNextDay() throws -> DayReport {
         guard day <= yearLastDay else { throw GameError.seasonFinished }
-        if day <= lastDay, !lineupComplete(userTeamID) { throw GameError.incompleteLineup }
+        createPostseasonIfNeeded()
+        if var postseason {
+            postseason.prepareAvailableSeries(
+                calendar: leagueCalendar,
+                records: records,
+                outcomes: regularSeasonOutcomes
+            )
+            self.postseason = postseason
+        }
         let simulatedDay = day
         let previousInjuryCount = injuryLog.count
         var dayResults: [GameResult] = []
-        if day <= lastDay {
+        var postseasonDayResults: [GameResult] = []
+        let fixtures = day <= lastDay
+            ? calendar[day]
+            : postseasonFixtures(on: day).map(\.fixture)
+        if fixtures.contains(where: { $0.includes(userTeamID) }), !lineupComplete(userTeamID) {
+            throw GameError.incompleteLineup
+        }
+        if !fixtures.isEmpty {
             rebuildAIRotations()
             let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
-            for fixture in calendar[day] {
+            for fixture in fixtures {
                 let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
                     indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
                 }
@@ -439,13 +755,26 @@ public struct Season: Codable, Sendable {
                     indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
                 }
                 let result = MatchEngine.play(fixture, home: home, away: away, random: &random)
-                results.append(result)
                 dayResults.append(result)
-                record(result.home, opponent: result.away)
-                record(result.away, opponent: result.home)
+                if simulatedDay <= lastDay {
+                    results.append(result)
+                    record(result.home, opponent: result.away)
+                    record(result.away, opponent: result.home)
+                } else {
+                    postseasonDayResults.append(result)
+                }
             }
         }
         processConditions(afterDay: simulatedDay, results: dayResults)
+        if !postseasonDayResults.isEmpty, var postseason {
+            postseason.append(postseasonDayResults)
+            postseason.prepareAvailableSeries(
+                calendar: leagueCalendar,
+                records: records,
+                outcomes: regularSeasonOutcomes
+            )
+            self.postseason = postseason
+        }
         let userInjuries = injuryLog.dropFirst(previousInjuryCount).filter { $0.teamID == userTeamID }
         let report = DayReport(
             day: simulatedDay,
@@ -457,7 +786,28 @@ public struct Season: Codable, Sendable {
             conferenceRank: conferenceRank(of: userTeamID)
         )
         day += 1
+        createPostseasonIfNeeded()
         return report
+    }
+
+    private var regularSeasonOutcomes: [StandingsGameOutcome] {
+        results.map {
+            StandingsGameOutcome(
+                homeTeamID: $0.home.teamID,
+                awayTeamID: $0.away.teamID,
+                homePoints: $0.home.points,
+                awayPoints: $0.away.points
+            )
+        }
+    }
+
+    private mutating func createPostseasonIfNeeded() {
+        guard day == lastDay + 1, postseason == nil else { return }
+        postseason = Postseason(
+            leagueCalendar: leagueCalendar,
+            eastStandings: standings(.east),
+            westStandings: standings(.west)
+        )
     }
 
     static func applyLongInjury(days: Int, to player: inout Player, random: inout GameRandom) {
@@ -640,7 +990,7 @@ public struct Season: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
-        case injuriesEnabled, staminaEnabled, injuryLog, salaryIndex, salaryPenalties, rotations, random
+        case injuriesEnabled, staminaEnabled, injuryLog, postseason, salaryIndex, salaryPenalties, rotations, random
     }
 
     public init(from decoder: Decoder) throws {
@@ -657,6 +1007,7 @@ public struct Season: Codable, Sendable {
         injuriesEnabled = try container.decodeIfPresent(Bool.self, forKey: .injuriesEnabled) ?? true
         staminaEnabled = try container.decodeIfPresent(Bool.self, forKey: .staminaEnabled) ?? true
         injuryLog = try container.decodeIfPresent([InjuryRecord].self, forKey: .injuryLog) ?? []
+        postseason = try container.decodeIfPresent(Postseason.self, forKey: .postseason)
         salaryIndex = try container.decodeIfPresent(Double.self, forKey: .salaryIndex) ?? 1.0
         salaryPenalties = try container.decodeIfPresent([Int: Int].self, forKey: .salaryPenalties) ?? [:]
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)

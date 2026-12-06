@@ -15,9 +15,14 @@ struct ScheduleDesk: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
-                       subtitle: "2026–27 常规赛 · " + seasonDateLabel(season.currentDate),
+                       subtitle: "\(seasonYearLabel(season)) \(season.phaseTitle) · " + seasonDateLabel(season.currentDate),
                        control: "赛季日历", icon: "calendar") { showCalendar = true }
-            if let next = season.nextFixture, let opponent = season.team(next.opponent(of: team.id)) {
+            if season.phase == .playIn, case .directlyQualified(let seed) = season.userPostseasonStatus {
+                postseasonStatusCard(title: "附加赛", detail: "你的球队\(team.conference == .east ? "东部" : "西部")第 \(seed)，直接进季后赛",
+                                     symbol: "checkmark.seal.fill", accent: Theme.win)
+                advanceControls
+                if let keyDate = nextPostseasonKeyDate { postseasonMilestoneCard(keyDate) }
+            } else if let next = season.nextFixture, let opponent = season.team(next.opponent(of: team.id)) {
                 matchup(next: next, opponent: opponent)
                 DeskButton("模拟下一场", icon: "play.fill", primary: true) {
                     if let gameDay = season.nextGameDay(for: team.id) {
@@ -26,17 +31,14 @@ struct ScheduleDesk: View {
                 }
                 .disabled(game.busy)
                 advanceControls
-                if let milestone = season.nextMilestone {
+                if season.phase == .regularSeason, let milestone = season.nextMilestone {
                     milestoneCard(milestone)
+                } else if let keyDate = nextPostseasonKeyDate {
+                    postseasonMilestoneCard(keyDate)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Badge(title: "82 场全部完成")
-                    Text("常规赛已结束").font(.headline)
-                    Text("可继续查看排名与历史赛果。").font(.caption).foregroundStyle(Theme.muted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14).deskCard(Theme.green)
+                noGameStatus
+                if season.day < season.leagueCalendar.renewalsDay { advanceControls }
             }
             newsSection
         }
@@ -68,20 +70,124 @@ struct ScheduleDesk: View {
 
     private var advanceControls: some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        let postseason = season.day > season.lastDay && season.day < season.leagueCalendar.renewalsDay
         return VStack(spacing: 8) {
             LazyVGrid(columns: columns, spacing: 8) {
-                quickAdvanceButton(title: "一天", span: .day)
-                quickAdvanceButton(title: "一周", span: .week)
-                quickAdvanceButton(title: "一月", span: .month)
+                if postseason {
+                    quickAdvanceButton(title: "一天", span: .day)
+                    quickAdvanceButton(title: "本轮", span: .playoffRound)
+                    quickAdvanceButton(title: "季后赛", span: .postseason)
+                } else {
+                    quickAdvanceButton(title: "一天", span: .day)
+                    quickAdvanceButton(title: "一周", span: .week)
+                    quickAdvanceButton(title: "一月", span: .month)
+                }
                 Button {
                     pickingDay = true
                 } label: {
                     quickAdvanceTile(title: "模拟到…", subtitle: "在日历上选", highlighted: true)
                 }
                 .buttonStyle(.plain)
-                .disabled(game.busy || season.day > season.lastDay)
+                .disabled(game.busy || season.day >= season.leagueCalendar.renewalsDay)
             }
         }
+        .disabled(game.busy)
+    }
+
+    private var noGameStatus: some View {
+        switch season.userPostseasonStatus {
+        case .missedPlayoffs:
+            return AnyView(postseasonStatusCard(
+                title: "未进季后赛",
+                detail: "你的球队未进入附加赛前十，可继续推进联盟季后赛。",
+                symbol: "calendar.badge.exclamationmark",
+                accent: Theme.muted
+            ))
+        case .eliminated:
+            return AnyView(postseasonStatusCard(
+                title: "你的球队已出局",
+                detail: "仍可继续推进，查看其他系列赛并等候总冠军。",
+                symbol: "xmark.seal.fill",
+                accent: Theme.loss
+            ))
+        case .champion:
+            return AnyView(postseasonStatusCard(
+                title: "季后赛结束 · 总冠军 \(season.team(season.postseason?.championID ?? 0)?.name ?? "球队")",
+                detail: "本赛季总决赛已经结束。",
+                symbol: "trophy.fill",
+                accent: Theme.gold
+            ))
+        default:
+            if season.phase == .regularSeason {
+                return AnyView(postseasonStatusCard(
+                    title: "82 场全部完成",
+                    detail: "可继续查看排名与历史赛果。",
+                    symbol: "checkmark.seal.fill",
+                    accent: Theme.win
+                ))
+            }
+            return AnyView(postseasonStatusCard(
+                title: "暂无下一场",
+                detail: "可以继续推进季后赛。",
+                symbol: "basketball.fill",
+                accent: Theme.mint
+            ))
+        }
+    }
+
+    private var nextPostseasonKeyDate: SeasonKeyDate? {
+        season.keyDates.first {
+            $0.day > season.day && $0.day < season.leagueCalendar.renewalsDay
+        }
+    }
+
+    private func postseasonStatusCard(title: String, detail: String, symbol: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accent)
+                Text(title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 0)
+            }
+            Text(detail)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(13)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
+    }
+
+    private func postseasonMilestoneCard(_ keyDate: SeasonKeyDate) -> some View {
+        let remaining = max(0, keyDate.day - season.day)
+        return Button {
+            Task { await game.advance(through: keyDate.day, label: keyDate.title) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.right.circle.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.gold)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("下一节点：\(keyDate.title)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text("\(seasonDateLabel(day: keyDate.day, in: season, includeWeekday: false)) · 还有 \(remaining) 天")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Badge(title: "直达", warm: true)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.line) }
+        }
+        .buttonStyle(.plain)
         .disabled(game.busy)
     }
 

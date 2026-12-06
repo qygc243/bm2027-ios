@@ -25,6 +25,11 @@ func seasonDateLabel(_ date: Date, includeWeekday: Bool = true) -> String {
     return "\(month) 月 \(day) 日 周\(calendarWeekdays[weekday - 1])"
 }
 
+func seasonYearLabel(_ season: Season) -> String {
+    let endYear = String(format: "%02d", (season.leagueCalendar.startYear + 1) % 100)
+    return "\(season.leagueCalendar.startYear)–\(endYear)"
+}
+
 func seasonDateLabel(day: Int, in season: Season, includeWeekday: Bool = true) -> String {
     seasonDateLabel(season.leagueCalendar.date(of: day), includeWeekday: includeWeekday)
 }
@@ -51,10 +56,14 @@ struct MonthGrid: View {
     @Binding var selectedDay: Int
     var targetDay: Int?
 
+    private var lastSelectableDay: Int {
+        mode == .picker ? season.leagueCalendar.renewalsDay - 1 : season.lastDay
+    }
+
     private var months: [Date] {
         let calendar = utcCalendar()
         let firstMonth = monthStart(day: 0, in: season)
-        let lastMonth = monthStart(day: season.lastDay, in: season)
+        let lastMonth = monthStart(day: lastSelectableDay, in: season)
         var month = firstMonth
         var result: [Date] = []
         while month <= lastMonth {
@@ -140,7 +149,7 @@ struct MonthGrid: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
             ForEach(days.indices, id: \.self) { index in
                 if let day = days[index] {
-                    if (0...season.lastDay).contains(day) {
+                    if (0...lastSelectableDay).contains(day) {
                         dayCell(day)
                     } else {
                         disabledDateCell(day)
@@ -204,14 +213,17 @@ struct MonthGrid: View {
     }
 
     private func dayCell(_ day: Int) -> some View {
-        let isInSeason = (0...season.lastDay).contains(day)
-        let isToday = day == min(season.day, season.lastDay)
+        let isInSeason = (0...lastSelectableDay).contains(day)
+        let isToday = day == min(season.day, lastSelectableDay)
         let isSelected = day == selectedDay
         let selectionEnd = targetDay ?? selectedDay
         let isInTargetRange = mode == .picker && (season.day...selectionEnd).contains(day)
         let isTarget = mode == .picker && isSelected
         let fixture = userFixture(on: day)
-        let result = fixture.flatMap { fixture in season.results.first { $0.id == fixture.id } }
+        let result = fixture.flatMap { fixture in
+            season.results.first { $0.id == fixture.id }
+                ?? season.postseasonResults.first { $0.id == fixture.id }
+        }
         let event = eventLabel(for: day)
         let isDeadline = day == season.leagueCalendar.tradeDeadlineDay
         let isBreak = season.leagueCalendar.allStarBreak.contains(day)
@@ -336,12 +348,18 @@ struct MonthGrid: View {
     }
 
     private func userFixture(on day: Int) -> Fixture? {
-        guard (0...season.lastDay).contains(day), day < season.calendar.count else { return nil }
-        return season.calendar[day].first { $0.includes(teamID) }
+        guard (0...lastSelectableDay).contains(day) else { return nil }
+        if day <= season.lastDay, day < season.calendar.count {
+            return season.calendar[day].first { $0.includes(teamID) }
+        }
+        return season.postseasonSchedule(on: day).first { $0.fixture.includes(teamID) }?.fixture
     }
 
     private func eventLabel(for day: Int) -> String? {
         let league = season.leagueCalendar
+        if day > season.lastDay, let keyDate = season.keyDates.first(where: { $0.day == day }) {
+            return keyDate.title
+        }
         if day == league.risingStarsDay { return "新秀赛" }
         if day == league.allStarGameDay { return "全明星赛" }
         if league.allStarBreak.contains(day) {
@@ -381,7 +399,9 @@ struct AdvancePickerSheet: View {
         self.season = season
         self.teamID = teamID
         self.onStart = onStart
-        let initialDay = season.nextMilestone?.day ?? season.lastDay
+        let initialDay = season.nextMilestone?.day
+            ?? season.keyDates.first(where: { $0.day >= season.day && $0.day < season.leagueCalendar.renewalsDay })?.day
+            ?? min(season.day, season.leagueCalendar.renewalsDay - 1)
         _selectedDay = State(initialValue: initialDay)
         _displayedMonth = State(initialValue: monthStart(day: initialDay, in: season))
     }
@@ -392,6 +412,9 @@ struct AdvancePickerSheet: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         milestoneChips
+                        if season.day > season.lastDay {
+                            postseasonDateChips
+                        }
                         MonthGrid(season: season, teamID: teamID, mode: .picker,
                                   displayedMonth: $displayedMonth, selectedDay: $selectedDay,
                                   targetDay: selectedDay)
@@ -452,6 +475,43 @@ struct AdvancePickerSheet: View {
         .padding(.horizontal, 16)
     }
 
+    private var postseasonDateChips: some View {
+        let dates = season.keyDates.filter {
+            $0.day >= season.day && $0.day < season.leagueCalendar.renewalsDay
+        }
+        return ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(dates) { keyDate in
+                    let isSelected = keyDate.day == selectedDay
+                    Button {
+                        selectedDay = keyDate.day
+                        displayedMonth = monthStart(day: keyDate.day, in: season)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(keyDate.title)
+                                .font(.system(size: 11, weight: .bold))
+                                .lineLimit(1)
+                            Text(seasonShortDateLabel(day: keyDate.day, in: season))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .frame(minWidth: 82, minHeight: 46, alignment: .leading)
+                        .padding(.horizontal, 7)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(isSelected ? Theme.accentBorder : Theme.line)
+                        }
+                        .foregroundStyle(isSelected ? Theme.mint : Theme.ink)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollIndicators(.hidden)
+    }
+
     private var bottomPanel: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text("模拟到 \(seasonDateLabel(day: selectedDay, in: season))")
@@ -480,8 +540,8 @@ struct AdvancePickerSheet: View {
                     .background(Theme.mint, in: RoundedRectangle(cornerRadius: 13))
             }
             .buttonStyle(.plain)
-            .disabled(season.day > season.lastDay)
-            .opacity(season.day > season.lastDay ? 0.45 : 1)
+            .disabled(selectedDay >= season.leagueCalendar.renewalsDay || season.day >= season.leagueCalendar.renewalsDay)
+            .opacity(selectedDay >= season.leagueCalendar.renewalsDay || season.day >= season.leagueCalendar.renewalsDay ? 0.45 : 1)
         }
         .padding(.horizontal, 16)
         .padding(.top, 11)
@@ -493,11 +553,15 @@ struct AdvancePickerSheet: View {
     private var selectionDetails: String {
         guard selectedDay >= season.day else { return "共 0 天 · 我方 0 场" }
         let days = selectedDay - season.day + 1
-        let fixtures = (season.day...selectedDay).flatMap { season.calendar[$0] }
-            .filter { $0.includes(teamID) }
+        let endDay = min(selectedDay, season.leagueCalendar.renewalsDay - 1)
+        let fixtures = (season.day...endDay).flatMap { day in
+            day <= season.lastDay
+                ? season.calendar[day]
+                : season.postseasonSchedule(on: day).map(\.fixture)
+        }.filter { $0.includes(teamID) }
         let home = fixtures.filter { $0.homeID == teamID }.count
         let away = fixtures.count - home
-        let milestones = season.milestones.filter { $0.day >= season.day && $0.day < selectedDay }
+        let milestones = season.keyDates.filter { $0.day >= season.day && $0.day < selectedDay }
         let route = milestones.isEmpty ? "" : " · 途经" + milestones.map(\.title).joined(separator: "、")
         return "共 \(days) 天 · 我方 \(fixtures.count) 场（\(home) 主 \(away) 客）\(route)"
     }
@@ -571,7 +635,9 @@ struct SeasonCalendarSheet: View {
     }
 
     private var selectedDayDetails: some View {
-        let fixtures = season.calendar[selectedDay]
+        let fixtures = selectedDay <= season.lastDay
+            ? season.calendar[selectedDay]
+            : season.postseasonSchedule(on: selectedDay).map(\.fixture)
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(seasonDateLabel(day: selectedDay, in: season))
