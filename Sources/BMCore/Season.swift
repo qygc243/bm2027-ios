@@ -1532,6 +1532,15 @@ public struct Season: Codable, Sendable {
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
         random = try container.decode(GameRandom.self, forKey: .random)
+        if draftState == nil, day <= leagueCalendar.draftRound1Day {
+            let prospects = DraftRules.generateProspects(
+                startingID: (players.map(\.id).max() ?? 0) + 1,
+                startYear: leagueCalendar.startYear,
+                seed: random.state
+            )
+            players.append(contentsOf: prospects)
+            draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
+        }
         for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
             rotations[team.id] = Self.autoRotation(for: roster(team.id))
         }

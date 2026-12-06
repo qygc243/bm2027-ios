@@ -142,7 +142,7 @@ struct DraftDesk: View {
                 Text(isFinished ? "选秀结果" : "选秀大会")
                     .font(.system(size: 18, weight: .heavy))
                     .foregroundStyle(Theme.ink)
-                Text("\(season.leagueCalendar.startYear) 届 · \(season.draftProspects.count) 名新秀")
+                Text(verbatim: "\(season.leagueCalendar.startYear + 1) 选秀 · \(season.draftProspects.count) 名新秀")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Theme.muted)
             }
@@ -227,7 +227,7 @@ struct DraftDesk: View {
             }
             Spacer(minLength: 2)
             if onUserClock {
-                Text("ON THE CLOCK")
+                Text("轮到你")
                     .font(.system(size: 8, weight: .heavy, design: .rounded))
                     .tracking(0.5)
                     .foregroundStyle(Theme.onAccent)
@@ -518,6 +518,7 @@ private struct DraftConfirmSheet: View {
     }
 
     private func money(_ amount: Int) -> String {
-        String(format: "$%.2fM", Double(amount) / 1_000_000)
+        guard amount % 10_000 != 0 else { return "$\(amount / 10_000) 万" }
+        return String(format: "$%.1f 万", Double(amount) / 10_000)
     }
 }

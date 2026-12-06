@@ -180,19 +180,62 @@ public enum DraftRules {
         return value
     }
 
-    private struct NameCountry: Decodable {
-        let country: String
-        let male: [String]
-        let surnames: [String]
+    private struct ChineseNamePools: Decodable {
+        let internationalGivenNames: [String]
+        let internationalSurnames: [String]
+        let chinaGivenNames: [String]
+        let chinaSurnames: [String]
+        let japanGivenNames: [String]
+        let japanSurnames: [String]
+        let koreaGivenNames: [String]
+        let koreaSurnames: [String]
+        let virtualNationalities: [String]
+    }
+
+    private static let chineseNamePools: ChineseNamePools = {
+        guard let url = Bundle.module.url(forResource: "draft_names_zh", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let pools = try? JSONDecoder().decode(ChineseNamePools.self, from: data) else {
+            fatalError("Missing Chinese-language draft name pools")
+        }
+        return pools
+    }()
+
+    private static func randomElement(from values: [String], random: inout GameRandom) -> String {
+        values[Season.randomInt(0...(values.count - 1), random: &random)]
+    }
+
+    private static func internationalNameAndNationality(random: inout GameRandom) -> (name: String, nationality: String) {
+        let nameType = Season.randomInt(0...199, random: &random)
+        if nameType <= 1 {
+            let surnameLimit = Season.randomInt(0...10, random: &random) == 0
+                ? chineseNamePools.chinaSurnames.count - 1
+                : 0x197
+            let surname = chineseNamePools.chinaSurnames[
+                Season.randomInt(0...surnameLimit, random: &random)
+            ]
+            let givenName = randomElement(from: chineseNamePools.chinaGivenNames, random: &random)
+            return ("\(givenName)·\(surname)", "中国")
+        }
+        if nameType == 2 {
+            let givenName = randomElement(from: chineseNamePools.japanGivenNames, random: &random)
+            let surname = randomElement(from: chineseNamePools.japanSurnames, random: &random)
+            return ("\(givenName)·\(surname)", "日本")
+        }
+        if nameType == 3 {
+            let givenName = randomElement(from: chineseNamePools.koreaGivenNames, random: &random)
+            let surname = randomElement(from: chineseNamePools.koreaSurnames, random: &random)
+            return ("\(givenName)·\(surname)", "韩国")
+        }
+        let givenName = randomElement(from: chineseNamePools.internationalGivenNames, random: &random)
+        let surname = randomElement(from: chineseNamePools.internationalSurnames, random: &random)
+        let nationality = chineseNamePools.virtualNationalities[
+            Season.randomInt(0...(chineseNamePools.virtualNationalities.count - 1), random: &random)
+        ]
+        return ("\(givenName)·\(surname)", nationality)
     }
 
     static func generateProspects(startingID: Int, startYear: Int, seed: UInt64) -> [Player] {
-        let countries: [NameCountry] = {
-            guard let url = Bundle.module.url(forResource: "names", withExtension: "json"),
-                  let data = try? Data(contentsOf: url),
-                  let decoded = try? JSONDecoder().decode([NameCountry].self, from: data) else { return [] }
-            return decoded.filter { !$0.male.isEmpty && !$0.surnames.isEmpty }
-        }()
         var random = GameRandom(state: seed ^ UInt64(startYear))
         var players: [Player] = []
         let rookieWeights = [
@@ -206,10 +249,7 @@ public enum DraftRules {
             for _ in 0..<15 {
                 let age = (0..<8).map { _ in Season.randomInt(18...26, random: &random) }.sorted()[2]
                 let potential = (0..<7).map { _ in Season.randomInt(1...10, random: &random) }.sorted()[3]
-                let country = countries.isEmpty ? nil : countries[Season.randomInt(0...(countries.count - 1), random: &random)]
-                let name = country.map {
-                    "\($0.male[Season.randomInt(0...($0.male.count - 1), random: &random)]) \($0.surnames[Season.randomInt(0...($0.surnames.count - 1), random: &random)])"
-                } ?? "Rookie \(players.count + 1)"
+                let identity = internationalNameAndNationality(random: &random)
                 let secondaryDraw = Season.randomInt(1...5, random: &random)
                 let adjustedSecondaryDraw = potential >= 5 ? secondaryDraw - 1 : secondaryDraw
                 let secondary: Position? = {
@@ -262,8 +302,8 @@ public enum DraftRules {
                 players.append(Player(
                     id: id,
                     teamID: 0,
-                    name: name,
-                    englishName: name,
+                    name: identity.name,
+                    englishName: identity.name,
                     position: position,
                     secondaryPosition: secondary,
                     rating: PlayerRatings.overall(position: position, skills: skills),
@@ -289,7 +329,7 @@ public enum DraftRules {
                     draft: startYear * 100,
                     height: Season.randomInt(bodyRange.height, random: &random),
                     weight: Season.randomInt(bodyRange.weight, random: &random),
-                    nationality: country?.country ?? "美国",
+                    nationality: identity.nationality,
                     injuryState: 0,
                     energy: 99,
                     honors: PlayerHonors(

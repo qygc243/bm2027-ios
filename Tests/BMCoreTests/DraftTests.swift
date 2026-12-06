@@ -50,6 +50,24 @@ final class DraftTests: XCTestCase {
         })
     }
 
+    func testProspectNamesAndNationalitiesUseChineseLocaleData() {
+        let prospects = DraftRules.generateProspects(startingID: 10_000, startYear: 2027, seed: 42)
+        let nationalities: Set<String> = [
+            "中国", "日本", "韩国", "美国", "加拿大", "法国", "澳大利亚", "德国", "塞尔维亚",
+            "尼日利亚", "希腊", "西班牙", "意大利", "巴西", "阿根廷", "斯洛文尼亚", "立陶宛",
+            "土耳其", "波黑", "波兰", "克罗地亚", "拉脱维亚", "捷克", "以色列"
+        ]
+        let asciiLetters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+        XCTAssertTrue(prospects.allSatisfy { player in
+            let parts = player.name.split(separator: "·", omittingEmptySubsequences: false)
+            return parts.count == 2
+                && parts.allSatisfy { !$0.isEmpty && !$0.contains(where: \.isWhitespace) }
+                && player.name.rangeOfCharacter(from: asciiLetters) == nil
+                && nationalities.contains(player.nationality)
+        })
+    }
+
     func testRookieScaleAndContractYears() {
         XCTAssertEqual(DraftRules.salary(round: 1, position: 1, salaryIndex: 1.25), 15_000_000)
         XCTAssertEqual(DraftRules.salary(round: 1, position: 21, salaryIndex: 1.25), 5_938_000)
@@ -130,13 +148,26 @@ final class DraftTests: XCTestCase {
         var season = try Season(roster: .bundled(), seed: 2027)
         let encoded = try JSONEncoder().encode(season)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let prospectIDs = Set(season.draftState?.prospectIDs ?? [])
+        let players = try XCTUnwrap(object["players"] as? [[String: Any]])
+        object["players"] = players.filter { player in
+            guard let id = player["id"] as? Int else { return true }
+            return !prospectIDs.contains(id)
+        }
         object.removeValue(forKey: "draftState")
         object.removeValue(forKey: "draftNews")
         let oldSave = try JSONSerialization.data(withJSONObject: object)
 
         season = try JSONDecoder().decode(Season.self, from: oldSave)
-        XCTAssertNil(season.draftState)
+        XCTAssertEqual(season.draftProspects.count, 75)
+        XCTAssertEqual(season.draftState?.prospectIDs.count, 75)
         XCTAssertTrue(season.draftNews.isEmpty)
+
+        object["day"] = season.leagueCalendar.draftRound1Day + 1
+        let oldSavePastDraft = try JSONSerialization.data(withJSONObject: object)
+        let skippedSeason = try JSONDecoder().decode(Season.self, from: oldSavePastDraft)
+        XCTAssertNil(skippedSeason.draftState)
+        XCTAssertTrue(skippedSeason.draftProspects.isEmpty)
     }
 
     private func seasonAtFirstUserPick() throws -> Season {
