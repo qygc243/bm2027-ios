@@ -13,10 +13,10 @@ struct PlayerEditorView: View {
     let season: Season
     let team: Team
     let scene: PlayerEditorScene
+    private let playerTeamName: String
     @EnvironmentObject private var game: GameController
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var avatars: AvatarStore
-    @EnvironmentObject private var theme: ThemeStore
     @Environment(\.dismiss) private var dismiss
     @State private var edit: PlayerEdit
     @State private var baseline: PlayerEdit
@@ -37,45 +37,77 @@ struct PlayerEditorView: View {
         self.season = season
         self.team = team
         self.scene = scene
-        _edit = State(initialValue: PlayerEdit(player))
-        _baseline = State(initialValue: PlayerEdit(player))
+        playerTeamName = season.team(player.teamID)?.name ?? "自由球员"
+        let original = PlayerEdit(player)
+        var initial = original
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-debugEditorSample") {
+            initial.skills.perimeter = min(99, initial.skills.perimeter + 9)
+            initial.skills.physique = min(99, initial.skills.physique + 4)
+            initial.loyalty = 4
+            initial.contractYears = min(10, initial.contractYears + 1)
+            initial.energy = 99
+        }
+        #endif
+        _edit = State(initialValue: initial)
+        _baseline = State(initialValue: original)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("取消") { cancel() }.foregroundStyle(Theme.muted)
+                Button("取消") { cancel() }.font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
                 Spacer()
                 Text("编辑球员").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
                 Spacer()
-                Button("保存") { Task { await save() } }.fontWeight(.bold).foregroundStyle(Theme.mint)
-            }
-            .padding(.horizontal, 16).frame(height: 46)
+                Button("保存") { Task { await save() } }
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 14).padding(.vertical, 5).background(Theme.mint, in: Capsule())
+            }.padding(.horizontal, 14).frame(height: 40)
             ratingHeader
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        avatarCard.id("basic")
-                        basicFields
+                    VStack(alignment: .leading, spacing: 8) {
+                        identityBlock.id("basic")
+                        basicInfo
                         skillsSection.id("skills")
-                        Button("还原全部修改") { edit = baseline; pendingReference = nil; pendingDefault = false; cropData = nil }
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mint)
-                            .frame(maxWidth: .infinity).padding(12).deskCard()
-                    }.padding(14).frame(maxWidth: 540).frame(maxWidth: .infinity)
+                        Text("点数字可直接输入，按住 − / + 连续调整。综评、进攻、防守按位置 1 加权计算，改位置也会重算。")
+                            .font(.system(size: 9)).foregroundStyle(Theme.muted).lineSpacing(2).padding(.horizontal, 2)
+                        Button("还原全部修改") {
+                            edit = baseline
+                            pendingReference = nil
+                            pendingDefault = false
+                            cropData = nil
+                        }
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.loss)
+                        .frame(maxWidth: .infinity).padding(9)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line) }
+                    }
+                    .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 18)
+                    .frame(maxWidth: 540).frame(maxWidth: .infinity)
                 }.scrollIndicators(.hidden)
                 .onAppear {
                     if scene == .skills { proxy.scrollTo("skills", anchor: .top) }
                     if scene == .loyalty { showLoyalty = true }
                     if scene == .avatar { showAvatars = true }
-                    if scene == .crop { cropImage = assets.playerImage(playerID); showCrop = cropImage != nil }
+                    if scene == .crop { cropImage = Self.sampleCropImage(); showCrop = true }
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showLoyalty) { loyaltyPicker }
         .sheet(isPresented: $showAvatars) { avatarPicker }
         .fullScreenCover(isPresented: $showCrop) {
-            if let cropImage { AvatarCropView(image: cropImage) { cropData = $0; showCrop = false } }
+            if let cropImage {
+                AvatarCropView(image: cropImage) {
+                    cropData = $0
+                    pendingReference = nil
+                    pendingDefault = false
+                    showCrop = false
+                }
+            }
         }
         .onChange(of: photo) { item in
             Task {
@@ -94,162 +126,324 @@ struct PlayerEditorView: View {
     }
 
     private var ratingHeader: some View {
-        let ratings = (
+        let now = (
             PlayerRatings.overall(position: edit.position, skills: edit.skills),
             PlayerRatings.offense(position: edit.position, skills: edit.skills),
             PlayerRatings.defense(position: edit.position, skills: edit.skills),
             PlayerRatings.tendency(position: edit.position, skills: edit.skills)
         )
-        return HStack(spacing: 0) {
-            score("综评", ratings.0, old: PlayerRatings.overall(position: baseline.position, skills: baseline.skills))
-            score("进攻", ratings.1, old: PlayerRatings.offense(position: baseline.position, skills: baseline.skills))
-            score("防守", ratings.2, old: PlayerRatings.defense(position: baseline.position, skills: baseline.skills))
-            score("整体倾向", ratings.3, old: PlayerRatings.tendency(position: baseline.position, skills: baseline.skills))
-        }.padding(.vertical, 10).background(Theme.panel).overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+        return HStack(spacing: 5) {
+            metric("综评", now.0, PlayerRatings.overall(position: baseline.position, skills: baseline.skills), large: true)
+            metric("进攻", now.1, PlayerRatings.offense(position: baseline.position, skills: baseline.skills))
+            metric("防守", now.2, PlayerRatings.defense(position: baseline.position, skills: baseline.skills))
+            metric("整体倾向", now.3, PlayerRatings.tendency(position: baseline.position, skills: baseline.skills))
+        }
+        .padding(7)
+        .background(LinearGradient(colors: [Theme.active, Theme.panel], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
+        .padding(.horizontal, 14).padding(.bottom, 5)
     }
 
-    private func score(_ title: String, _ value: Int, old: Int) -> some View {
-        VStack(spacing: 2) {
+    private func metric(_ title: String, _ value: Int, _ old: Int, large: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
-            Text("\(value)").font(.system(size: 19, weight: .heavy)).foregroundStyle(Theme.mint)
-            if value != old { Text(value > old ? "▲\(value-old)" : "▼\(old-value)").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.mint) }
-        }.frame(maxWidth: .infinity)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text("\(value)").font(.system(size: large ? 25 : 20, weight: .heavy)).foregroundStyle(large ? Theme.mint : Theme.ink)
+                if value != old {
+                    Text(value > old ? "▲\(value - old)" : "▼\(old - value)")
+                        .font(.system(size: 9, weight: .bold)).foregroundStyle(value > old ? Theme.mint : Theme.loss)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(large ? 7 : 3)
+        .background(large ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 9))
     }
 
-    private var avatarCard: some View {
-        HStack(spacing: 12) {
-            Button { showAvatars = true } label: {
-                Group {
-                    if let cropData, let image = UIImage(data: cropData) { Image(uiImage: image).resizable().scaledToFill() }
-                    else if let image = avatars.image(for: playerID, assets: assets) { Image(uiImage: image).resizable().scaledToFill() }
-                    else { Text(String(edit.name.prefix(1))).foregroundStyle(Theme.mint).font(.system(size: 30, weight: .bold)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.active) }
-                }.frame(width: 76, height: 102).clipped().clipShape(RoundedRectangle(cornerRadius: 9))
-            }.buttonStyle(.plain)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(edit.name).font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.ink)
-                Text(edit.englishName).font(.system(size: 10)).foregroundStyle(Theme.muted)
-                Button("换头像") { showAvatars = true }.font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.mint)
+    private var identityBlock: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(spacing: 5) {
+                avatarPreview
+                    .frame(width: 84, height: 116)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line) }
+                HStack(spacing: 4) {
+                    Button("换头像") { showAvatars = true }
+                        .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.mint)
+                        .frame(maxWidth: .infinity).padding(.vertical, 5).background(Theme.soft, in: RoundedRectangle(cornerRadius: 7))
+                    Button("默认") {
+                        pendingDefault = true
+                        pendingReference = nil
+                        cropData = nil
+                    }
+                    .font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity).padding(.vertical, 5).background(Theme.chip, in: RoundedRectangle(cornerRadius: 7))
+                }
             }
-            Spacer()
-        }.padding(11).deskCard()
+            VStack(spacing: 6) {
+                field("姓名") { TextField("姓名", text: $edit.name) }
+                field("英文名") { TextField("英文名", text: $edit.englishName) }
+                HStack(spacing: 6) {
+                    Menu {
+                        ForEach(Position.allCases, id: \.self) { p in Button(p.code) { edit.position = p } }
+                    } label: { fieldValue("位置 1", edit.position.code, arrow: true) }
+                    Menu {
+                        Button("无") { edit.secondaryPosition = nil }
+                        ForEach(Position.allCases, id: \.self) { p in Button(p.code) { edit.secondaryPosition = p } }
+                    } label: { fieldValue("位置 2", edit.secondaryPosition?.code ?? "无", arrow: true) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(10).editorCard()
     }
 
-    private var basicFields: some View {
-        VStack(spacing: 9) {
-            editField("姓名", text: $edit.name)
-            editField("英文名", text: $edit.englishName)
+    @ViewBuilder private var avatarPreview: some View {
+        if let cropData, let image = UIImage(data: cropData) {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else if let image = pendingAvatarImage {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            Text(String(edit.name.prefix(1))).font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.mint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.active)
+        }
+    }
+
+    private var pendingAvatarImage: UIImage? {
+        if pendingDefault { return assets.playerImage(playerID) }
+        switch pendingReference {
+        case .card(let id): return assets.playerImage(id)
+        case .history(let path): return assets.rookieImage(path)
+        case .custom(let file):
+            let url = URL.applicationSupportDirectory.appendingPathComponent("custom_avatars").appendingPathComponent(file)
+            return (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
+        case nil: return avatars.image(for: playerID, assets: assets)
+        }
+    }
+
+    private var basicInfo: some View {
+        VStack(spacing: 5) {
             HStack {
-                Menu { ForEach(Position.allCases, id: \.self) { p in Button(p.code) { edit.position = p } } } label: { fieldLabel("位置 1", edit.position.code) }
-                Menu { Button("无") { edit.secondaryPosition = nil }; ForEach(Position.allCases, id: \.self) { p in Button(p.code) { edit.secondaryPosition = p } } } label: { fieldLabel("位置 2", edit.secondaryPosition?.code ?? "无") }
+                Text("基本信息").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.ink)
+                Spacer()
+                Text(playerTeamName).font(.system(size: 9)).foregroundStyle(Theme.muted)
             }
-            HStack {
-                numberField("年龄", value: $edit.age)
-                Menu { ForEach([11,10,9,7,6,5], id: \.self) { v in Button(PotentialGrade.label(for: v)) { edit.potential = v } } } label: { fieldLabel("潜力", PotentialGrade.label(for: edit.potential)) }
-                Button { showLoyalty = true } label: { fieldLabel("忠诚", ["D","C","B","A","S","S+"][min(5,max(0,edit.loyalty-1))]) }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                numberField("年龄", $edit.age, baseline.age)
+                Menu {
+                    ForEach([11, 10, 9, 7, 6, 5], id: \.self) { value in
+                        Button(PotentialGrade.label(for: value)) { edit.potential = value }
+                    }
+                } label: {
+                    fieldValue("潜力", PotentialGrade.label(for: edit.potential), original: edit.potential == baseline.potential ? nil : PotentialGrade.label(for: baseline.potential), changed: edit.potential != baseline.potential, arrow: true)
+                }
+                Button { showLoyalty = true } label: {
+                    fieldValue("忠诚", loyaltyLabel(edit.loyalty), original: edit.loyalty == baseline.loyalty ? nil : loyaltyLabel(baseline.loyalty), changed: edit.loyalty != baseline.loyalty)
+                }
+                numberField("球龄", $edit.yearsLeague, baseline.yearsLeague)
+                numberField("薪金（万）", Binding(get: { edit.salary / 10_000 }, set: { edit.salary = $0 * 10_000 }), baseline.salary / 10_000)
+                numberField("合同年限", $edit.contractYears, baseline.contractYears)
+                numberField("伤病（天）", $edit.injuryState, baseline.injuryState)
+                numberField("体能", $edit.energy, baseline.energy)
+                Color.clear.frame(height: 1)
             }
-            HStack {
-                numberField("球龄", value: $edit.yearsLeague)
-                numberField("薪金（万）", value: Binding(get: { edit.salary / 10_000 }, set: { edit.salary = $0 * 10_000 }))
-                numberField("合同年限", value: $edit.contractYears)
-            }
-            HStack { numberField("伤病（天）", value: $edit.injuryState); numberField("体能", value: $edit.energy) }
-        }.padding(11).deskCard()
+            Text("● 队色描边 = 已修改未保存　● 点「保存」写入当前存档\n年龄 16–50 · 球龄 0–30 · 合同 0–10 年 · 伤病 0–400 天 · 体能 0–100")
+                .font(.system(size: 8.5)).foregroundStyle(Theme.muted).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10).editorCard()
     }
 
     private var skillsSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("进攻").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted)
-            skill("内线", \.interior); skill("外线", \.perimeter); skill("传球", \.passing); skill("中投", \.midRange)
-            Text("防守").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted).padding(.top, 5)
-            skill("篮板", \.rebounding); skill("盖帽", \.block); skill("抢断", \.steal)
-            Text("身体与倾向").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted).padding(.top, 5)
-            skill("身体素质", \.physique); skill("内线倾向", \.insideTendency); skill("外线倾向", \.outsideTendency); skill("中投倾向", \.midRangeTendency)
-        }.padding(11).deskCard()
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("各项属性").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.ink)
+                Spacer()
+                Text("25–99 · 综评实时计算").font(.system(size: 9)).foregroundStyle(Theme.muted)
+            }.padding(.bottom, 3)
+            skillGroup("进攻", [("内线", \.interior), ("外线", \.perimeter), ("传球", \.passing), ("中投", \.midRange)])
+            skillGroup("防守", [("篮板", \.rebounding), ("盖帽", \.block), ("抢断", \.steal)])
+            skillGroup("身体与倾向", [("身体素质", \.physique), ("内线倾向", \.insideTendency), ("外线倾向", \.outsideTendency), ("中投倾向", \.midRangeTendency)])
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7).editorCard()
     }
 
-    private func skill(_ title: String, _ key: WritableKeyPath<PlayerSkills, Int>) -> some View {
-        let binding = Binding(get: { edit.skills[keyPath: key] }, set: { edit.skills[keyPath: key] = min(99,max(25,$0)) })
+    private func skillGroup(_ title: String, _ rows: [(String, WritableKeyPath<PlayerSkills, Int>)]) -> some View {
+        VStack(spacing: 3) {
+            Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 5)
+            ForEach(rows, id: \.0) { name, key in skillRow(name, key) }
+        }
+    }
+
+    private func skillRow(_ title: String, _ key: WritableKeyPath<PlayerSkills, Int>) -> some View {
+        let value = Binding(get: { edit.skills[keyPath: key] }, set: { edit.skills[keyPath: key] = min(99, max(25, $0)) })
         let old = baseline.skills[keyPath: key]
-        return HStack {
-            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 75, alignment: .leading)
-            Button("−") { binding.wrappedValue -= 1 }.foregroundStyle(Theme.muted)
-            TextField("", value: binding, format: .number).keyboardType(.numberPad).multilineTextAlignment(.center).frame(width: 42).padding(4).overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(binding.wrappedValue == old ? Theme.line : Theme.mint) }
-            Button("+") { binding.wrappedValue += 1 }.foregroundStyle(Theme.mint)
-            Spacer()
-            if binding.wrappedValue != old { Text("原 \(old)").font(.system(size: 9)).foregroundStyle(Theme.mint) }
-        }.padding(.vertical, 3)
+        let changed = value.wrappedValue != old
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.ink)
+                if changed { Text("原 \(old)").font(.system(size: 8)).foregroundStyle(Theme.muted) }
+            }.frame(width: 58, alignment: .leading)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.chip)
+                    Capsule().fill(changed ? Theme.mint : Theme.bar).frame(width: max(2, proxy.size.width * CGFloat(value.wrappedValue) / 99))
+                }
+            }.frame(height: 5)
+            HStack(spacing: 1) {
+                Button("−") { value.wrappedValue -= 1 }
+                TextField("", value: value, format: .number).keyboardType(.numberPad).multilineTextAlignment(.center).frame(width: 30)
+                Button("+") { value.wrappedValue += 1 }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(changed ? Theme.mint : Theme.muted)
+            .frame(width: 92, height: 24)
+            .background(Theme.sub, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(changed ? Theme.mint : Theme.line) }
+        }.padding(.vertical, 2)
     }
 
-    private func editField(_ title: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) { Text(title).font(.system(size: 9)).foregroundStyle(Theme.muted); TextField(title, text: text).font(.system(size: 12, weight: .medium)).padding(8).overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line) } }
-    }
-    private func numberField(_ title: String, value: Binding<Int>) -> some View {
-        VStack(alignment: .leading, spacing: 3) { Text(title).font(.system(size: 9)).foregroundStyle(Theme.muted); TextField(title, value: value, format: .number).keyboardType(.numberPad).font(.system(size: 11, weight: .semibold)).padding(8).overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line) } }.frame(maxWidth: .infinity)
-    }
-    private func fieldLabel(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) { Text(title).font(.system(size: 9)).foregroundStyle(Theme.muted); Text(value).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, alignment: .leading).padding(8).overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line) } }.frame(maxWidth: .infinity)
-    }
-    private var loyaltyPicker: some View {
-        VStack(spacing: 8) {
-            Text("忠诚").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
-            ForEach(Array([("S+",6),("S",5),("A",4),("B",3),("C",2),("D",1)].enumerated()), id: \.offset) { _, item in
-                let (label, value) = item
-                Button { edit.loyalty = value; showLoyalty = false } label: { Text(label).frame(maxWidth: .infinity).padding(10).background(edit.loyalty == value ? Theme.mint : Theme.panel, in: RoundedRectangle(cornerRadius: 9)).foregroundStyle(edit.loyalty == value ? Theme.onAccent : Theme.ink) }
+    private func field<Value: View>(_ title: String, changed: Bool = false, original: String? = nil, arrow: Bool = false, @ViewBuilder value: () -> Value) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: 9)).foregroundStyle(Theme.muted)
+            HStack(spacing: 3) {
+                value().font(.system(size: 12, weight: .semibold)).foregroundStyle(changed ? Theme.mint : Theme.ink)
+                if let original { Text("原 \(original)").font(.system(size: 8.5)).foregroundStyle(Theme.muted) }
+                Spacer(minLength: 0)
+                if arrow { Text("›").font(.system(size: 14, weight: .regular)).foregroundStyle(Theme.muted) }
             }
-        }.padding(18).presentationDetents([.medium])
+        }
+        .padding(.horizontal, 7).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .background(Theme.sub, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(changed ? Theme.mint : Theme.line) }
+        .overlay(alignment: .topTrailing) {
+            if changed { Circle().fill(Theme.mint).frame(width: 5, height: 5).padding(5) }
+        }
     }
+
+    private func fieldValue(_ title: String, _ value: String, original: String? = nil, changed: Bool = false, arrow: Bool = false) -> some View {
+        field(title, changed: changed, original: original, arrow: arrow) { Text(value) }
+    }
+
+    private func numberField(_ title: String, _ value: Binding<Int>, _ old: Int) -> some View {
+        field(title, changed: value.wrappedValue != old, original: value.wrappedValue == old ? nil : NumberFormatter.localizedString(from: NSNumber(value: old), number: .decimal)) {
+            TextField("", value: value, format: .number).keyboardType(.numberPad)
+        }
+    }
+
+    private var loyaltyPicker: some View {
+        VStack(spacing: 4) {
+            Text("忠诚").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+            Text("开档时随机为 A / B / C（和原版一样）。续约做好后（M5）起作用。")
+                .font(.system(size: 9)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.bottom, 3)
+            ForEach([("S+", 6, "最高 · 最愿意和本队续约"), ("S", 5, ""), ("A", 4, ""), ("B", 3, ""), ("C", 2, ""), ("D", 1, "最低")], id: \.1) { item in
+                let selected = edit.loyalty == item.1
+                Button { edit.loyalty = item.1; showLoyalty = false } label: {
+                    HStack(spacing: 10) {
+                        Text(item.0).font(.system(size: 17, weight: .heavy)).foregroundStyle(selected ? Theme.mint : Theme.ink).frame(width: 30, alignment: .leading)
+                        Text(item.2).font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("值 \(item.1)").font(.system(size: 9)).foregroundStyle(Theme.muted)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(selected ? Theme.soft : Theme.sub, in: RoundedRectangle(cornerRadius: 11))
+                    .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(selected ? Theme.mint : Theme.line, lineWidth: selected ? 1.5 : 1) }
+                }.buttonStyle(.plain)
+            }
+        }.padding(14).presentationDetents([.medium, .large])
+    }
+
     private var avatarPicker: some View {
         NavigationStack {
-            ScrollView {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Text("从相册选择").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.onAccent)
+                            .frame(maxWidth: .infinity).padding(8).background(Theme.mint, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    Button {
+                        pendingDefault = true; pendingReference = nil; cropData = nil; showAvatars = false
+                    } label: {
+                        Text("恢复默认").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ink)
+                            .frame(maxWidth: .infinity).padding(8).background(Theme.chip, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
                 Picker("头像来源", selection: $avatarTab) {
                     Text("球员卡").tag("球员卡")
                     Text("历史球员").tag("历史球员")
                     Text("我的图片").tag("我的图片")
-                }.pickerStyle(.segmented).padding(.horizontal)
-                if avatarTab != "我的图片" {
-                    TextField("搜索姓名或英文名", text: $avatarSearch).font(.system(size: 12))
-                        .padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal)
-                }
-                Group {
-                if avatarTab == "球员卡" {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 70))]) {
-                        ForEach(season.players.filter {
-                            assets.manifest?.players[String($0.id)] != nil
-                                && (avatarSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(avatarSearch)
-                                    || $0.englishName.localizedCaseInsensitiveContains(avatarSearch))
-                        }, id: \.id) { player in
-                            Button { pendingReference = .card(player.id); showAvatars = false } label: { VStack { PlayerCard(playerID: player.id, name: player.name, width: 58); Text(player.name).font(.system(size: 9)).foregroundStyle(Theme.ink) } }
-                        }
-                    }
-                } else if avatarTab == "历史球员" {
-                    if let rookies = assets.manifest?.rookies, !rookies.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 70))]) {
-                            ForEach(rookies.keys.sorted().filter { $0.localizedCaseInsensitiveContains(avatarSearch) }, id: \.self) { name in
-                                if let path = rookies[name], let image = assets.rookieImage(path) {
-                                    Button { pendingReference = .history(path); showAvatars = false } label: {
-                                        VStack { Image(uiImage: image).resizable().scaledToFill().frame(width: 58, height: 78).clipped(); Text(name).font(.system(size: 9)).foregroundStyle(Theme.ink) }
+                }.pickerStyle(.segmented)
+                TextField("搜索姓名", text: $avatarSearch)
+                    .font(.system(size: 11)).padding(8).background(Theme.sub, in: RoundedRectangle(cornerRadius: 9))
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 8) {
+                        if avatarTab == "球员卡" {
+                            ForEach(season.players.filter {
+                                assets.manifest?.players[String($0.id)] != nil
+                                    && (avatarSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(avatarSearch)
+                                        || $0.englishName.localizedCaseInsensitiveContains(avatarSearch))
+                            }, id: \.id) { player in
+                                avatarTile(name: player.name, image: assets.playerImage(player.id), selected: selectedAvatar == .card(player.id)) {
+                                    pendingReference = .card(player.id); pendingDefault = false; cropData = nil; showAvatars = false
+                                }
+                            }
+                        } else if avatarTab == "历史球员" {
+                            if let rookies = assets.manifest?.rookies, !rookies.isEmpty {
+                                ForEach(rookies.keys.sorted().filter { $0.localizedCaseInsensitiveContains(avatarSearch) }, id: \.self) { name in
+                                    if let path = rookies[name], let image = assets.rookieImage(path) {
+                                        avatarTile(name: name, image: image, selected: selectedAvatar == .history(path)) {
+                                            pendingReference = .history(path); pendingDefault = false; cropData = nil; showAvatars = false
+                                        }
                                     }
+                                }
+                            } else {
+                                Text("未下载重生素材 · 请到「更多」→「素材包导入」")
+                                    .font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).padding()
+                            }
+                        } else {
+                            ForEach(avatars.customFiles, id: \.self) { file in
+                                let url = URL.applicationSupportDirectory.appendingPathComponent("custom_avatars").appendingPathComponent(file)
+                                let image = (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
+                                avatarTile(name: "我的图片", image: image, selected: selectedAvatar == .custom(file)) {
+                                    pendingReference = .custom(file); pendingDefault = false; cropData = nil; showAvatars = false
                                 }
                             }
                         }
-                    } else { Text("未下载重生素材 · 请到「更多」→「素材包导入」").font(.system(size: 11)).foregroundStyle(Theme.muted).padding() }
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 70))]) {
-                        ForEach(avatars.customFiles, id: \.self) { file in
-                            if let data = try? Data(contentsOf: URL.applicationSupportDirectory.appendingPathComponent("custom_avatars").appendingPathComponent(file)),
-                               let image = UIImage(data: data) {
-                                Button { pendingReference = .custom(file); showAvatars = false } label: { Image(uiImage: image).resizable().scaledToFill().frame(width: 58, height: 78).clipped() }
-                            }
-                        }
                     }
                 }
-                }.padding()
-                PhotosPicker("从相册选择", selection: $photo, matching: .images).padding()
-                Button("恢复默认") { pendingDefault = true; pendingReference = nil; showAvatars = false }.foregroundStyle(Theme.mint)
-            }.background(Theme.background).navigationTitle("换头像").navigationBarTitleDisplayMode(.inline)
-        }
+            }.padding(12).background(Theme.background)
+                .navigationTitle("换头像").navigationBarTitleDisplayMode(.inline)
+        }.presentationDetents([.large])
     }
-    private func cancel() { if edit != baseline || pendingReference != nil || cropData != nil || pendingDefault { discard = true } else { dismiss() } }
+
+    private var selectedAvatar: AvatarReference {
+        if pendingDefault { return .card(playerID) }
+        return pendingReference ?? avatars.reference(for: playerID) ?? .card(playerID)
+    }
+
+    private func avatarTile(name: String, image: UIImage?, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Group {
+                    if let image { Image(uiImage: image).resizable().scaledToFill() }
+                    else { Color.clear }
+                }
+                .frame(height: 78).frame(maxWidth: .infinity).clipped()
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.mint : .clear, lineWidth: 2) }
+                Text(name).font(.system(size: 8)).foregroundStyle(Theme.ink).lineLimit(1)
+            }.padding(2)
+        }.buttonStyle(.plain)
+    }
+
+    private func loyaltyLabel(_ value: Int) -> String {
+        ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
+    }
+
+    private func cancel() {
+        if edit != baseline || pendingReference != nil || pendingDefault || cropData != nil { discard = true }
+        else { dismiss() }
+    }
+
     private func save() async {
         guard await game.editPlayer(playerID, edit) else { return }
         do {
@@ -258,6 +452,30 @@ struct PlayerEditorView: View {
             else if let cropData { try avatars.setCustom(cropData, for: playerID) }
             dismiss()
         } catch { game.message = error.localizedDescription }
+    }
+
+    private static func sampleCropImage() -> UIImage {
+        let size = CGSize(width: 400, height: 539)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let rect = CGRect(origin: .zero, size: size)
+            let colors = [UIColor(red: 0.20, green: 0.24, blue: 0.30, alpha: 1).cgColor,
+                          UIColor(red: 0.06, green: 0.08, blue: 0.10, alpha: 1).cgColor] as CFArray
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 400, y: 539), options: [])
+            UIColor(red: 0.79, green: 0.60, blue: 0.45, alpha: 1).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 145, y: 80, width: 110, height: 130)).fill()
+            UIColor(Theme.mint).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 75, y: 230, width: 250, height: 330), cornerRadius: 92).fill()
+            UIColor.white.withAlphaComponent(0.18).setStroke()
+            UIBezierPath(rect: rect.insetBy(dx: 12, dy: 12)).stroke()
+        }
+    }
+}
+
+private extension View {
+    func editorCard() -> some View {
+        background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
     }
 }
 
@@ -270,25 +488,55 @@ private struct AvatarCropView: View {
     @State private var offset: CGSize = .zero
     @State private var baseScale: CGFloat = 1
     @State private var baseOffset: CGSize = .zero
+    @State private var frameWidth: CGFloat = 240
+
     var body: some View {
-        VStack {
-            HStack { Button("取消") { dismiss() }; Spacer(); Text("相册图裁切"); Spacer(); Button("完成") { save(crop().pngData() ?? Data()) }.foregroundStyle(Theme.mint) }.padding()
-            GeometryReader { geo in
-                Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.width * 539 / 400).scaleEffect(scale).offset(offset).clipped()
-                    .gesture(MagnificationGesture().onChanged { scale = min(4,max(1,baseScale*$0)) }.onEnded { _ in baseScale = scale })
-                    .simultaneousGesture(DragGesture().onChanged { offset = CGSize(width: baseOffset.width+$0.translation.width,height: baseOffset.height+$0.translation.height) }.onEnded { _ in baseOffset = offset })
-            }.frame(height: UIScreen.main.bounds.width * 539 / 400).clipped().padding()
-            Text("双指缩放 · 拖动调整").font(.system(size: 10)).foregroundStyle(Theme.muted)
-            Spacer()
-        }.background(Theme.background.ignoresSafeArea())
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { dismiss() }.font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Spacer()
+                Text("调整头像").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
+                Spacer()
+                Button("完成") { save(crop().pngData() ?? Data()) }
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 14).padding(.vertical, 5).background(Theme.mint, in: Capsule())
+            }.padding(.horizontal, 16).frame(height: 42)
+            Text("拖动、双指缩放，把球员放进卡片框里")
+                .font(.system(size: 10)).foregroundStyle(Theme.muted).padding(.vertical, 8)
+            GeometryReader { geometry in
+                let width = min(geometry.size.width * 0.68, 250)
+                let height = width * 539 / 400
+                ZStack {
+                    Color.black
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: width, height: height).scaleEffect(scale).offset(offset)
+                        .clipped()
+                        .gesture(MagnificationGesture().onChanged { scale = min(4, max(1, baseScale * $0)) }.onEnded { _ in baseScale = scale })
+                        .simultaneousGesture(DragGesture().onChanged {
+                            offset = CGSize(width: baseOffset.width + $0.translation.width, height: baseOffset.height + $0.translation.height)
+                        }.onEnded { _ in baseOffset = offset })
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(.white, lineWidth: 1.5)
+                        .frame(width: width, height: height).allowsHitTesting(false)
+                        .onAppear { frameWidth = width }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            }.background(.black)
+            Text("只存在本机，不写进存档和仓库")
+                .font(.system(size: 9)).foregroundStyle(.white.opacity(0.75))
+                .frame(maxWidth: .infinity).padding(.vertical, 14).background(.black)
+        }
+        .background(Color.black.ignoresSafeArea())
     }
+
     private func crop() -> UIImage {
         let size = CGSize(width: 400, height: 539)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { _ in
-            let fit = max(size.width / image.size.width, size.height / image.size.height)
-            let w = image.size.width * fit * scale, h = image.size.height * fit * scale
-            image.draw(in: CGRect(x: (size.width-w)/2 + offset.width, y: (size.height-h)/2 + offset.height, width: w, height: h))
+            let fit = max(size.width / image.size.width, size.height / image.size.height) * scale
+            let width = image.size.width * fit
+            let height = image.size.height * fit
+            let dx = offset.width * size.width / frameWidth
+            let dy = offset.height * size.width / frameWidth
+            image.draw(in: CGRect(x: (size.width - width) / 2 + dx, y: (size.height - height) / 2 + dy, width: width, height: height))
         }
     }
 }

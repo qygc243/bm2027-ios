@@ -85,4 +85,31 @@ final class PlayerRatingsTests: XCTestCase {
         XCTAssertFalse(userBox.players.contains { $0.playerID == player.id })
         XCTAssertFalse(season.injuryLog.contains { $0.playerID == player.id })
     }
+
+    func testEnergyBoundariesSimulateSafely() throws {
+        var season = try Season(roster: .bundled(), seed: 2027)
+        let starters = Array(season.rotation(season.userTeamID).filter(\.starter).prefix(2))
+        XCTAssertEqual(starters.count, 2)
+        let lowEnergyID = starters[0].playerID
+        let highEnergyID = starters[1].playerID
+
+        var lowEnergyEdit = PlayerEdit(try XCTUnwrap(season.players.first { $0.id == lowEnergyID }))
+        lowEnergyEdit.energy = 0
+        try season.editPlayer(lowEnergyID, lowEnergyEdit)
+        var highEnergyEdit = PlayerEdit(try XCTUnwrap(season.players.first { $0.id == highEnergyID }))
+        highEnergyEdit.energy = 100
+        try season.editPlayer(highEnergyID, highEnergyEdit)
+
+        XCTAssertEqual(season.players.first { $0.id == lowEnergyID }?.energy, 0)
+        XCTAssertEqual(season.players.first { $0.id == highEnergyID }?.energy, 100)
+
+        let gameDay = try XCTUnwrap(season.nextGameDay(for: season.userTeamID))
+        let result = try XCTUnwrap(season.simulate(through: gameDay))
+        let activePlayerIDs = Set((result.home.players + result.away.players).filter { $0.minutes > 0 }.map(\.playerID))
+        XCTAssertTrue(activePlayerIDs.contains(lowEnergyID))
+        XCTAssertTrue(activePlayerIDs.contains(highEnergyID))
+        XCTAssertGreaterThanOrEqual(result.home.points, 0)
+        XCTAssertGreaterThanOrEqual(result.away.points, 0)
+        XCTAssertTrue(season.players.filter { $0.id == lowEnergyID || $0.id == highEnergyID }.allSatisfy { (10...99).contains($0.energy) })
+    }
 }
