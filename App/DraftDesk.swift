@@ -385,15 +385,29 @@ struct DraftDesk: View {
                     .environmentObject(assets)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(player?.name ?? (pick.passed ? "放弃选秀权" : "未选择"))
+                Text(player.map { player in
+                    let secondary = player.secondaryPosition.map { "/\($0.code)" } ?? ""
+                    return "\(player.name) \(player.position.code)\(secondary)"
+                } ?? (pick.passed ? "放弃选秀权" : "未选择"))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                 Text(team.map { "\($0.city) \($0.name)" } ?? "球队")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
+            if let player {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text("\(player.rating)")
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Theme.mint)
+                    Text("综评")
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
             if isUserPick {
                 Text("我的选秀权")
                     .font(.system(size: 8, weight: .heavy))
@@ -440,7 +454,7 @@ private struct DraftConfirmSheet: View {
                 metric("综评", "\(player.rating)")
                 metric("进攻", "\(player.offense)")
                 metric("防守", "\(player.defense)")
-                metric("类型", player.position.code)
+                metric("类型", player.archetype)
             }
             .padding(10)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
