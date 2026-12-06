@@ -201,8 +201,8 @@ final class ConditionTests: XCTestCase {
 
     private func affectedSkillTotal(_ player: Player) -> Int {
         player.physique + player.block + player.passing + player.rebounding + player.perimeter
-            + player.freeThrow + player.interior + player.steal + player.insideTendency
-            + player.outsideTendency + player.freeThrowTendency
+            + player.midRange + player.interior + player.steal + player.insideTendency
+            + player.outsideTendency + player.midRangeTendency
     }
 
     private func participants(_ players: [Player], teamID: Int) -> [Participant] {

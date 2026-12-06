@@ -70,6 +70,7 @@ with args.csv.open(encoding="utf-8-sig", newline="") as file:
             "passing": int(row["skillPass"]), "rebounding": int(row["skillRebound"]),
             "perimeter": int(row["skillShotExterior"]), "interior": int(row["skillShotInterior"]),
             "outsideTendency": int(row["tendencyEx"]), "potential": int(row["potential"]),
+            # skillShotFree and tendencyFr are mid-range skills; keep the legacy JSON keys.
             "freeThrow": int(row["skillShotFree"]), "physique": int(row["skillPhysique"]),
             "block": int(row["skillBlock"]), "steal": int(row["skillSteal"]),
             "insideTendency": int(row["tendencyIn"]), "freeThrowTendency": int(row["tendencyFr"]),

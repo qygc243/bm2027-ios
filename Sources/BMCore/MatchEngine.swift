@@ -234,7 +234,7 @@ enum MatchEngine {
         let shooter = chooseShooter(offense: offense, random: &random)
         let player = offense.roster[shooter].player
         let zone = shotZone(for: player, random: &random)
-        let shootingFoulChance = min(0.19, max(0.08, 0.085 + Double(player.freeThrowTendency) * 0.00065))
+        let shootingFoulChance = min(0.19, max(0.08, 0.085 + Double(player.insideTendency) * 0.00065))
         let shootingFoul = random.unit() < shootingFoulChance
         recordAttempt(zone, player: shooter, for: &offense)
         offense.fieldGoalsAttempted += 1
@@ -288,7 +288,9 @@ enum MatchEngine {
     private static func shotZone(for player: Player, random: inout GameRandom) -> ShotZone {
         let inside = min(0.55, max(0.35, 0.45 + Double(player.insideTendency - 75) * 0.0008))
         let three = min(0.50, max(0.30, 0.375 + Double(player.outsideTendency - 72) * 0.006))
-        let draw = random.unit()
+        let midBase = max(0.05, 1 - inside - three)
+        let midWeight = midBase * min(1.5, max(0.5, Double(player.midRangeTendency) / 70.5))
+        let draw = random.unit() * (inside + three + midWeight)
         if draw < inside { return .inside }
         if draw < inside + three { return .three }
         return .midrange
@@ -307,9 +309,7 @@ enum MatchEngine {
             bounds = 0.40...0.80
         case .midrange:
             base = 0.4295
-            let perimeterSkill = 0.6 * Double(player.perimeter)
-            let interiorSkill = 0.4 * Double(player.interior)
-            skill = perimeterSkill + interiorSkill - energyPenalty
+            skill = Double(player.midRange) - energyPenalty
             bounds = 0.32...0.60
         case .three:
             base = 0.3515
@@ -357,7 +357,9 @@ enum MatchEngine {
         random: inout GameRandom
     ) {
         let player = offense.roster[shooter].player
-        let effectiveFreeThrow = Double(player.freeThrow) - offense.energyPenalties[shooter]
+        let ftSkill = (6 * Double(player.perimeter) + 5 * Double(player.midRange)) / 11
+            - Double(player.position.rawValue - 3)
+        let effectiveFreeThrow = ftSkill - offense.energyPenalties[shooter]
         let chance = min(0.95, max(0.40, 0.78 + (effectiveFreeThrow - 75) * 0.0025
             + offense.playerForms[shooter] * 0.3 + offense.shootingForm * 0.15))
         for attempt in 0..<attempts {

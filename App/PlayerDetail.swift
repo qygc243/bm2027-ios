@@ -334,7 +334,7 @@ struct PlayerDetailSheet: View {
                 PlayerAttribute(title: "内线", value: player.interior),
                 PlayerAttribute(title: "外线", value: player.perimeter),
                 PlayerAttribute(title: "传球", value: player.passing),
-                PlayerAttribute(title: "罚球", value: player.freeThrow)
+                PlayerAttribute(title: "中投", value: player.midRange)
             ])
             abilityGroup("防守", attributes: [
                 PlayerAttribute(title: "篮板", value: player.rebounding),
@@ -344,6 +344,7 @@ struct PlayerDetailSheet: View {
             abilityGroup("身体与倾向", attributes: [
                 PlayerAttribute(title: "身体素质", value: player.physique),
                 PlayerAttribute(title: "内线倾向", value: player.insideTendency),
+                PlayerAttribute(title: "中投倾向", value: player.midRangeTendency),
                 PlayerAttribute(title: "外线倾向", value: player.outsideTendency)
             ])
         }

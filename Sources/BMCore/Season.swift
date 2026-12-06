@@ -265,12 +265,12 @@ public struct Season: Codable, Sendable {
             case 6: player.passing = max(1, player.passing - 1)
             case 7: player.rebounding = max(1, player.rebounding - 1)
             case 8: player.perimeter = max(1, player.perimeter - 1)
-            case 9: player.freeThrow = max(1, player.freeThrow - 1)
+            case 9: player.midRange = max(1, player.midRange - 1)
             case 10: player.interior = max(1, player.interior - 1)
             case 11: player.steal = max(1, player.steal - 1)
             case 12: player.insideTendency = max(1, player.insideTendency - 1)
             case 13: player.outsideTendency = max(1, player.outsideTendency - 1)
-            default: player.freeThrowTendency = max(1, player.freeThrowTendency - 1)
+            default: player.midRangeTendency = max(1, player.midRangeTendency - 1)
             }
         }
         if days / 50 >= 3 {

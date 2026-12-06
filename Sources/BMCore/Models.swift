@@ -67,12 +67,12 @@ public struct Player: Codable, Identifiable, Sendable {
     public internal(set) var interior: Int
     public internal(set) var outsideTendency: Int
     public internal(set) var potential: Int
-    public internal(set) var freeThrow: Int
+    public internal(set) var midRange: Int
     public internal(set) var physique: Int
     public internal(set) var block: Int
     public internal(set) var steal: Int
     public internal(set) var insideTendency: Int
-    public internal(set) var freeThrowTendency: Int
+    public internal(set) var midRangeTendency: Int
     public let offense: Int
     public let defense: Int
     public let yearsLeague: Int
@@ -86,8 +86,8 @@ public struct Player: Codable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
-        case passing, rebounding, perimeter, interior, outsideTendency, potential, freeThrow, physique
-        case block, steal, insideTendency, freeThrowTendency, offense, defense, yearsLeague, draft
+        case passing, rebounding, perimeter, interior, outsideTendency, potential, midRange = "freeThrow", physique
+        case block, steal, insideTendency, midRangeTendency = "freeThrowTendency", offense, defense, yearsLeague, draft
         case height, weight, nationality, injuryState, energy, honors
     }
 }
@@ -111,12 +111,12 @@ extension Player {
         interior = try container.decode(Int.self, forKey: .interior)
         outsideTendency = try container.decode(Int.self, forKey: .outsideTendency)
         potential = try container.decode(Int.self, forKey: .potential)
-        freeThrow = try container.decode(Int.self, forKey: .freeThrow)
+        midRange = try container.decode(Int.self, forKey: .midRange)
         physique = try container.decode(Int.self, forKey: .physique)
         block = try container.decode(Int.self, forKey: .block)
         steal = try container.decode(Int.self, forKey: .steal)
         insideTendency = try container.decode(Int.self, forKey: .insideTendency)
-        freeThrowTendency = try container.decode(Int.self, forKey: .freeThrowTendency)
+        midRangeTendency = try container.decode(Int.self, forKey: .midRangeTendency)
         offense = try container.decode(Int.self, forKey: .offense)
         defense = try container.decode(Int.self, forKey: .defense)
         yearsLeague = try container.decode(Int.self, forKey: .yearsLeague)
