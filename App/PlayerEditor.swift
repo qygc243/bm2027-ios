@@ -521,10 +521,10 @@ private struct AvatarCropView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             }.background(.black)
             Text("只存在本机，不写进存档和仓库")
-                .font(.system(size: 9)).foregroundStyle(.white.opacity(0.75))
-                .frame(maxWidth: .infinity).padding(.vertical, 14).background(.black)
+                .font(.system(size: 9)).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity).padding(.vertical, 14).background(Theme.background)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Theme.background.ignoresSafeArea())
     }
 
     private func crop() -> UIImage {
