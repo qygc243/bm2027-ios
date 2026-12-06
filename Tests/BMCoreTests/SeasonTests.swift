@@ -83,7 +83,10 @@ final class SeasonTests: XCTestCase {
             XCTAssertEqual(rates.count, 15)
             XCTAssertEqual(rates, rates.sorted(by: >))
         }
-        XCTAssertThrowsError(try league.simulate(through: lastDay + 1))
+        XCTAssertEqual(league.day, lastDay + 1)
+        XCTAssertThrowsError(try league.simulate(through: league.yearLastDay + 1)) {
+            XCTAssertEqual($0 as? GameError, .seasonFinished)
+        }
     }
 
     func testUserScheduleSkipsEmptyDaysAndSimulationReturnsNil() throws {
@@ -108,11 +111,15 @@ final class SeasonTests: XCTestCase {
         let fair = TradeOffer(partnerID: 26, outgoingIDs: [3, 4], incomingIDs: [431, 435])
         let evaluation = try league.evaluate(fair)
         XCTAssertTrue(evaluation.salaryMatches)
+        XCTAssertNil(evaluation.problem)
         XCTAssertEqual(evaluation.netSalary, 397_681)
         XCTAssertGreaterThan(evaluation.acceptance, 0)
-        let unmatched = TradeOffer(partnerID: 26, outgoingIDs: [8], incomingIDs: [429])
-        XCTAssertEqual(try league.evaluate(unmatched).acceptance, 0)
-        XCTAssertThrowsError(try league.submit(unmatched)) { XCTAssertEqual($0 as? GameError, .salaryMismatch) }
+        XCTAssertThrowsError(try league.evaluate(
+            TradeOffer(partnerID: 26, outgoingIDs: [], incomingIDs: [])
+        )) {
+            XCTAssertEqual($0 as? GameError, .invalidTrade)
+            XCTAssertEqual(($0 as? GameError)?.errorDescription, "请选择双方各至少一名球员。")
+        }
         XCTAssertThrowsError(try league.evaluate(TradeOffer(partnerID: 26, outgoingIDs: [429], incomingIDs: [3])))
         var accepted = false
         for day in 0..<12 {

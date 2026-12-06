@@ -1,6 +1,6 @@
 import Foundation
 
-public struct PlayerSeasonTotals: Sendable {
+public struct PlayerSeasonTotals: Codable, Sendable {
     public let games: Int
     public let starts: Int
     public let minutes: Int
@@ -28,6 +28,28 @@ public struct PlayerSeasonTotals: Sendable {
         let attempts = Double(attempted) + 0.44 * Double(freeThrowsAttempted)
         guard attempts > 0 else { return nil }
         return Double(points) / (2 * attempts)
+    }
+
+    init(lines: [PlayerLine]) {
+        games = lines.count
+        starts = lines.filter { $0.starter == true }.count
+        minutes = lines.reduce(0) { $0 + $1.minutes }
+        points = lines.reduce(0) { $0 + $1.points }
+        insideMade = lines.reduce(0) { $0 + $1.insideMade }
+        insideAttempted = lines.reduce(0) { $0 + $1.insideAttempted }
+        midMade = lines.reduce(0) { $0 + $1.midMade }
+        midAttempted = lines.reduce(0) { $0 + $1.midAttempted }
+        threeMade = lines.reduce(0) { $0 + $1.threeMade }
+        threeAttempted = lines.reduce(0) { $0 + $1.threeAttempted }
+        freeThrowsMade = lines.reduce(0) { $0 + $1.freeThrowsMade }
+        freeThrowsAttempted = lines.reduce(0) { $0 + $1.freeThrowsAttempted }
+        offensiveRebounds = lines.reduce(0) { $0 + $1.offensiveRebounds }
+        defensiveRebounds = lines.reduce(0) { $0 + $1.defensiveRebounds }
+        assists = lines.reduce(0) { $0 + $1.assists }
+        steals = lines.reduce(0) { $0 + $1.steals }
+        blocks = lines.reduce(0) { $0 + $1.blocks }
+        turnovers = lines.reduce(0) { $0 + $1.turnovers }
+        fouls = lines.reduce(0) { $0 + $1.fouls }
     }
 }
 
@@ -143,28 +165,7 @@ public extension Season {
             return $0.id > $1.id
         }
 
-        let lines = playedEntries.compactMap(\.line)
-        let totals = PlayerSeasonTotals(
-            games: lines.count,
-            starts: lines.filter { $0.starter == true }.count,
-            minutes: lines.reduce(0) { $0 + $1.minutes },
-            points: lines.reduce(0) { $0 + $1.points },
-            insideMade: lines.reduce(0) { $0 + $1.insideMade },
-            insideAttempted: lines.reduce(0) { $0 + $1.insideAttempted },
-            midMade: lines.reduce(0) { $0 + $1.midMade },
-            midAttempted: lines.reduce(0) { $0 + $1.midAttempted },
-            threeMade: lines.reduce(0) { $0 + $1.threeMade },
-            threeAttempted: lines.reduce(0) { $0 + $1.threeAttempted },
-            freeThrowsMade: lines.reduce(0) { $0 + $1.freeThrowsMade },
-            freeThrowsAttempted: lines.reduce(0) { $0 + $1.freeThrowsAttempted },
-            offensiveRebounds: lines.reduce(0) { $0 + $1.offensiveRebounds },
-            defensiveRebounds: lines.reduce(0) { $0 + $1.defensiveRebounds },
-            assists: lines.reduce(0) { $0 + $1.assists },
-            steals: lines.reduce(0) { $0 + $1.steals },
-            blocks: lines.reduce(0) { $0 + $1.blocks },
-            turnovers: lines.reduce(0) { $0 + $1.turnovers },
-            fouls: lines.reduce(0) { $0 + $1.fouls }
-        )
+        let totals = PlayerSeasonTotals(lines: playedEntries.compactMap(\.line))
         let injuries = injuryLog.filter { $0.playerID == playerID }.sorted { $0.date > $1.date }
 
         return PlayerProfile(player: player, totals: totals, gameLog: gameLog, injuries: injuries)

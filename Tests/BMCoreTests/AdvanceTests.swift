@@ -26,6 +26,9 @@ final class AdvanceTests: XCTestCase {
         XCTAssertNil(season.targetDay(for: .day))
         XCTAssertNil(season.targetDay(for: .week))
         XCTAssertNil(season.targetDay(for: .month))
+        while season.phase != .complete {
+            _ = try season.simulate(through: season.yearLastDay)
+        }
     }
 
     func testMilestoneDatesAndNextMilestone() throws {
@@ -65,6 +68,9 @@ final class AdvanceTests: XCTestCase {
         XCTAssertEqual(season.day, 1)
 
         _ = try season.simulate(through: season.lastDay)
+        while season.phase != .complete {
+            _ = try season.simulate(through: season.yearLastDay)
+        }
         XCTAssertThrowsError(try season.simulateNextDay()) {
             XCTAssertEqual($0 as? GameError, .seasonFinished)
         }

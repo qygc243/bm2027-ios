@@ -178,8 +178,8 @@ public struct Coach: Codable, Identifiable, Sendable {
     public let name: String
     public let englishName: String
     public let teamID: Int
-    public let age: Int
-    public let contractYears: Int
+    public internal(set) var age: Int
+    public internal(set) var contractYears: Int
     public let salary: Int
     public let techLevel: Int
     public let techDev: Int
@@ -314,16 +314,19 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
 }
 
 public enum GameError: LocalizedError, Equatable, Sendable {
-    case rosterUnavailable, invalidRotation, incompleteLineup, seasonFinished, invalidTrade, salaryMismatch, unsupportedSave, playerNotFound
+    case rosterUnavailable, invalidRotation, incompleteLineup, seasonFinished, seasonNotFinished
+    case invalidTrade, salaryMismatch, rosterLimit, unsupportedSave, playerNotFound
 
     public var errorDescription: String? {
         switch self {
         case .rosterUnavailable: return "无法读取内置名单。"
         case .invalidRotation: return "每个位置需要分配 48 分钟，且不能重复安排球员或位置。"
         case .incompleteLineup: return "首发阵容未满 5 人，请先完成排阵。"
-        case .seasonFinished: return "常规赛已结束。"
-        case .invalidTrade: return "请选择双方各至少一名球员，并确保交易后双方均至少有五人。"
+        case .seasonFinished: return "赛季已结束。"
+        case .seasonNotFinished: return "本赛季还没结束。"
+        case .invalidTrade: return "请选择双方各至少一名球员。"
         case .salaryMismatch: return "报价未通过游戏内薪资匹配。"
+        case .rosterLimit: return "交易后球队人数不符合规则。"
         case .unsupportedSave: return "存档版本不受支持。"
         case .playerNotFound: return "找不到这名球员。"
         }

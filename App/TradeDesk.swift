@@ -48,7 +48,7 @@ struct TradeDesk: View {
                     HStack(spacing: 8) {
                         DeskButton("调整筹码", icon: "slider.horizontal.3") { editor = .assets }
                         DeskButton("提交报价", icon: "arrow.left.arrow.right", primary: true) { confirm = true }
-                            .disabled(game.busy || evaluation?.salaryMatches != true)
+                            .disabled(game.busy || evaluation == nil || evaluation?.problem != nil)
                     }
                     Text("接受意向仅为 AI 评估，不代表交易达成。").font(.system(size: 10))
                         .foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
@@ -191,8 +191,8 @@ struct TradeDesk: View {
             Divider().background(Theme.line)
             checkRow("我方净薪资变化", evaluation == nil ? "—" : (difference > 0 ? "+" : "") + money(difference))
             Divider().background(Theme.line)
-            checkRow("游戏内交易限制", evaluation.map { $0.salaryMatches ? "✓  通过" : "未通过" } ?? "待选筹码",
-                     color: evaluation.map { $0.salaryMatches ? Theme.win : Theme.gold } ?? Theme.muted)
+            checkRow("游戏内交易限制", evaluation.map { $0.problem == nil ? "✓  通过" : "未通过" } ?? "待选筹码",
+                     color: evaluation.map { $0.problem == nil ? Theme.win : Theme.gold } ?? Theme.muted)
         }
         .padding(.horizontal, 11).padding(.vertical, 4).deskCard()
     }
@@ -201,7 +201,7 @@ struct TradeDesk: View {
         let chance = evaluation?.acceptance ?? 0
         let note: String
         if evaluation == nil { note = "请选择双方筹码，查看对方接受意向。" }
-        else if evaluation?.salaryMatches != true { note = "当前薪资差超出游戏内匹配范围。" }
+        else if let problem = evaluation?.problem { note = problem }
         else if chance >= 55 { note = "对方愿意考虑；提交后才能确定结果。" }
         else { note = "对方兴趣不高，调整筹码可提高接受意向。" }
         return VStack(alignment: .leading, spacing: 9) {

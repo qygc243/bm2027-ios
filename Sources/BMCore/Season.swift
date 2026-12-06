@@ -16,6 +16,34 @@ public enum AdvanceSpan: Sendable {
     case month
 }
 
+public enum SeasonPhase: Sendable, Equatable {
+    case regularSeason
+    case playIn
+    case playoffs
+    case renewals
+    case draft
+    case freeAgency
+    case complete
+}
+
+public struct SeasonKeyDate: Identifiable, Equatable, Sendable {
+    public enum Kind: String, CaseIterable, Equatable, Sendable {
+        case playIn
+        case playoffs
+        case renewals
+        case draftRound1
+        case draftRound2
+        case freeAgency
+        case newSeason
+    }
+
+    public let kind: Kind
+    public let day: Int
+    public let title: String
+
+    public var id: Kind { kind }
+}
+
 public struct SeasonMilestone: Identifiable, Equatable, Sendable {
     public enum Kind: Sendable, Equatable {
         case tradeDeadline
@@ -43,6 +71,8 @@ public struct Season: Codable, Sendable {
     public internal(set) var injuriesEnabled = true
     public internal(set) var staminaEnabled = true
     public internal(set) var injuryLog: [InjuryRecord] = []
+    public internal(set) var salaryIndex: Double
+    public internal(set) var salaryPenalties: [Int: Int]
     private var rotations: [Int: [RotationSlot]]
     private var random: GameRandom
 
@@ -69,6 +99,8 @@ public struct Season: Codable, Sendable {
         leagueCalendar = LeagueCalendar(startYear: startYear)
         calendar = SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
+        salaryIndex = 1.0
+        salaryPenalties = [:]
         let healthySquads = Dictionary(grouping: initialPlayers.filter { $0.injuryState == 0 }, by: \.teamID)
         rotations = Dictionary(uniqueKeysWithValues: roster.teams.map {
             ($0.id, Self.autoRotation(for: healthySquads[$0.id, default: []]))
@@ -76,11 +108,87 @@ public struct Season: Codable, Sendable {
         random = GameRandom(state: seed)
     }
 
+    init(rollingOver previous: Season) {
+        var previousRandom = previous.random
+        let scheduleSeed = previousRandom.next()
+        let growthRate = Double(300 + Int(previousRandom.next() % 501)) / 10_000
+        let nextSalaryIndex = previous.salaryIndex * (1 + growthRate)
+
+        var nextPlayers = previous.players
+        for index in nextPlayers.indices {
+            nextPlayers[index].age += 1
+            nextPlayers[index].yearsLeague += 1
+            nextPlayers[index].contractYears = max(0, nextPlayers[index].contractYears - 1)
+            nextPlayers[index].energy = 99
+        }
+        var nextCoaches = previous.coaches
+        for index in nextCoaches.indices {
+            nextCoaches[index].age += 1
+            nextCoaches[index].contractYears = max(0, nextCoaches[index].contractYears - 1)
+        }
+
+        let nextLeagueCalendar = LeagueCalendar(startYear: previous.leagueCalendar.startYear + 1)
+        let healthySquads = Dictionary(grouping: nextPlayers.filter { $0.injuryState == 0 }, by: \.teamID)
+        var nextRotations = Dictionary(uniqueKeysWithValues: previous.teams.map {
+            ($0.id, Self.autoRotation(for: healthySquads[$0.id, default: []]))
+        })
+        let userRotation = previous.rotation(previous.userTeamID)
+        if previous.validRotation(userRotation, for: previous.userTeamID) {
+            nextRotations[previous.userTeamID] = userRotation
+        }
+
+        teams = previous.teams
+        players = nextPlayers
+        coaches = nextCoaches
+        userTeamID = previous.userTeamID
+        leagueCalendar = nextLeagueCalendar
+        calendar = SeasonSchedule.makeCalendar(
+            teams: previous.teams,
+            leagueCalendar: nextLeagueCalendar,
+            seed: scheduleSeed
+        )
+        day = 0
+        results = []
+        records = Dictionary(uniqueKeysWithValues: previous.teams.map {
+            ($0.id, TeamRecord(teamID: $0.id))
+        })
+        injuriesEnabled = previous.injuriesEnabled
+        staminaEnabled = previous.staminaEnabled
+        injuryLog = []
+        salaryIndex = nextSalaryIndex
+        salaryPenalties = previous.salaryPenalties
+        rotations = nextRotations
+        random = GameRandom(state: scheduleSeed)
+    }
+
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
     public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
     public var currentDate: Date { leagueCalendar.date(of: min(day, lastDay)) }
     public var lastDay: Int { calendar.count - 1 }
+    public var yearLastDay: Int { leagueCalendar.nextOpeningDay - 1 }
+    public var phase: SeasonPhase {
+        let calendar = leagueCalendar
+        if day >= calendar.nextOpeningDay { return .complete }
+        if day >= calendar.freeAgencyDay { return .freeAgency }
+        if day >= calendar.draftRound1Day { return .draft }
+        if day >= calendar.renewalsDay { return .renewals }
+        if day >= calendar.playoffsStartDay { return .playoffs }
+        if day > calendar.regularSeasonLastDay { return .playIn }
+        return .regularSeason
+    }
+    public var keyDates: [SeasonKeyDate] {
+        [
+            SeasonKeyDate(kind: .playIn, day: leagueCalendar.regularSeasonLastDay + 1, title: "附加赛"),
+            SeasonKeyDate(kind: .playoffs, day: leagueCalendar.playoffsStartDay, title: "季后赛"),
+            SeasonKeyDate(kind: .renewals, day: leagueCalendar.renewalsDay, title: "续约"),
+            SeasonKeyDate(kind: .draftRound1, day: leagueCalendar.draftRound1Day, title: "选秀首轮"),
+            SeasonKeyDate(kind: .draftRound2, day: leagueCalendar.draftRound2Day, title: "选秀次轮"),
+            SeasonKeyDate(kind: .freeAgency, day: leagueCalendar.freeAgencyDay, title: "自由市场"),
+            SeasonKeyDate(kind: .newSeason, day: leagueCalendar.nextOpeningDay, title: "新赛季")
+        ]
+    }
+    public var salaryCap: Int { SalaryRules.scaled(SalaryRules.baseCap, index: salaryIndex) }
     public var milestones: [SeasonMilestone] {
         [
             SeasonMilestone(kind: .tradeDeadline, day: leagueCalendar.tradeDeadlineDay, title: "交易截止日"),
@@ -101,6 +209,12 @@ public struct Season: Codable, Sendable {
         guard team(teamID) != nil else { return nil }
         return coaches.first { $0.teamID == teamID }
     }
+    public func payroll(_ teamID: Int) -> Int {
+        roster(teamID).reduce(0) { $0 + $1.salary }
+            + (coach(of: teamID)?.salary ?? 0)
+            + salaryPenalties[teamID, default: 0]
+    }
+    public func capRoom(_ teamID: Int) -> Int { salaryCap - payroll(teamID) }
     public func nextGameDay(for teamID: Int) -> Int? {
         guard day <= lastDay else { return nil }
         return calendar[day...].firstIndex { fixtures in fixtures.contains { $0.includes(teamID) } }
@@ -292,10 +406,15 @@ public struct Season: Codable, Sendable {
 
     @discardableResult
     public mutating func simulate(through targetDay: Int) throws -> GameResult? {
-        guard day <= lastDay, targetDay >= day else { throw GameError.seasonFinished }
-        guard lineupComplete(userTeamID) else { throw GameError.incompleteLineup }
+        guard day <= yearLastDay, targetDay >= day, targetDay <= yearLastDay else {
+            throw GameError.seasonFinished
+        }
+        if day <= lastDay, !lineupComplete(userTeamID) { throw GameError.incompleteLineup }
         var userResult: GameResult?
-        let finalDay = min(targetDay, lastDay)
+        var finalDay = targetDay
+        if let nextKeyDate = keyDates.first(where: { $0.day > day }) {
+            finalDay = min(finalDay, nextKeyDate.day - 1)
+        }
         while day <= finalDay {
             let report = try simulateNextDay()
             if let result = report.userResult { userResult = result }
@@ -304,25 +423,27 @@ public struct Season: Codable, Sendable {
     }
 
     public mutating func simulateNextDay() throws -> DayReport {
-        guard day <= lastDay else { throw GameError.seasonFinished }
-        guard lineupComplete(userTeamID) else { throw GameError.incompleteLineup }
+        guard day <= yearLastDay else { throw GameError.seasonFinished }
+        if day <= lastDay, !lineupComplete(userTeamID) { throw GameError.incompleteLineup }
         let simulatedDay = day
         let previousInjuryCount = injuryLog.count
-        rebuildAIRotations()
-        let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
         var dayResults: [GameResult] = []
-        for fixture in calendar[day] {
-            let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
-                indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+        if day <= lastDay {
+            rebuildAIRotations()
+            let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
+            for fixture in calendar[day] {
+                let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
+                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+                }
+                let away = effectiveRotation(for: fixture.awayID).compactMap { slot in
+                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+                }
+                let result = MatchEngine.play(fixture, home: home, away: away, random: &random)
+                results.append(result)
+                dayResults.append(result)
+                record(result.home, opponent: result.away)
+                record(result.away, opponent: result.home)
             }
-            let away = effectiveRotation(for: fixture.awayID).compactMap { slot in
-                indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
-            }
-            let result = MatchEngine.play(fixture, home: home, away: away, random: &random)
-            results.append(result)
-            dayResults.append(result)
-            record(result.home, opponent: result.away)
-            record(result.away, opponent: result.home)
         }
         processConditions(afterDay: simulatedDay, results: dayResults)
         let userInjuries = injuryLog.dropFirst(previousInjuryCount).filter { $0.teamID == userTeamID }
@@ -519,7 +640,7 @@ public struct Season: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
-        case injuriesEnabled, staminaEnabled, injuryLog, rotations, random
+        case injuriesEnabled, staminaEnabled, injuryLog, salaryIndex, salaryPenalties, rotations, random
     }
 
     public init(from decoder: Decoder) throws {
@@ -536,6 +657,8 @@ public struct Season: Codable, Sendable {
         injuriesEnabled = try container.decodeIfPresent(Bool.self, forKey: .injuriesEnabled) ?? true
         staminaEnabled = try container.decodeIfPresent(Bool.self, forKey: .staminaEnabled) ?? true
         injuryLog = try container.decodeIfPresent([InjuryRecord].self, forKey: .injuryLog) ?? []
+        salaryIndex = try container.decodeIfPresent(Double.self, forKey: .salaryIndex) ?? 1.0
+        salaryPenalties = try container.decodeIfPresent([Int: Int].self, forKey: .salaryPenalties) ?? [:]
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
         random = try container.decode(GameRandom.self, forKey: .random)
         for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
@@ -550,15 +673,70 @@ public struct Season: Codable, Sendable {
         let outgoing = ours.filter { offer.outgoingIDs.contains($0.id) }
         let incoming = theirs.filter { offer.incomingIDs.contains($0.id) }
         guard outgoing.count == offer.outgoingIDs.count, incoming.count == offer.incomingIDs.count,
-              ours.count - outgoing.count + incoming.count >= 5,
-              theirs.count - incoming.count + outgoing.count >= 5 else { throw GameError.invalidTrade }
-        return TradeEvaluation(outgoing: outgoing, incoming: incoming)
+              !outgoing.isEmpty, !incoming.isEmpty else { throw GameError.invalidTrade }
+
+        let outgoingSalary = outgoing.reduce(0) { $0 + $1.salary }
+        let incomingSalary = incoming.reduce(0) { $0 + $1.salary }
+        let userPayrollAfter = payroll(userTeamID) - outgoingSalary + incomingSalary
+        let partnerPayrollAfter = payroll(offer.partnerID) - incomingSalary + outgoingSalary
+        let userSalaryMatches = userPayrollAfter <= salaryCap
+            || Double(incomingSalary) <= Double(outgoingSalary) * SalaryRules.tradeOverCapRatio
+        let partnerSalaryMatches = partnerPayrollAfter <= salaryCap
+            || Double(outgoingSalary) <= Double(incomingSalary) * SalaryRules.tradeOverCapRatio
+        let salaryMatches = userSalaryMatches && partnerSalaryMatches
+
+        let userName = team(userTeamID)?.name ?? "\(userTeamID)"
+        let partnerName = team(offer.partnerID)?.name ?? "\(offer.partnerID)"
+        let userRosterAfter = ours.count - outgoing.count + incoming.count
+        let partnerRosterAfter = theirs.count - incoming.count + outgoing.count
+        let userRosterProblem: String?
+        if userRosterAfter > SalaryRules.rosterMax && incoming.count > outgoing.count {
+            userRosterProblem = "\(userName) 交易后超过 18 人"
+        } else if userRosterAfter < SalaryRules.rosterMin && incoming.count < outgoing.count {
+            userRosterProblem = "\(userName) 交易后不足 13 人"
+        } else {
+            userRosterProblem = nil
+        }
+        let partnerRosterProblem: String?
+        if partnerRosterAfter > SalaryRules.rosterMax && outgoing.count > incoming.count {
+            partnerRosterProblem = "\(partnerName) 交易后超过 18 人"
+        } else if partnerRosterAfter < SalaryRules.rosterMin && outgoing.count < incoming.count {
+            partnerRosterProblem = "\(partnerName) 交易后不足 13 人"
+        } else {
+            partnerRosterProblem = nil
+        }
+
+        let problem: String?
+        let failure: GameError?
+        if !userSalaryMatches {
+            problem = "\(userName) 交易后超帽，收进薪金不能超过送出的 110%"
+            failure = .salaryMismatch
+        } else if !partnerSalaryMatches {
+            problem = "\(partnerName) 交易后超帽，收进薪金不能超过送出的 110%"
+            failure = .salaryMismatch
+        } else if let userRosterProblem {
+            problem = userRosterProblem
+            failure = .rosterLimit
+        } else if let partnerRosterProblem {
+            problem = partnerRosterProblem
+            failure = .rosterLimit
+        } else {
+            problem = nil
+            failure = nil
+        }
+        return TradeEvaluation(
+            outgoing: outgoing,
+            incoming: incoming,
+            salaryMatches: salaryMatches,
+            problem: problem,
+            failure: failure
+        )
     }
 
     @discardableResult
     public mutating func submit(_ offer: TradeOffer) throws -> Bool {
         let evaluation = try evaluate(offer)
-        guard evaluation.salaryMatches else { throw GameError.salaryMismatch }
+        if let failure = evaluation.failure { throw failure }
         var quote = GameRandom(state: UInt64(day + offer.partnerID * 99) ^ 0x137C7)
         for id in offer.outgoingIDs.sorted() + [0] + offer.incomingIDs.sorted() {
             quote.state = quote.next() ^ UInt64(id)
@@ -595,21 +773,32 @@ public struct TradeEvaluation: Sendable {
     public let outgoingSalary: Int
     public let incomingSalary: Int
     public let salaryMatches: Bool
+    public let problem: String?
     public let acceptance: Int
+    let failure: GameError?
 
     public var netSalary: Int { incomingSalary - outgoingSalary }
 
-    init(outgoing: [Player], incoming: [Player]) {
+    init(
+        outgoing: [Player],
+        incoming: [Player],
+        salaryMatches: Bool,
+        problem: String?,
+        failure: GameError?
+    ) {
         outgoingSalary = outgoing.reduce(0) { $0 + $1.salary }
         incomingSalary = incoming.reduce(0) { $0 + $1.salary }
-        let lower = min(outgoingSalary, incomingSalary)
-        salaryMatches = max(outgoingSalary, incomingSalary) <= lower + lower / 4 + 250_000
+        self.salaryMatches = salaryMatches
+        self.problem = problem
+        self.failure = failure
         func value(_ players: [Player]) -> Double {
             players.reduce(0) { total, player in
                 total + pow(Double(max(0, player.rating - 55)), 1.25)
                     + Double(max(0, 30 - player.age)) * 1.3 - Double(player.salary) / 7_000_000
             }
         }
-        acceptance = salaryMatches ? min(98, max(2, Int((50 + (value(outgoing) - value(incoming)) * 1.25).rounded()))) : 0
+        acceptance = problem == nil
+            ? min(98, max(2, Int((50 + (value(outgoing) - value(incoming)) * 1.25).rounded())))
+            : 0
     }
 }
