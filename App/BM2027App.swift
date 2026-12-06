@@ -277,7 +277,7 @@ struct Dashboard: View {
                                 case .team: TeamDesk(season: season, team: team, game: game)
                                 case .league: LeagueDesk(season: season, team: team)
                                 case .trade: TradeDesk(season: season, team: team, game: game)
-                                case .more: MoreDesk(team: team, teams: season.teams)
+                                case .more: MoreDesk(team: team, teams: season.teams, season: season)
                                 }
                             }
                             .padding(.horizontal, 16)

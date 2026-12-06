@@ -383,7 +383,7 @@ public struct Season: Codable, Sendable {
         return min(60, max(30, threshold))
     }
 
-    private func effectiveRotation(for teamID: Int) -> [RotationSlot] {
+    func effectiveRotation(for teamID: Int) -> [RotationSlot] {
         let stored = rotation(teamID)
         guard teamID == userTeamID else { return stored }
         let teamPlayers = roster(teamID)

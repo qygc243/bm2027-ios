@@ -15,6 +15,7 @@ struct MoreDesk: View {
 
     let team: Team
     let teams: [Team]
+    let season: Season
 
     private let seasonItems = [
         MoreItem(title: "伤病中心", icon: "cross.case.fill", milestone: "M2"),
@@ -73,7 +74,16 @@ struct MoreDesk: View {
 
     @ViewBuilder
     private func row(_ item: MoreItem) -> some View {
-        if item.title == "外观" {
+        if item.title == "伤病中心" {
+            NavigationLink {
+                InjuryCenter(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "外观" {
             NavigationLink {
                 AppearanceDesk(team: team, teams: teams)
                     .navigationBarTitleDisplayMode(.inline)
