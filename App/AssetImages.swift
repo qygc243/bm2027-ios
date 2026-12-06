@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlayerThumb: View {
     @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var avatars: AvatarStore
     let playerID: Int
     let name: String
     var width: CGFloat = 34
@@ -9,7 +10,7 @@ struct PlayerThumb: View {
 
     var body: some View {
         Group {
-            if let image = assets.playerImage(playerID) {
+            if let image = avatars.image(for: playerID, assets: assets) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
@@ -32,6 +33,7 @@ struct PlayerThumb: View {
 
 struct PlayerCard: View {
     @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var avatars: AvatarStore
     let playerID: Int
     let name: String
     var width: CGFloat = 64
@@ -40,7 +42,7 @@ struct PlayerCard: View {
 
     var body: some View {
         Group {
-            if let image = assets.playerImage(playerID) {
+            if let image = avatars.image(for: playerID, assets: assets) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()

@@ -137,6 +137,11 @@ final class AssetLibrary: ObservableObject {
         return image(at: path)
     }
 
+    func rookieImage(_ path: String) -> UIImage? {
+        guard manifest?.rookies.values.contains(path) == true else { return nil }
+        return image(at: path)
+    }
+
     func coachImage(_ id: Int) -> UIImage? {
         guard let path = manifest?.coaches[String(id)] else { return nil }
         return image(at: path)

@@ -81,9 +81,11 @@ struct PlayerDetailSheet: View {
     private let logStatAreaWidth: CGFloat = 221
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var game: GameController
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTab: PlayerDetailTab
     @State private var shownResult: GameResult?
+    @State private var editing = false
 
     init(playerID: Int, season: Season, team: Team, initialTab: Int = 0) {
         self.playerID = playerID
@@ -101,7 +103,7 @@ struct PlayerDetailSheet: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 5)
                     .padding(.bottom, 3)
-                if let profile = season.playerProfile(playerID) {
+                if let profile = (game.season ?? season).playerProfile(playerID) {
                     ScrollView {
                         VStack(spacing: 8) {
                             hero(profile)
@@ -134,6 +136,15 @@ struct PlayerDetailSheet: View {
                 .environmentObject(themeStore)
                 .environmentObject(assets)
         }
+        .fullScreenCover(isPresented: $editing) {
+            let current = game.season ?? season
+            if let player = current.players.first(where: { $0.id == playerID }) {
+                PlayerEditorView(player: player, season: current, team: team)
+                    .environmentObject(game)
+                    .environmentObject(assets)
+                    .environmentObject(themeStore)
+            }
+        }
     }
 
     private var navigationHeader: some View {
@@ -152,6 +163,9 @@ struct PlayerDetailSheet: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.ink)
             Spacer()
+            Button("编辑") { editing = true }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.mint)
         }
         .frame(height: 40)
     }

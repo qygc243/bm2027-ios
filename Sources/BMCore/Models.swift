@@ -4,7 +4,7 @@ public enum Conference: String, Codable, Sendable {
     case east, west
 }
 
-public enum Position: Int, Codable, CaseIterable, Sendable {
+public enum Position: Int, Codable, CaseIterable, Equatable, Sendable {
     case pointGuard = 1, shootingGuard, smallForward, powerForward, center
 
     public var code: String {
@@ -53,14 +53,14 @@ public struct PlayerHonors: Codable, Sendable {
 public struct Player: Codable, Identifiable, Sendable {
     public let id: Int
     public internal(set) var teamID: Int
-    public let name: String
-    public let englishName: String
-    public let position: Position
-    public let secondaryPosition: Position?
-    public let rating: Int
-    public let age: Int
-    public let salary: Int
-    public let contractYears: Int
+    public internal(set) var name: String
+    public internal(set) var englishName: String
+    public internal(set) var position: Position
+    public internal(set) var secondaryPosition: Position?
+    public internal(set) var rating: Int
+    public internal(set) var age: Int
+    public internal(set) var salary: Int
+    public internal(set) var contractYears: Int
     public internal(set) var passing: Int
     public internal(set) var rebounding: Int
     public internal(set) var perimeter: Int
@@ -73,9 +73,10 @@ public struct Player: Codable, Identifiable, Sendable {
     public internal(set) var steal: Int
     public internal(set) var insideTendency: Int
     public internal(set) var midRangeTendency: Int
-    public let offense: Int
-    public let defense: Int
-    public let yearsLeague: Int
+    public internal(set) var offense: Int
+    public internal(set) var defense: Int
+    public internal(set) var yearsLeague: Int
+    public internal(set) var loyalty: Int
     public let draft: Int
     public let height: Int
     public let weight: Int
@@ -88,8 +89,10 @@ public struct Player: Codable, Identifiable, Sendable {
         case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
         case passing, rebounding, perimeter, interior, outsideTendency, potential, midRange = "freeThrow", physique
         case block, steal, insideTendency, midRangeTendency = "freeThrowTendency", offense, defense, yearsLeague, draft
-        case height, weight, nationality, injuryState, energy, honors
+        case height, weight, nationality, injuryState, energy, honors, loyalty
     }
+
+    public static func defaultLoyalty(id: Int) -> Int { 2 + id % 3 }
 }
 
 extension Player {
@@ -120,13 +123,46 @@ extension Player {
         offense = try container.decode(Int.self, forKey: .offense)
         defense = try container.decode(Int.self, forKey: .defense)
         yearsLeague = try container.decode(Int.self, forKey: .yearsLeague)
+        loyalty = try container.decodeIfPresent(Int.self, forKey: .loyalty) ?? Self.defaultLoyalty(id: id)
         draft = try container.decode(Int.self, forKey: .draft)
         height = try container.decode(Int.self, forKey: .height)
         weight = try container.decode(Int.self, forKey: .weight)
         nationality = try container.decode(String.self, forKey: .nationality)
         injuryState = try container.decode(Int.self, forKey: .injuryState)
-        energy = min(99, max(10, try container.decodeIfPresent(Int.self, forKey: .energy) ?? 99))
+        energy = min(100, max(0, try container.decodeIfPresent(Int.self, forKey: .energy) ?? 99))
         honors = try container.decode(PlayerHonors.self, forKey: .honors)
+    }
+}
+
+public struct PlayerEdit: Codable, Equatable, Sendable {
+    public var name: String
+    public var englishName: String
+    public var position: Position
+    public var secondaryPosition: Position?
+    public var age: Int
+    public var potential: Int
+    public var loyalty: Int
+    public var yearsLeague: Int
+    public var salary: Int
+    public var contractYears: Int
+    public var injuryState: Int
+    public var energy: Int
+    public var skills: PlayerSkills
+
+    public init(_ player: Player) {
+        name = player.name
+        englishName = player.englishName
+        position = player.position
+        secondaryPosition = player.secondaryPosition
+        age = player.age
+        potential = player.potential
+        loyalty = player.loyalty
+        yearsLeague = player.yearsLeague
+        salary = player.salary
+        contractYears = player.contractYears
+        injuryState = player.injuryState
+        energy = player.energy
+        skills = player.skills
     }
 }
 
@@ -278,7 +314,7 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
 }
 
 public enum GameError: LocalizedError, Equatable, Sendable {
-    case rosterUnavailable, invalidRotation, seasonFinished, invalidTrade, salaryMismatch, unsupportedSave
+    case rosterUnavailable, invalidRotation, seasonFinished, invalidTrade, salaryMismatch, unsupportedSave, playerNotFound
 
     public var errorDescription: String? {
         switch self {
@@ -288,6 +324,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .invalidTrade: return "请选择双方各至少一名球员，并确保交易后双方均至少有五人。"
         case .salaryMismatch: return "报价未通过游戏内薪资匹配。"
         case .unsupportedSave: return "存档版本不受支持。"
+        case .playerNotFound: return "找不到这名球员。"
         }
     }
 }

@@ -58,6 +58,13 @@ public actor GameStore {
         return season
     }
 
+    public func editPlayer(_ id: Int, _ edit: PlayerEdit) throws -> Season {
+        var season = try load()
+        try season.editPlayer(id, edit)
+        try persist(season)
+        return season
+    }
+
     public func submit(_ offer: TradeOffer) throws -> (season: Season, accepted: Bool) {
         var season = try load()
         let accepted = try season.submit(offer)

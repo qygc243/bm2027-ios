@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct BM2027App: App {
     @StateObject private var assetLibrary = AssetLibrary()
+    @StateObject private var avatarStore = AvatarStore()
     @StateObject private var themeStore = ThemeStore.shared
 
     var body: some Scene {
@@ -15,6 +16,7 @@ struct BM2027App: App {
                     .toolbar(.hidden, for: .navigationBar)
             }
             .environmentObject(assetLibrary)
+            .environmentObject(avatarStore)
             .environmentObject(themeStore)
             .preferredColorScheme(themeStore.appearance.colorScheme)
             .tint(Theme.mint)
@@ -62,6 +64,12 @@ struct AdvanceSummary: Identifiable {
     let rankAfter: Int
     let injuries: [InjuryRecord]
     let recent: [GameResult]
+}
+
+struct PlayerEditorRequest: Identifiable {
+    let playerID: Int
+    let scene: PlayerEditorScene
+    var id: Int { playerID }
 }
 
 @MainActor
@@ -184,6 +192,20 @@ final class GameController: ObservableObject {
         }
     }
 
+    func editPlayer(_ id: Int, _ edit: PlayerEdit) async -> Bool {
+        guard !busy else { return false }
+        status = "正在保存球员…"
+        busy = true
+        defer { busy = false }
+        do {
+            season = try await store.editPlayer(id, edit)
+            return true
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
+    }
+
     func submit(_ offer: TradeOffer) async {
         await perform("正在评估报价…") {
             let result = try await store.submit(offer)
@@ -208,6 +230,7 @@ struct Dashboard: View {
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var debugPlayerDetail: PlayerDetailRequest?
+    @State private var debugPlayerEditor: PlayerEditorRequest?
     @State private var inspectedDebugPlayerArguments = false
 
     var body: some View {
@@ -241,6 +264,14 @@ struct Dashboard: View {
                     )
                     .environmentObject(themeStore)
                     .environmentObject(assets)
+                }
+                .fullScreenCover(item: $debugPlayerEditor) { request in
+                    if let player = season.players.first(where: { $0.id == request.playerID }) {
+                        PlayerEditorView(player: player, season: season, team: team, scene: request.scene)
+                            .environmentObject(game)
+                            .environmentObject(themeStore)
+                            .environmentObject(assets)
+                    }
                 }
                 .onAppear { presentDebugPlayerIfRequested(in: season) }
                 .overlay {
@@ -291,6 +322,7 @@ struct Dashboard: View {
                     .environmentObject(themeStore)
             }
         }
+        .environmentObject(game)
     }
 
     private var loadingPill: some View {
@@ -342,6 +374,19 @@ struct Dashboard: View {
         guard !inspectedDebugPlayerArguments else { return }
         inspectedDebugPlayerArguments = true
         let arguments = ProcessInfo.processInfo.arguments
+        if let editorIndex = arguments.firstIndex(of: "-debugPlayerEditor"),
+           arguments.indices.contains(editorIndex + 1),
+           let playerID = Int(arguments[editorIndex + 1]),
+           season.players.contains(where: { $0.id == playerID }) {
+            let rawScene = arguments.firstIndex(of: "-debugEditorScene").flatMap {
+                arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil
+            } ?? "basic"
+            debugPlayerEditor = PlayerEditorRequest(
+                playerID: playerID,
+                scene: PlayerEditorScene(rawValue: rawScene) ?? .basic
+            )
+            return
+        }
         guard let detailIndex = arguments.firstIndex(of: "-debugPlayerDetail"),
               arguments.indices.contains(detailIndex + 1),
               let playerID = Int(arguments[detailIndex + 1]),

@@ -158,6 +158,58 @@ public struct Season: Codable, Sendable {
         }
     }
 
+    public mutating func editPlayer(_ id: Int, _ edit: PlayerEdit) throws {
+        guard let index = players.firstIndex(where: { $0.id == id }) else {
+            throw GameError.playerNotFound
+        }
+        let original = players[index]
+        var player = original
+        var skills = edit.skills
+        skills.passing = Self.clamp(skills.passing, 25...99)
+        skills.rebounding = Self.clamp(skills.rebounding, 25...99)
+        skills.perimeter = Self.clamp(skills.perimeter, 25...99)
+        skills.interior = Self.clamp(skills.interior, 25...99)
+        skills.midRange = Self.clamp(skills.midRange, 25...99)
+        skills.physique = Self.clamp(skills.physique, 25...99)
+        skills.block = Self.clamp(skills.block, 25...99)
+        skills.steal = Self.clamp(skills.steal, 25...99)
+        skills.insideTendency = Self.clamp(skills.insideTendency, 25...99)
+        skills.outsideTendency = Self.clamp(skills.outsideTendency, 25...99)
+        skills.midRangeTendency = Self.clamp(skills.midRangeTendency, 25...99)
+
+        player.name = edit.name
+        player.englishName = edit.englishName
+        player.position = edit.position
+        player.secondaryPosition = edit.secondaryPosition
+        player.age = Self.clamp(edit.age, 16...50)
+        if [11, 10, 9, 7, 6, 5].contains(edit.potential) { player.potential = edit.potential }
+        player.loyalty = Self.clamp(edit.loyalty, 1...6)
+        player.yearsLeague = Self.clamp(edit.yearsLeague, 0...30)
+        player.salary = Self.clamp(edit.salary, 0...2_000_000_000)
+        player.contractYears = Self.clamp(edit.contractYears, 0...10)
+        player.injuryState = Self.clamp(edit.injuryState, 0...400)
+        player.energy = Self.clamp(edit.energy, 0...100)
+        player.passing = skills.passing
+        player.rebounding = skills.rebounding
+        player.perimeter = skills.perimeter
+        player.interior = skills.interior
+        player.midRange = skills.midRange
+        player.physique = skills.physique
+        player.block = skills.block
+        player.steal = skills.steal
+        player.insideTendency = skills.insideTendency
+        player.outsideTendency = skills.outsideTendency
+        player.midRangeTendency = skills.midRangeTendency
+        player.rating = PlayerRatings.overall(position: player.position, skills: skills)
+        player.offense = PlayerRatings.offense(position: player.position, skills: skills)
+        player.defense = PlayerRatings.defense(position: player.position, skills: skills)
+        players[index] = player
+    }
+
+    private static func clamp(_ value: Int, _ range: ClosedRange<Int>) -> Int {
+        min(range.upperBound, max(range.lowerBound, value))
+    }
+
     public func upcoming(limit: Int) -> [Fixture] {
         guard limit > 0, day <= lastDay else { return [] }
         var fixtures: [Fixture] = []
