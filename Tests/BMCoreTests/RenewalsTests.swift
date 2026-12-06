@@ -157,6 +157,25 @@ final class RenewalsTests: XCTestCase {
         XCTAssertFalse(season.requiresRenewalGate(whenAdvancingTo: season.leagueCalendar.freeAgencyDay - 1))
     }
 
+    func testSignedPlayerIsExcludedFromGateAndRetainedAtFreeAgency() throws {
+        var season = try preparedUserRenewalSeason()
+        let asset = RenewalAsset(kind: .player, assetID: 3)
+        XCTAssertEqual(season.submitRenewal(asset, years: 1, step: -20).result, .countered)
+        XCTAssertEqual(season.acceptRenewalCounter(asset).result, .accepted)
+        XCTAssertTrue(season.isRenewalSigned(asset))
+        XCTAssertFalse(season.outstandingUserRenewalAssets.contains(asset))
+
+        let pending = try XCTUnwrap(season.players.first { $0.id == asset.assetID }?.pendingContract)
+        season = try settingDay(season, day: season.leagueCalendar.freeAgencyDay - 1)
+        _ = try season.simulateNextDay()
+
+        let player = try XCTUnwrap(season.players.first { $0.id == asset.assetID })
+        XCTAssertEqual(season.day, season.leagueCalendar.freeAgencyDay)
+        XCTAssertEqual(player.teamID, season.userTeamID)
+        XCTAssertEqual(player.pendingContract, pending)
+        XCTAssertFalse(season.freeAgents.contains { $0.id == asset.assetID })
+    }
+
     func testAIRenewalAndNegotiationSaveLoadAreDeterministic() throws {
         var first = try Season(roster: .bundled(), seed: 23)
         var second = try Season(roster: .bundled(), seed: 23)

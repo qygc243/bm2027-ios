@@ -254,10 +254,14 @@ final class GameController: ObservableObject {
                 entries: outstanding.map { asset in
                     let status = startingSeason.negotiation(for: asset)
                     let label: String
-                    switch status?.status {
-                    case .negotiating: label = "谈判中"
-                    case .broken: label = "谈崩"
-                    default: label = "未开始"
+                    if startingSeason.isRenewalSigned(asset) {
+                        label = "已续约"
+                    } else {
+                        switch status?.status {
+                        case .negotiating: label = "谈判中"
+                        case .broken: label = "谈崩"
+                        default: label = "未开始"
+                        }
                     }
                     let name: String
                     switch asset.kind {
