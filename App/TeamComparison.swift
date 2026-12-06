@@ -26,14 +26,17 @@ struct TeamComparisonRow: View {
         return row.lowerIsBetter ? right < left : right > left
     }
 
+    private var leftIsWorse: Bool { rightIsBetter }
+    private var rightIsWorse: Bool { leftIsBetter }
+
     var body: some View {
         VStack(spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(row.leftMain)
-                        .font(.system(size: 14, weight: leftIsBetter ? .heavy : .semibold))
+                        .font(.system(size: 14, weight: leftIsBetter ? .heavy : (leftIsWorse ? .medium : .semibold)))
                         .monospacedDigit()
-                        .foregroundStyle(leftIsBetter ? leftColor : Theme.ink)
+                        .foregroundStyle(leftIsBetter ? leftColor : (leftIsWorse ? Theme.muted : Theme.ink))
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                     if let note = row.leftNote {
@@ -62,9 +65,9 @@ struct TeamComparisonRow: View {
                             .minimumScaleFactor(0.65)
                     }
                     Text(row.rightMain)
-                        .font(.system(size: 14, weight: rightIsBetter ? .heavy : .semibold))
+                        .font(.system(size: 14, weight: rightIsBetter ? .heavy : (rightIsWorse ? .medium : .semibold)))
                         .monospacedDigit()
-                        .foregroundStyle(rightIsBetter ? rightColor : Theme.ink)
+                        .foregroundStyle(rightIsBetter ? rightColor : (rightIsWorse ? Theme.muted : Theme.ink))
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                 }
@@ -78,12 +81,13 @@ struct TeamComparisonRow: View {
                 let total = left + right
                 let leftWidth = total == 0 ? width / 2 : width * left / total
                 HStack(spacing: 3) {
-                    Capsule().fill(leftColor).frame(width: leftWidth)
-                    Capsule().fill(rightColor).frame(width: width - leftWidth)
+                    Capsule().fill(leftColor.opacity(leftIsWorse ? 0.28 : 1)).frame(width: leftWidth)
+                    Capsule().fill(rightColor.opacity(rightIsWorse ? 0.28 : 1)).frame(width: width - leftWidth)
                 }
             }
-            .frame(height: 3)
+            .frame(height: 4)
         }
-        .padding(.vertical, 6)
+        .padding(.top, 8)
+        .padding(.bottom, 11)
     }
 }
