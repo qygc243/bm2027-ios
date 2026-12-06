@@ -1,6 +1,14 @@
 import BMCore
 import SwiftUI
 
+private enum LineupColumnWidth {
+    static let position: CGFloat = 20
+    static let portrait: CGFloat = 25
+    static let standard: CGFloat = 21
+    static let overall: CGFloat = 24
+    static let detail: CGFloat = 17
+}
+
 private extension Position {
     var lineupName: String {
         switch self {
@@ -121,12 +129,16 @@ struct LineupDesk: View {
                                 detailButton(player)
                             }
                         } else {
-                            Button {
-                                placement = PlacementRequest(playerID: nil, position: position, starter: starter)
-                            } label: {
-                                emptyRow(position)
+                            HStack(spacing: 0) {
+                                Button {
+                                    placement = PlacementRequest(playerID: nil, position: position, starter: starter)
+                                } label: {
+                                    emptyRow(position)
+                                }
+                                .buttonStyle(.plain)
+                                .frame(maxWidth: .infinity)
+                                Color.clear.frame(width: LineupColumnWidth.detail).accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
                         }
                         if position != Position.center { Divider().overlay(Theme.line) }
                     }
@@ -139,13 +151,20 @@ struct LineupDesk: View {
     }
 
     private var columnsHeader: some View {
-        HStack(spacing: 3) {
-            Text("").frame(width: 20)
-            Text("").frame(width: 25)
-            Text("球员").frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(["体能", "年龄", "潜力", "进攻", "防守", "综评", "时间"], id: \.self) { title in
-                Text(title).frame(width: title == "综评" ? 24 : 21)
+        HStack(spacing: 0) {
+            HStack(spacing: 3) {
+                Text("").frame(width: LineupColumnWidth.position)
+                Text("").frame(width: LineupColumnWidth.portrait)
+                Text("球员").frame(maxWidth: .infinity, alignment: .leading)
+                Text("体能").frame(width: LineupColumnWidth.standard)
+                Text("年龄").frame(width: LineupColumnWidth.standard)
+                Text("潜力").frame(width: LineupColumnWidth.standard)
+                Text("进攻").frame(width: LineupColumnWidth.standard)
+                Text("防守").frame(width: LineupColumnWidth.standard)
+                Text("综评").frame(width: LineupColumnWidth.overall)
+                Text("时间").frame(width: LineupColumnWidth.standard)
             }
+            Color.clear.frame(width: LineupColumnWidth.detail).accessibilityHidden(true)
         }
         .font(.system(size: 7, weight: .medium))
         .foregroundStyle(Theme.muted)
@@ -156,8 +175,8 @@ struct LineupDesk: View {
         HStack(spacing: 3) {
             Text(slot?.position.code ?? "")
                 .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                .foregroundStyle(Theme.mint).frame(width: 20, alignment: .leading)
-            PlayerThumb(playerID: player.id, name: player.name, width: 25, height: 30)
+                .foregroundStyle(Theme.mint).frame(width: LineupColumnWidth.position, alignment: .leading)
+            PlayerThumb(playerID: player.id, name: player.name, width: LineupColumnWidth.portrait, height: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(player.name)
                     .font(.system(size: 9, weight: .semibold))
@@ -171,13 +190,13 @@ struct LineupDesk: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            value(player.injuryState > 0 ? "伤" : "\(player.energy)", width: 21, color: player.injuryState > 0 ? Theme.gold : Theme.ink)
-            value("\(player.age)", width: 21)
-            value(PotentialGrade.label(for: player.potential), width: 21)
-            value("\(player.offense)", width: 21)
-            value("\(player.defense)", width: 21)
-            value("\(player.rating)", width: 24, bold: true)
-            value(slot.map { "\($0.minutes)" } ?? "", width: 21, color: Theme.mint, bold: true)
+            value(player.injuryState > 0 ? "伤" : "\(player.energy)", width: LineupColumnWidth.standard, color: player.injuryState > 0 ? Theme.gold : Theme.ink)
+            value("\(player.age)", width: LineupColumnWidth.standard)
+            value(PotentialGrade.label(for: player.potential), width: LineupColumnWidth.standard)
+            value("\(player.offense)", width: LineupColumnWidth.standard)
+            value("\(player.defense)", width: LineupColumnWidth.standard)
+            value("\(player.rating)", width: LineupColumnWidth.overall, bold: true)
+            value(slot.map { "\($0.minutes)" } ?? "", width: LineupColumnWidth.standard, color: Theme.mint, bold: true)
         }
         .frame(minHeight: 32)
         .contentShape(Rectangle())
@@ -186,11 +205,17 @@ struct LineupDesk: View {
     private func emptyRow(_ position: Position) -> some View {
         HStack(spacing: 3) {
             Text(position.code).font(.system(size: 8, weight: .heavy, design: .monospaced))
-                .foregroundStyle(Theme.mint).frame(width: 20, alignment: .leading)
-            RoundedRectangle(cornerRadius: 6).fill(Theme.chip).frame(width: 25, height: 30)
+                .foregroundStyle(Theme.mint).frame(width: LineupColumnWidth.position, alignment: .leading)
+            RoundedRectangle(cornerRadius: 6).fill(Theme.chip).frame(width: LineupColumnWidth.portrait, height: 30)
             Text("空 · 点轮休球员加入").font(.system(size: 9)).italic().foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(0..<7, id: \.self) { _ in Text("–").font(.system(size: 8)).foregroundStyle(Theme.muted).frame(width: 21) }
+            value("–", width: LineupColumnWidth.standard, color: Theme.muted)
+            value("–", width: LineupColumnWidth.standard, color: Theme.muted)
+            value("–", width: LineupColumnWidth.standard, color: Theme.muted)
+            value("–", width: LineupColumnWidth.standard, color: Theme.muted)
+            value("–", width: LineupColumnWidth.standard, color: Theme.muted)
+            value("–", width: LineupColumnWidth.overall, color: Theme.muted)
+            value("–", width: LineupColumnWidth.standard, color: Theme.muted)
         }
         .frame(minHeight: 32)
         .contentShape(Rectangle())
@@ -204,7 +229,7 @@ struct LineupDesk: View {
     private func detailButton(_ player: Player) -> some View {
         PlayerDetailButton(playerID: player.id, season: season, team: team) {
             Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(Theme.muted)
-                .frame(width: 17, height: 32)
+                .frame(width: LineupColumnWidth.detail, height: 32)
         }
         .accessibilityLabel("查看\(player.name)详情")
     }
