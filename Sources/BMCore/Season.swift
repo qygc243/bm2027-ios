@@ -246,10 +246,20 @@ public struct Season: Codable, Sendable {
     public var userRenewalAssets: [RenewalAsset] {
         renewalAssets(for: userTeamID)
     }
-    public var outstandingUserRenewalAssets: [RenewalAsset] {
-        userRenewalAssets.filter { asset in
-            negotiation(for: asset)?.status != .signed
+
+    public func isRenewalSigned(_ asset: RenewalAsset) -> Bool {
+        let hasPendingContract: Bool
+        switch asset.kind {
+        case .player:
+            hasPendingContract = players.first(where: { $0.id == asset.assetID })?.pendingContract != nil
+        case .coach:
+            hasPendingContract = coaches.first(where: { $0.id == asset.assetID })?.pendingContract != nil
         }
+        return hasPendingContract || negotiation(for: asset)?.status == .signed
+    }
+
+    public var outstandingUserRenewalAssets: [RenewalAsset] {
+        userRenewalAssets.filter { !isRenewalSigned($0) }
     }
     public func requiresRenewalGate(whenAdvancingTo targetDay: Int) -> Bool {
         day >= leagueCalendar.renewalsDay
@@ -770,17 +780,19 @@ public struct Season: Codable, Sendable {
         var releasedCoaches = 0
         var retainedCoaches = 0
 
-        for index in players.indices where players[index].teamID != 0
-            && players[index].contractYears <= 1
-            && players[index].pendingContract == nil {
+        for index in players.indices {
+            let player = players[index]
+            let asset = RenewalAsset(kind: .player, assetID: player.id)
+            guard player.teamID != 0, player.contractYears <= 1, !isRenewalSigned(asset) else { continue }
             players[index].teamID = 0
             players[index].salary = 0
             players[index].contractYears = 0
             releasedPlayers += 1
         }
-        for index in coaches.indices where coaches[index].teamID != 0
-            && coaches[index].contractYears <= 1
-            && coaches[index].pendingContract == nil {
+        for index in coaches.indices {
+            let coach = coaches[index]
+            let asset = RenewalAsset(kind: .coach, assetID: coach.id)
+            guard coach.teamID != 0, coach.contractYears <= 1, !isRenewalSigned(asset) else { continue }
             guard freeCoachPoolExists else {
                 retainedCoaches += 1
                 continue
