@@ -67,19 +67,18 @@ struct TeamDesk: View {
     }
 
     private var sectionPicker: some View {
-        let compact = game.teamSection == .lineup
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: compact ? 5 : 7) {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
                 ForEach(TeamSection.allCases, id: \.self) { section in
                     let selected = game.teamSection == section
                     Button {
                         game.teamSection = section
                     } label: {
                         Text(section.rawValue)
-                            .font(.system(size: compact ? 9 : 12, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(selected ? Theme.onAccent : Theme.ink)
-                            .padding(.horizontal, compact ? 9 : 14)
-                            .frame(minHeight: compact ? 24 : 34)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
                             .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                             .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                     }
