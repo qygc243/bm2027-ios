@@ -74,6 +74,7 @@ struct PlayerDetailSheet: View {
     let playerID: Int
     let season: Season
     let team: Team
+    private let logStatAreaWidth: CGFloat = 221
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTab: PlayerDetailTab
     @State private var shownResult: GameResult?
@@ -377,13 +378,17 @@ struct PlayerDetailSheet: View {
 
     private func dataTab(_ profile: PlayerProfile) -> some View {
         let totals = profile.totals
+        let hasStarterData = profile.gameLog.contains { $0.line?.starter != nil }
+        let gameSummary = hasStarterData
+            ? "\(totals.games) 场 · 首发 \(totals.starts)"
+            : "\(totals.games) 场"
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("本季场均")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
-                Text("\(totals.games) 场 · 首发 \(totals.starts)")
+                Text(gameSummary)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
@@ -525,7 +530,10 @@ struct PlayerDetailSheet: View {
     private var logHeader: some View {
         HStack(spacing: 2) {
             logHeading("日期", width: 34, alignment: .leading)
-            logHeading("对手", width: 58, alignment: .leading)
+            Text("对手")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
             logHeading("结果", width: 68)
             logHeading("分钟", width: 25)
             logHeading("得分", width: 24)
@@ -548,6 +556,7 @@ struct PlayerDetailSheet: View {
             Text(gameDate(entry.result.fixture.date))
                 .frame(width: 34, alignment: .leading)
             opponentCell(entry)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(entry.won ? "胜" : "负") \(entry.teamPoints):\(entry.opponentPoints)")
                 .fontWeight(.semibold)
                 .foregroundStyle(entry.won ? Theme.win : Theme.loss)
@@ -575,10 +584,11 @@ struct PlayerDetailSheet: View {
             Text(gameDate(entry.result.fixture.date))
                 .frame(width: 34, alignment: .leading)
             opponentCell(entry)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("伤停 · 未出场")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Theme.gold)
-                .frame(maxWidth: .infinity)
+                .frame(width: logStatAreaWidth, alignment: .center)
         }
         .font(.system(size: 9.5))
         .monospacedDigit()
@@ -600,7 +610,6 @@ struct PlayerDetailSheet: View {
                     .foregroundStyle(Theme.ink)
             }
         }
-        .frame(width: 58, alignment: .leading)
         .lineLimit(1)
     }
 
