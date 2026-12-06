@@ -106,8 +106,12 @@ public struct Season: Codable, Sendable {
     public internal(set) var renewalNews: String?
     public internal(set) var renewalsProcessed = false
     public internal(set) var renewalsFinished = false
+    public internal(set) var draftState: DraftState? = nil
+    public internal(set) var draftNews: [String] = []
     private var rotations: [Int: [RotationSlot]]
     private var random: GameRandom
+    private var cachedReportResultsCount = -1
+    private var cachedReportConferenceRank = 0
 
     public init(roster: Roster, userTeamID: Int = 1, seed: UInt64 = 2027, startYear: Int = 2026) throws {
         let ids = Set(roster.teams.map(\.id))
@@ -126,7 +130,12 @@ public struct Season: Codable, Sendable {
             throw GameError.rosterUnavailable
         }
         teams = roster.teams
-        players = initialPlayers
+        let prospects = DraftRules.generateProspects(
+            startingID: (initialPlayers.map(\.id).max() ?? 0) + 1,
+            startYear: startYear,
+            seed: seed
+        )
+        players = initialPlayers + prospects
         coaches = roster.coaches
         self.userTeamID = userTeamID
         preseasonStrength = AwardCalculations.preseasonStrength(teams: roster.teams, players: initialPlayers)
@@ -140,6 +149,7 @@ public struct Season: Codable, Sendable {
             ($0.id, Self.autoRotation(for: healthySquads[$0.id, default: []]))
         })
         random = GameRandom(state: seed)
+        draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
     }
 
     init(rollingOver previous: Season) {
@@ -184,7 +194,12 @@ public struct Season: Codable, Sendable {
         }
 
         teams = previous.teams
-        players = nextPlayers
+        let prospects = DraftRules.generateProspects(
+            startingID: (nextPlayers.map(\.id).max() ?? 0) + 1,
+            startYear: nextLeagueCalendar.startYear,
+            seed: scheduleSeed
+        )
+        players = nextPlayers + prospects
         coaches = nextCoaches
         userTeamID = previous.userTeamID
         preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
@@ -206,11 +221,28 @@ public struct Season: Codable, Sendable {
         salaryPenalties = previous.salaryPenalties
         rotations = nextRotations
         random = GameRandom(state: scheduleSeed)
+        draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
+        draftNews = []
     }
 
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
     public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
+    public var draftProspects: [Player] {
+        let ids = Set(draftState?.prospectIDs ?? [])
+        return players.filter { ids.contains($0.id) }
+    }
+    public var currentDraftPick: DraftPick? { draftState?.nextPick }
+    public func draftSalary(for pick: DraftPick) -> Int {
+        DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)
+    }
+    public var awaitingUserDraftPick: Bool {
+        guard day == leagueCalendar.draftRound1Day || day == leagueCalendar.draftRound2Day else { return false }
+        return draftState?.nextPick?.teamID == userTeamID
+    }
+    public func requiresDraftAdvanceGate(whenAdvancingTo targetDay: Int, completingRound: Bool = false) -> Bool {
+        awaitingUserDraftPick && (targetDay > day || completingRound)
+    }
     public var userRenewalAssets: [RenewalAsset] {
         renewalAssets(for: userTeamID)
     }
@@ -778,6 +810,13 @@ public struct Season: Codable, Sendable {
         return (standings(conference).firstIndex { $0.teamID == teamID } ?? -1) + 1
     }
 
+    private mutating func reportConferenceRank() -> Int {
+        guard cachedReportResultsCount != results.count else { return cachedReportConferenceRank }
+        cachedReportConferenceRank = conferenceRank(of: userTeamID)
+        cachedReportResultsCount = results.count
+        return cachedReportConferenceRank
+    }
+
     public mutating func setInjuriesEnabled(_ enabled: Bool) {
         injuriesEnabled = enabled
         if !enabled {
@@ -964,6 +1003,13 @@ public struct Season: Codable, Sendable {
         conference: Conference
     ) -> [TeamRecord] {
         let teamsByID = Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0) })
+        var outcomesByTeamID: [Int: [StandingsGameOutcome]] = [:]
+        for outcome in outcomes {
+            outcomesByTeamID[outcome.homeTeamID, default: []].append(outcome)
+            if outcome.awayTeamID != outcome.homeTeamID {
+                outcomesByTeamID[outcome.awayTeamID, default: []].append(outcome)
+            }
+        }
         let conferenceRecords = teams
             .filter { $0.conference == conference }
             .compactMap { records[$0.id] }
@@ -978,20 +1024,18 @@ public struct Season: Codable, Sendable {
         var divisionWinners = Set<Int>()
 
         func percentage(_ teamID: Int, opponentMatches: (Team) -> Bool) -> Double {
-            let games = outcomes.filter { outcome in
-                let opponentID: Int
-                if outcome.homeTeamID == teamID {
-                    opponentID = outcome.awayTeamID
-                } else if outcome.awayTeamID == teamID {
-                    opponentID = outcome.homeTeamID
-                } else {
-                    return false
+            var games = 0
+            var wins = 0
+            for outcome in outcomesByTeamID[teamID] ?? [] {
+                let opponentID = outcome.homeTeamID == teamID ? outcome.awayTeamID : outcome.homeTeamID
+                guard let opponent = teamsByID[opponentID], opponentMatches(opponent) else { continue }
+                games += 1
+                if outcome.winnerID == teamID {
+                    wins += 1
                 }
-                guard let opponent = teamsByID[opponentID] else { return false }
-                return opponentMatches(opponent)
             }
-            guard !games.isEmpty else { return 0 }
-            return Double(games.filter { $0.winnerID == teamID }.count) / Double(games.count)
+            guard games > 0 else { return 0 }
+            return Double(wins) / Double(games)
         }
 
         func orderedTiedGroup(_ group: [TeamRecord], includeDivisionWinner: Bool) -> [TeamRecord] {
@@ -1150,6 +1194,7 @@ public struct Season: Codable, Sendable {
             if day > startingDay && keyDates.contains(where: { $0.day == day }) { break }
             let report = try simulateNextDay()
             if let result = report.userResult { userResult = result }
+            if awaitingUserDraftPick { break }
         }
         return userResult
     }
@@ -1160,6 +1205,24 @@ public struct Season: Codable, Sendable {
             beginRenewalsIfNeeded()
         }
         if day >= leagueCalendar.freeAgencyDay { finishRenewalsIfNeeded() }
+        if day >= leagueCalendar.freeAgencyDay, var draftState, !draftState.finished {
+            draftState.finished = true
+            self.draftState = draftState
+            draftNews.append("选秀大会结束：未被选中的新秀进入自由球员市场。")
+        }
+        if day == leagueCalendar.draftRound1Day || day == leagueCalendar.draftRound2Day {
+            if continueDraftToUserPick() {
+                return DayReport(
+                    day: day,
+                    date: leagueCalendar.date(of: day),
+                    results: [],
+                    userResult: nil,
+                    userInjuries: [],
+                    userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
+                    conferenceRank: reportConferenceRank()
+                )
+            }
+        }
         createPostseasonIfNeeded()
         if var postseason {
             postseason.prepareAvailableSeries(
@@ -1220,7 +1283,7 @@ public struct Season: Codable, Sendable {
             userResult: dayResults.first { $0.fixture.includes(userTeamID) },
             userInjuries: Array(userInjuries),
             userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
-            conferenceRank: conferenceRank(of: userTeamID)
+            conferenceRank: reportConferenceRank()
         )
         day += 1
         if day >= leagueCalendar.renewalsDay && day < leagueCalendar.freeAgencyDay {
@@ -1434,6 +1497,7 @@ public struct Season: Codable, Sendable {
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, rotations, random
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
+        case draftState, draftNews
     }
 
     public init(from decoder: Decoder) throws {
@@ -1464,6 +1528,8 @@ public struct Season: Codable, Sendable {
         renewalNews = try container.decodeIfPresent(String.self, forKey: .renewalNews)
         renewalsProcessed = try container.decodeIfPresent(Bool.self, forKey: .renewalsProcessed) ?? false
         renewalsFinished = try container.decodeIfPresent(Bool.self, forKey: .renewalsFinished) ?? false
+        draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
+        draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
         random = try container.decode(GameRandom.self, forKey: .random)
         for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
@@ -1473,6 +1539,126 @@ public struct Season: Codable, Sendable {
 
     public mutating func markSeasonSummaryPromptDismissed() {
         summaryPromptDismissed = true
+    }
+
+    @discardableResult
+    public mutating func selectDraftProspect(_ playerID: Int) -> Bool {
+        guard var state = draftState,
+              let pick = state.nextPick,
+              pick.teamID == userTeamID,
+              let index = players.firstIndex(where: { $0.id == playerID && $0.teamID == 0 }),
+              state.prospectIDs.contains(playerID) else { return false }
+        let years = DraftRules.contractYears(round: pick.round)
+        let salary = DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)
+        players[index].teamID = userTeamID
+        players[index].draft = leagueCalendar.startYear * 100 + pick.overallPosition
+        players[index].yearsLeague = 0
+        players[index].pendingContract = PendingContract(salary: salary, years: years)
+        if roster(pick.teamID).count >= 5 {
+            rotations[pick.teamID] = Self.autoRotation(for: roster(pick.teamID))
+        }
+        guard let pickIndex = state.picks.firstIndex(where: { $0.id == pick.id }) else { return false }
+        state.picks[pickIndex].playerID = playerID
+        draftNews.append("选秀第 \(pick.overallPosition) 顺位（第 \(pick.round) 轮）：\(team(pick.teamID)?.name ?? "球队") 选中 \(players[index].name)。")
+        draftState = state
+        _ = continueDraftToUserPick()
+        return true
+    }
+
+    @discardableResult
+    public mutating func passDraftPick() -> Bool {
+        guard var state = draftState, let pick = state.nextPick, pick.teamID == userTeamID,
+              let index = state.picks.firstIndex(where: { $0.id == pick.id }) else { return false }
+        state.picks[index].passed = true
+        draftNews.append("选秀第 \(pick.overallPosition) 顺位（第 \(pick.round) 轮）：\(team(pick.teamID)?.name ?? "球队") 放弃选秀权。")
+        draftState = state
+        _ = continueDraftToUserPick()
+        return true
+    }
+
+    @discardableResult
+    public mutating func autoResolveUserDraftPick(pass: Bool = false) -> Bool {
+        guard let pick = draftState?.nextPick, pick.teamID == userTeamID else { return false }
+        if pass { return passDraftPick() }
+        guard let player = DraftRules.bestAvailable(
+            draftProspects.filter { $0.teamID == 0 },
+            roster: roster(userTeamID),
+            random: &random
+        ) else { return passDraftPick() }
+        return selectDraftProspect(player.id)
+    }
+
+    @discardableResult
+    public mutating func continueDraftToUserPick() -> Bool {
+        guard day == leagueCalendar.draftRound1Day || day == leagueCalendar.draftRound2Day,
+              var state = draftState else { return false }
+        if state.order.isEmpty {
+            let standingsRanks = Dictionary(
+                uniqueKeysWithValues: (standings(.east) + standings(.west)).enumerated().map {
+                    ($0.element.teamID, $0.offset + 1)
+                }
+            )
+            state.createPicks(order: DraftRules.lotteryOrder(
+                teams: teams,
+                records: records,
+                tiebreakRanks: standingsRanks,
+                seed: random.state ^ UInt64(leagueCalendar.startYear)
+            ))
+            state.orderAnnounced = true
+            draftNews.append("选秀顺位公布：战绩最差的九队分三组抽签，各组三队随机排序；其余球队按常规赛战绩倒序。")
+            draftState = state
+        }
+        let round = day == leagueCalendar.draftRound1Day ? 1 : 2
+        while let pick = draftState?.nextPick, pick.round == round {
+            if pick.teamID == userTeamID { return true }
+            guard let player = DraftRules.bestAvailable(
+                draftProspects.filter { $0.teamID == 0 },
+                roster: roster(pick.teamID),
+                random: &random
+            ) else {
+                if var current = draftState,
+                   let index = current.picks.firstIndex(where: { $0.id == pick.id }) {
+                    current.picks[index].passed = true
+                    draftState = current
+                }
+                continue
+            }
+            _ = applyDraftPick(playerID: player.id, pick: pick)
+        }
+        if var current = draftState,
+           !current.picks.contains(where: { $0.round == round && $0.playerID == nil && !$0.passed }),
+           !current.completedRounds.contains(round) {
+            current.completedRounds.append(round)
+            draftNews.append(round == 1 ? "首轮选秀完成。" : "次轮选秀完成。")
+            if round == 2 { current.finished = true }
+            draftState = current
+            if round == 2 {
+                draftNews.append("选秀大会结束：未被选中的新秀进入自由球员市场。")
+            }
+        }
+        return false
+    }
+
+    public mutating func prepareDraft() {
+        _ = continueDraftToUserPick()
+    }
+
+    private mutating func applyDraftPick(playerID: Int, pick: DraftPick) -> Bool {
+        guard var state = draftState,
+              let playerIndex = players.firstIndex(where: { $0.id == playerID && $0.teamID == 0 }),
+              let pickIndex = state.picks.firstIndex(where: { $0.id == pick.id }) else { return false }
+        let years = DraftRules.contractYears(round: pick.round)
+        let salary = DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)
+        players[playerIndex].teamID = pick.teamID
+        players[playerIndex].draft = leagueCalendar.startYear * 100 + pick.overallPosition
+        players[playerIndex].yearsLeague = 0
+        players[playerIndex].pendingContract = PendingContract(salary: salary, years: years)
+        state.picks[pickIndex].playerID = playerID
+        draftState = state
+        if pick.teamID != userTeamID, roster(pick.teamID).count >= 5 {
+            rotations[pick.teamID] = Self.autoRotation(for: roster(pick.teamID))
+        }
+        return true
     }
 
     public func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {

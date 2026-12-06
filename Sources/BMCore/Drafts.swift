@@ -1,0 +1,308 @@
+import Foundation
+
+public struct DraftPick: Codable, Equatable, Identifiable, Sendable {
+    public let round: Int
+    public let position: Int
+    public let teamID: Int
+    public var playerID: Int?
+    public var passed: Bool
+
+    public var overallPosition: Int { (round - 1) * 30 + position }
+    public var id: Int { overallPosition }
+}
+
+public struct DraftState: Codable, Equatable, Sendable {
+    public let prospectIDs: [Int]
+    public var order: [Int]
+    public var picks: [DraftPick]
+    public var orderAnnounced: Bool
+    public var finished: Bool
+    public var completedRounds: [Int] = []
+
+    public var nextPick: DraftPick? { picks.first { $0.playerID == nil && !$0.passed } }
+
+    private enum CodingKeys: String, CodingKey {
+        case prospectIDs, order, picks, orderAnnounced, finished, completedRounds
+    }
+
+    public init(prospectIDs: [Int], order: [Int]) {
+        self.prospectIDs = prospectIDs
+        self.order = order
+        picks = (1...2).flatMap { round in
+            order.enumerated().map { index, teamID in
+                DraftPick(round: round, position: index + 1, teamID: teamID, playerID: nil, passed: false)
+            }
+        }
+        orderAnnounced = false
+        finished = false
+    }
+
+    mutating func createPicks(order: [Int]) {
+        self.order = order
+        picks = (1...2).flatMap { round in
+            order.enumerated().map { index, teamID in
+                DraftPick(round: round, position: index + 1, teamID: teamID, playerID: nil, passed: false)
+            }
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        prospectIDs = try container.decodeIfPresent([Int].self, forKey: .prospectIDs) ?? []
+        let decodedOrder = try container.decodeIfPresent([Int].self, forKey: .order) ?? []
+        order = decodedOrder
+        let decodedPicks = try container.decodeIfPresent([DraftPick].self, forKey: .picks) ?? []
+        picks = decodedPicks.isEmpty && !decodedOrder.isEmpty
+            ? (1...2).flatMap { round in
+                decodedOrder.enumerated().map {
+                    DraftPick(round: round, position: $0.offset + 1, teamID: $0.element, playerID: nil, passed: false)
+                }
+            }
+            : decodedPicks
+        orderAnnounced = try container.decodeIfPresent(Bool.self, forKey: .orderAnnounced) ?? !order.isEmpty
+        finished = try container.decodeIfPresent(Bool.self, forKey: .finished) ?? false
+        completedRounds = try container.decodeIfPresent([Int].self, forKey: .completedRounds) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(prospectIDs, forKey: .prospectIDs)
+        try container.encode(order, forKey: .order)
+        try container.encode(picks, forKey: .picks)
+        try container.encode(orderAnnounced, forKey: .orderAnnounced)
+        try container.encode(finished, forKey: .finished)
+        try container.encode(completedRounds, forKey: .completedRounds)
+    }
+}
+
+public enum DraftRules {
+    public static func lotteryOrder(
+        standingsWorstToBest: [Int],
+        seed: UInt64
+    ) -> [Int] {
+        guard standingsWorstToBest.count >= 9 else { return standingsWorstToBest }
+        var random = GameRandom(state: seed)
+        var order = standingsWorstToBest
+        for start in stride(from: 0, to: 9, by: 3) {
+            for index in stride(from: start + 2, through: start + 1, by: -1) {
+                let swap = Season.randomInt(start...index, random: &random)
+                order.swapAt(index, swap)
+            }
+        }
+        return order
+    }
+
+    public static func lotteryOrder(
+        teams: [Team],
+        records: [Int: TeamRecord],
+        tiebreakRanks: [Int: Int],
+        seed: UInt64
+    ) -> [Int] {
+        let worstToBest = teams.sorted { lhs, rhs in
+            let lhsRate = records[lhs.id]?.winRate ?? 0
+            let rhsRate = records[rhs.id]?.winRate ?? 0
+            if lhsRate != rhsRate { return lhsRate < rhsRate }
+            let lhsRank = tiebreakRanks[lhs.id] ?? 0
+            let rhsRank = tiebreakRanks[rhs.id] ?? 0
+            if lhsRank != rhsRank { return lhsRank > rhsRank }
+            return lhs.id < rhs.id
+        }.map(\.id)
+        return lotteryOrder(standingsWorstToBest: worstToBest, seed: seed)
+    }
+
+    public static func salary(round: Int, position: Int, salaryIndex: Double) -> Int {
+        guard round == 1 else { return 0 }
+        let base: Int
+        let scale = [
+            12_000_000, 11_500_000, 11_000_000, 10_500_000, 10_000_000,
+            9_500_000, 9_000_000, 8_500_000, 8_000_000, 7_500_000,
+            7_250_000, 7_000_000, 6_750_000, 6_500_000, 6_250_000,
+            6_000_000, 5_750_000, 5_500_000, 5_250_000, 5_000_000,
+            4_750_000, 4_500_000, 4_250_000, 4_000_000, 3_750_000,
+            3_500_000, 3_250_000, 3_000_000, 2_750_000, 2_500_000
+        ]
+        base = scale[min(30, max(1, position)) - 1]
+        return SalaryRules.scaled(base, index: salaryIndex)
+    }
+
+    static func contractYears(round: Int) -> Int {
+        round == 1 ? 4 : 0
+    }
+
+    public static func needs(_ player: Player, roster: [Player]) -> Bool {
+        Position.allCases.contains { position in
+            let count = roster.reduce(0.0) { total, current in
+                if current.position == position { return total + 1 }
+                if current.secondaryPosition == position { return total + 0.75 }
+                return total
+            }
+            return count < 2 && (player.position == position || player.secondaryPosition == position)
+        }
+    }
+
+    static func bestAvailable(
+        _ players: [Player],
+        roster: [Player],
+        random: inout GameRandom
+    ) -> Player? {
+        let sorted = players.sorted {
+            let lhs = marketValue($0)
+            let rhs = marketValue($1)
+            if lhs != rhs { return lhs > rhs }
+            return $0.id < $1.id
+        }
+        guard sorted.count >= 4 else { return nil }
+        let top = Array(sorted.prefix(3))
+        return top.first { needs($0, roster: roster) }
+            ?? top[Season.randomInt(0...2, random: &random)]
+    }
+
+    private static func marketValue(_ player: Player) -> Double {
+        let ageDivisor = player.age / 3 == 10 ? 9 : player.age / 3
+        let raw = max(player.rating, 60) + player.potential - ageDivisor - 40
+        var value = Double(abs(raw) * raw) / 12 - 10
+        let salaryBase = RenewalRules.salaryBase(for: player)
+        if salaryBase != 0 {
+            let salaryFactor = player.contractYears * (salaryBase - player.salary) / salaryBase
+            value += Double(Int(value * Double(salaryFactor) / 10))
+        }
+        if player.age > 30 { value += value / 10 }
+        if player.interior > 85 {
+            value += 20
+        } else if player.interior > 76 {
+            value += 10
+        }
+        if player.perimeter > 85 {
+            value += 20
+        } else if player.perimeter > 76 {
+            value += 10
+        }
+        return value
+    }
+
+    private struct NameCountry: Decodable {
+        let country: String
+        let male: [String]
+        let surnames: [String]
+    }
+
+    static func generateProspects(startingID: Int, startYear: Int, seed: UInt64) -> [Player] {
+        let countries: [NameCountry] = {
+            guard let url = Bundle.module.url(forResource: "names", withExtension: "json"),
+                  let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode([NameCountry].self, from: data) else { return [] }
+            return decoded.filter { !$0.male.isEmpty && !$0.surnames.isEmpty }
+        }()
+        var random = GameRandom(state: seed ^ UInt64(startYear))
+        var players: [Player] = []
+        let rookieWeights = [
+            [11, 7, 14, 10, 17, 9, 14, 11],
+            [11, 5, 13, 10, 15, 10, 15, 12],
+            [13, 11, 12, 12, 14, 12, 13, 13],
+            [15, 14, 9, 13, 12, 15, 12, 11],
+            [14, 15, 7, 14, 11, 16, 11, 10]
+        ]
+        for position in Position.allCases {
+            for _ in 0..<15 {
+                let age = (0..<8).map { _ in Season.randomInt(18...26, random: &random) }.sorted()[2]
+                let potential = (0..<7).map { _ in Season.randomInt(1...10, random: &random) }.sorted()[3]
+                let country = countries.isEmpty ? nil : countries[Season.randomInt(0...(countries.count - 1), random: &random)]
+                let name = country.map {
+                    "\($0.male[Season.randomInt(0...($0.male.count - 1), random: &random)]) \($0.surnames[Season.randomInt(0...($0.surnames.count - 1), random: &random)])"
+                } ?? "Rookie \(players.count + 1)"
+                let secondaryDraw = Season.randomInt(1...5, random: &random)
+                let adjustedSecondaryDraw = potential >= 5 ? secondaryDraw - 1 : secondaryDraw
+                let secondary: Position? = {
+                    guard adjustedSecondaryDraw < 3 else { return nil }
+                    if position == .pointGuard { return .shootingGuard }
+                    if position == .center { return .powerForward }
+                    return Season.randomInt(1...2, random: &random) == 2
+                        ? Position(rawValue: position.rawValue - 1)
+                        : Position(rawValue: position.rawValue + 1)
+                }()
+                var baseSkill = potential * 2
+                    + Season.randomInt((8 + age - 20)...(38 + age - 20), random: &random)
+                var attributes = [Int](repeating: 25, count: 8)
+                var tendencies = [Int](repeating: 25, count: 3)
+                for skillIndex in 1...8 {
+                    var weight = rookieWeights[position.rawValue - 1][skillIndex - 1]
+                    if skillIndex == 5 && weight > 12 { baseSkill -= 2 }
+                    weight = min(15, weight)
+                    let unbounded = baseSkill + 2 * weight + Season.randomInt(0...weight, random: &random)
+                    attributes[skillIndex - 1] = min(95, max(25, unbounded))
+                    if skillIndex > 5 {
+                        tendencies[skillIndex - 6] = min(
+                            85,
+                            max(25, unbounded + Season.randomInt(-10...10, random: &random))
+                        )
+                    }
+                }
+                let skills = PlayerSkills(
+                    passing: attributes[4],
+                    rebounding: attributes[3],
+                    perimeter: attributes[6],
+                    interior: attributes[5],
+                    midRange: attributes[7],
+                    physique: attributes[0],
+                    block: attributes[1],
+                    steal: attributes[2],
+                    insideTendency: tendencies[0],
+                    outsideTendency: tendencies[1],
+                    midRangeTendency: tendencies[2]
+                )
+                let bodyRange: (height: ClosedRange<Int>, weight: ClosedRange<Int>)
+                switch position {
+                case .pointGuard: bodyRange = (185...196, 80...92)
+                case .shootingGuard: bodyRange = (190...198, 85...98)
+                case .smallForward: bodyRange = (198...206, 90...105)
+                case .powerForward: bodyRange = (203...211, 100...115)
+                case .center: bodyRange = (208...221, 105...125)
+                }
+                let id = startingID + players.count
+                players.append(Player(
+                    id: id,
+                    teamID: 0,
+                    name: name,
+                    englishName: name,
+                    position: position,
+                    secondaryPosition: secondary,
+                    rating: PlayerRatings.overall(position: position, skills: skills),
+                    age: age,
+                    salary: 0,
+                    contractYears: 0,
+                    passing: skills.passing,
+                    rebounding: skills.rebounding,
+                    perimeter: skills.perimeter,
+                    interior: skills.interior,
+                    outsideTendency: skills.outsideTendency,
+                    potential: potential,
+                    midRange: skills.midRange,
+                    physique: skills.physique,
+                    block: skills.block,
+                    steal: skills.steal,
+                    insideTendency: skills.insideTendency,
+                    midRangeTendency: skills.midRangeTendency,
+                    offense: PlayerRatings.offense(position: position, skills: skills),
+                    defense: PlayerRatings.defense(position: position, skills: skills),
+                    yearsLeague: 0,
+                    loyalty: Player.defaultLoyalty(id: id),
+                    draft: startYear * 100,
+                    height: Season.randomInt(bodyRange.height, random: &random),
+                    weight: Season.randomInt(bodyRange.weight, random: &random),
+                    nationality: country?.country ?? "美国",
+                    injuryState: 0,
+                    energy: 99,
+                    honors: PlayerHonors(
+                        allStars: 0, allStarsMvps: 0, allTeam1: 0, allTeam2: 0, allTeam3: 0,
+                        best3ptsers: 0, bestBlockers: 0, bestPassers: 0, bestRebounders: 0,
+                        bestRookie: 0, bestScorers: 0, bestStealers: 0,
+                        defTeam1: 0, defTeam2: 0, defTeam3: 0, dpoy: 0, fmvps: 0,
+                        mvps: 0, rings: 0, sixmans: 0
+                    ),
+                    pendingContract: nil
+                ))
+            }
+        }
+        return players
+    }
+}

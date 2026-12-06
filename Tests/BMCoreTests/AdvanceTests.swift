@@ -35,6 +35,10 @@ final class AdvanceTests: XCTestCase {
             season.leagueCalendar.renewalsDay - 1
         )
         while season.phase != .complete {
+            if season.awaitingUserDraftPick {
+                XCTAssertTrue(season.autoResolveUserDraftPick())
+                continue
+            }
             _ = try season.simulate(through: season.yearLastDay)
         }
     }
@@ -77,6 +81,10 @@ final class AdvanceTests: XCTestCase {
 
         _ = try season.simulate(through: season.lastDay)
         while season.phase != .complete {
+            if season.awaitingUserDraftPick {
+                XCTAssertTrue(season.autoResolveUserDraftPick())
+                continue
+            }
             _ = try season.simulate(through: season.yearLastDay)
         }
         XCTAssertThrowsError(try season.simulateNextDay()) {

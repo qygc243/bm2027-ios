@@ -29,7 +29,14 @@ struct NewsItemRow: View {
                 injuryRow(injury)
             }
         case .story(let text):
-            storyRow(text)
+            if text.contains("选秀"), let onSelect {
+                Button(action: onSelect) {
+                    storyRow(text)
+                }
+                .buttonStyle(.plain)
+            } else {
+                storyRow(text)
+            }
         }
     }
 
@@ -97,7 +104,10 @@ struct NewsItemRow: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2)
-                Text(seasonDateLabel(item.date, includeWeekday: false) + " · 季后赛")
+                Text(
+                    seasonDateLabel(item.date, includeWeekday: false) + " · "
+                        + (text.contains("选秀") ? "选秀" : "季后赛")
+                )
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
@@ -112,6 +122,7 @@ struct NewsItemRow: View {
 struct AllNewsSheet: View {
     let season: Season
     let team: Team
+    @EnvironmentObject private var game: GameController
     @Environment(\.dismiss) private var dismiss
     @State private var shownResult: GameResult?
 
@@ -133,6 +144,9 @@ struct AllNewsSheet: View {
                                 NewsItemRow(item: item, season: season, team: team) {
                                     if case .game(let result) = item.kind {
                                         shownResult = result
+                                    } else if case .story(let text) = item.kind, text.contains("选秀") {
+                                        dismiss()
+                                        Task { await game.openDraft() }
                                     }
                                 }
                                 if index < news.count - 1 {

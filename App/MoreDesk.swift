@@ -119,6 +119,13 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+        } else if item.title == "选秀大会" {
+            Button {
+                Task { await game.openDraft() }
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
         } else {
             rowContent(item)
         }

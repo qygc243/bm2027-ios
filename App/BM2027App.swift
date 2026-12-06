@@ -87,6 +87,12 @@ struct RenewalGateState: Identifiable, Equatable {
     var id: Int { targetDay }
 }
 
+struct DraftGateState: Identifiable, Equatable {
+    let targetDay: Int
+    let overallPosition: Int
+    var id: Int { targetDay * 100 + overallPosition }
+}
+
 @MainActor
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
@@ -102,6 +108,8 @@ final class GameController: ObservableObject {
     @Published var openLeagueHistory = false
     @Published var showRenewals = false
     @Published var renewalGate: RenewalGateState?
+    @Published var showDraft = false
+    @Published var draftGate: DraftGateState?
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
     @Published var summary: AdvanceSummary?
@@ -161,6 +169,40 @@ final class GameController: ObservableObject {
             handle(error)
             return nil
         }
+    }
+
+    func selectDraftProspect(_ playerID: Int) async {
+        await perform("正在提交选秀结果…") {
+            season = try await store.selectDraftProspect(playerID)
+        }
+    }
+
+    func openDraft() async {
+        await perform("正在读取选秀名单…") {
+            season = try await store.prepareDraft()
+            showDraft = true
+        }
+    }
+
+    func passDraftPick() async {
+        await perform("正在放弃选秀权…") {
+            season = try await store.passDraftPick()
+        }
+    }
+
+    func dismissDraftGate() {
+        draftGate = nil
+        gatedAdvance = nil
+    }
+
+    func resolveDraftGate(pass: Bool) async {
+        guard let pending = gatedAdvance else { return }
+        draftGate = nil
+        gatedAdvance = nil
+        await perform("正在处理选秀权…") {
+            season = try await store.autoResolveDraftPick(pass: pass)
+        }
+        await performAdvance(through: pending.targetDay, label: "继续推进")
     }
 
     func dismissRenewalGate() {
@@ -322,7 +364,28 @@ final class GameController: ObservableObject {
                     stopInjury = injury
                     break
                 }
-                let current = try await store.load()
+                var current = try await store.load()
+                if !current.awaitingUserDraftPick,
+                   (current.day == current.leagueCalendar.draftRound1Day
+                    || current.day == current.leagueCalendar.draftRound2Day) {
+                    current = try await store.prepareDraft()
+                }
+                if current.awaitingUserDraftPick {
+                    season = current
+                    if current.requiresDraftAdvanceGate(
+                        whenAdvancingTo: target,
+                        completingRound: label == "本轮"
+                    ) {
+                        gatedAdvance = (target, label)
+                        draftGate = DraftGateState(
+                            targetDay: target,
+                            overallPosition: current.currentDraftPick?.overallPosition ?? 0
+                        )
+                    } else {
+                        showDraft = true
+                    }
+                    break
+                }
                 if current.day > startDay && current.keyDates.contains(where: { $0.day == current.day }) {
                     break
                 }
@@ -486,6 +549,11 @@ struct Dashboard: View {
                             .environmentObject(themeStore)
                             .environmentObject(assets)
                     }
+                    .fullScreenCover(isPresented: $game.showDraft) {
+                        DraftDesk(season: season, team: team)
+                            .environmentObject(themeStore)
+                            .environmentObject(assets)
+                    }
                     .onAppear { presentDebugPlayerIfRequested(in: season) }
                     .overlay {
                         if let progress = game.progress {
@@ -606,9 +674,14 @@ struct Dashboard: View {
                 ? seasonSummaryAlertTitle
                 : (game.renewalGate != nil
                     ? "续约截止 · 自由市场"
-                    : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室")),
+                    : (game.draftGate != nil
+                        ? "选秀大会 · 第 \(game.draftGate?.overallPosition ?? 0) 顺位"
+                        : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室"))),
             isPresented: Binding(
-            get: { shouldShowSummaryAlert || game.renewalGate != nil || game.message != nil || game.incompleteLineupAlert },
+            get: {
+                shouldShowSummaryAlert || game.renewalGate != nil || game.draftGate != nil
+                    || game.message != nil || game.incompleteLineupAlert
+            },
             set: {
                 if !$0 {
                     if shouldShowSummaryAlert {
@@ -633,6 +706,10 @@ struct Dashboard: View {
                     game.dismissRenewalGate()
                     game.showRenewals = true
                 }
+            } else if game.draftGate != nil {
+                Button("取消", role: .cancel) { game.dismissDraftGate() }
+                Button("代我选") { Task { await game.resolveDraftGate(pass: false) } }
+                Button("放弃这个签", role: .destructive) { Task { await game.resolveDraftGate(pass: true) } }
             } else if game.incompleteLineupAlert {
                 Button("自动排阵") { Task { await game.autoRotation() } }
                 Button("去排阵") {
@@ -650,9 +727,11 @@ struct Dashboard: View {
                  : (game.renewalGate.map { gate in
                     "仍有到期资产未续约；继续推进至自由市场将按规则释放：\n"
                         + gate.entries.map { "\($0.name) · \($0.status)" }.joined(separator: "\n")
+                 } ?? (game.draftGate.map { gate in
+                    "继续推进将越过第 \(gate.overallPosition) 顺位。可以让 AI 按最佳可用球员规则代选、放弃这个签，或取消推进。"
                  } ?? (game.incompleteLineupAlert
                     ? "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
-                    : game.message ?? "")))
+                    : game.message ?? ""))))
         }
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {

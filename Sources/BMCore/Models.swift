@@ -77,7 +77,7 @@ public struct Player: Codable, Identifiable, Sendable {
     public internal(set) var defense: Int
     public internal(set) var yearsLeague: Int
     public internal(set) var loyalty: Int
-    public let draft: Int
+    public internal(set) var draft: Int
     public let height: Int
     public let weight: Int
     public let nationality: String

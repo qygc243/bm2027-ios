@@ -10,7 +10,7 @@ final class SeasonTests: XCTestCase {
     func testBundledRosterAndBalancedSchedule() throws {
         let league = try season()
         XCTAssertEqual(league.teams.count, 30)
-        XCTAssertEqual(league.players.count, 1191)
+        XCTAssertEqual(league.players.count, 1266)
         XCTAssertEqual(league.roster(1).first { $0.englishName == "Jaylen Brown" }?.rating, 90)
         XCTAssertEqual(league.calendar.count, league.leagueCalendar.regularSeasonLastDay + 1)
         XCTAssertEqual(league.calendar.count, league.lastDay + 1)
@@ -65,6 +65,14 @@ final class SeasonTests: XCTestCase {
                 XCTAssertEqual(side.minutes, 240 + (side.periods.count - 4) * 25)
                 XCTAssertLessThanOrEqual(side.made, side.attempted)
             }
+        }
+    }
+
+    func testDayReportConferenceRankMatchesLiveStandings() throws {
+        var league = try season()
+        for _ in 0..<8 {
+            let report = try league.simulateNextDay()
+            XCTAssertEqual(report.conferenceRank, league.conferenceRank(of: league.userTeamID))
         }
     }
 

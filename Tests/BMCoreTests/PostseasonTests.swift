@@ -241,9 +241,13 @@ final class PostseasonTests: XCTestCase {
 
     private func finishYear(_ season: inout Season) throws {
         while season.phase != .complete {
+            if season.awaitingUserDraftPick {
+                XCTAssertTrue(season.autoResolveUserDraftPick())
+                continue
+            }
             let currentDay = season.day
             _ = try season.simulate(through: season.yearLastDay)
-            XCTAssertGreaterThan(season.day, currentDay)
+            XCTAssertGreaterThanOrEqual(season.day, currentDay)
         }
     }
 

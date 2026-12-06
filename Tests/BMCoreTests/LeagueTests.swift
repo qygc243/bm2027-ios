@@ -52,7 +52,13 @@ final class LeagueTests: XCTestCase {
                 checkedOffseasonRecovery = true
             }
 
-            _ = try season.simulate(through: season.yearLastDay)
+            while season.day < nextKeyDate.day {
+                if season.awaitingUserDraftPick {
+                    XCTAssertTrue(season.autoResolveUserDraftPick())
+                } else {
+                    _ = try season.simulate(through: season.yearLastDay)
+                }
+            }
             if startingDay > season.lastDay {
                 XCTAssertEqual(season.results.count, resultsBefore)
             }
@@ -82,6 +88,9 @@ final class LeagueTests: XCTestCase {
         }
 
         XCTAssertTrue(checkedOffseasonRecovery)
+        XCTAssertEqual(season.draftState?.picks.filter { $0.playerID != nil }.count, 60)
+        XCTAssertEqual(season.draftProspects.filter { $0.teamID == 0 }.count, 15)
+        XCTAssertGreaterThan(season.freeAgents.count, 694)
         XCTAssertEqual(season.results.count, 1_230)
         XCTAssertNil(season.targetDay(for: .day))
         XCTAssertThrowsError(try season.simulateNextDay()) {
@@ -127,6 +136,8 @@ final class LeagueTests: XCTestCase {
             XCTAssertEqual(player.age, oldPlayer.age + 1)
             XCTAssertEqual(player.yearsLeague, oldPlayer.yearsLeague + 1)
             XCTAssertEqual(player.contractYears, oldPlayer.pendingContract?.years ?? max(0, oldPlayer.contractYears - 1))
+            XCTAssertEqual(player.salary, oldPlayer.pendingContract?.salary ?? oldPlayer.salary)
+            XCTAssertNil(player.pendingContract)
             XCTAssertEqual(player.energy, 99)
             XCTAssertEqual(player.injuryState, oldPlayer.injuryState)
         }
@@ -373,6 +384,10 @@ final class LeagueTests: XCTestCase {
 
     private func finishYear(_ season: inout Season) throws {
         while season.phase != .complete {
+            if season.awaitingUserDraftPick {
+                XCTAssertTrue(season.autoResolveUserDraftPick())
+                continue
+            }
             _ = try season.simulate(through: season.yearLastDay)
         }
     }
