@@ -9,6 +9,8 @@ struct ScheduleDesk: View {
     @State private var pickingDay = false
     @State private var showCalendar = false
     @State private var showNews = false
+    @State private var scoutingFixture: Fixture?
+    @State private var pendingScoutingResult: GameResult?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -47,6 +49,19 @@ struct ScheduleDesk: View {
         .sheet(isPresented: $pickingDay) {
             AdvancePickerSheet(season: season, teamID: team.id) { target, label in
                 Task { await game.advance(through: target, label: label) }
+            }
+        }
+        .sheet(item: $scoutingFixture, onDismiss: {
+            if let result = pendingScoutingResult {
+                pendingScoutingResult = nil
+                game.selectedResult = result
+            }
+        }) { fixture in
+            if let scouting = OpponentScouting.make(season: season, userTeamID: team.id, fixture: fixture) {
+                OpponentSheet(scouting: scouting, season: season, game: game) { result in
+                    pendingScoutingResult = result
+                    scoutingFixture = nil
+                }
             }
         }
     }
@@ -166,31 +181,12 @@ struct ScheduleDesk: View {
     }
 
     private func matchup(next: Fixture, opponent: Team) -> some View {
-        VStack(spacing: 12) {
-            HStack {
-                Text("NEXT GAME / 下一场").font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(1).foregroundStyle(Theme.mint)
-                Spacer()
-                Badge(title: next.homeID == team.id ? "主场" : "客场")
-            }
-            HStack(spacing: 10) {
-                TeamTile(team: team, record: season.records[team.id])
-                Text("VS").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(Theme.muted)
-                TeamTile(team: opponent, record: season.records[opponent.id], warm: true)
-            }
-            let host = next.homeID == team.id ? team : opponent
-            Text("\(fixtureDate(next.date)) · 19:30　/　\(host.city)")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+        Button {
+            scoutingFixture = next
+        } label: {
+            NextGameCard(season: season, team: team, fixture: next, opponent: opponent)
         }
-        .padding(13)
-        .background {
-            ZStack {
-                LinearGradient(colors: [Theme.green, Theme.panel], startPoint: .topLeading, endPoint: .bottomTrailing)
-                CourtBackdrop()
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 19))
-        .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.accentBorder) }
+        .buttonStyle(.plain)
     }
 
 }

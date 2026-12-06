@@ -1,17 +1,6 @@
 import BMCore
 import SwiftUI
 
-private struct TeamStatsRow {
-    let title: String
-    let leftMain: String
-    let leftNote: String?
-    let rightMain: String
-    let rightNote: String?
-    let leftValue: Double
-    let rightValue: Double
-    var lowerIsBetter = false
-}
-
 @MainActor
 struct ResultDesk: View {
     let season: Season
@@ -136,48 +125,48 @@ struct ResultDesk: View {
     private func teamStats(home: Team, away: Team) -> some View {
         let sideColors = Theme.sideColors(left: home, right: away, userTeamID: team.id)
         let rows = [
-            TeamStatsRow(title: "投篮",
+            TeamComparisonRowData(title: "投篮",
                          leftMain: percentageText(shootingPercent(result.home.made, result.home.attempted)),
                          leftNote: "\(result.home.made)-\(result.home.attempted)",
                          rightMain: percentageText(shootingPercent(result.away.made, result.away.attempted)),
                          rightNote: "\(result.away.made)-\(result.away.attempted)",
                          leftValue: shootingPercent(result.home.made, result.home.attempted),
                          rightValue: shootingPercent(result.away.made, result.away.attempted)),
-            TeamStatsRow(title: "三分",
+            TeamComparisonRowData(title: "三分",
                          leftMain: percentageText(shootingPercent(result.home.threeMade, result.home.threeAttempted)),
                          leftNote: "\(result.home.threeMade)-\(result.home.threeAttempted)",
                          rightMain: percentageText(shootingPercent(result.away.threeMade, result.away.threeAttempted)),
                          rightNote: "\(result.away.threeMade)-\(result.away.threeAttempted)",
                          leftValue: shootingPercent(result.home.threeMade, result.home.threeAttempted),
                          rightValue: shootingPercent(result.away.threeMade, result.away.threeAttempted)),
-            TeamStatsRow(title: "罚球",
+            TeamComparisonRowData(title: "罚球",
                          leftMain: percentageText(shootingPercent(result.home.freeThrowsMade, result.home.freeThrowsAttempted)),
                          leftNote: "\(result.home.freeThrowsMade)-\(result.home.freeThrowsAttempted)",
                          rightMain: percentageText(shootingPercent(result.away.freeThrowsMade, result.away.freeThrowsAttempted)),
                          rightNote: "\(result.away.freeThrowsMade)-\(result.away.freeThrowsAttempted)",
                          leftValue: shootingPercent(result.home.freeThrowsMade, result.home.freeThrowsAttempted),
                          rightValue: shootingPercent(result.away.freeThrowsMade, result.away.freeThrowsAttempted)),
-            TeamStatsRow(title: "篮板（前场）",
+            TeamComparisonRowData(title: "篮板（前场）",
                          leftMain: String(result.home.rebounds),
                          leftNote: "前场 \(result.home.offensiveRebounds)",
                          rightMain: String(result.away.rebounds),
                          rightNote: "前场 \(result.away.offensiveRebounds)",
                          leftValue: Double(result.home.rebounds),
                          rightValue: Double(result.away.rebounds)),
-            TeamStatsRow(title: "助攻", leftMain: String(result.home.assists), leftNote: nil,
+            TeamComparisonRowData(title: "助攻", leftMain: String(result.home.assists), leftNote: nil,
                          rightMain: String(result.away.assists), rightNote: nil,
                          leftValue: Double(result.home.assists), rightValue: Double(result.away.assists)),
-            TeamStatsRow(title: "抢断", leftMain: String(result.home.steals), leftNote: nil,
+            TeamComparisonRowData(title: "抢断", leftMain: String(result.home.steals), leftNote: nil,
                          rightMain: String(result.away.steals), rightNote: nil,
                          leftValue: Double(result.home.steals), rightValue: Double(result.away.steals)),
-            TeamStatsRow(title: "盖帽", leftMain: String(result.home.blocks), leftNote: nil,
+            TeamComparisonRowData(title: "盖帽", leftMain: String(result.home.blocks), leftNote: nil,
                          rightMain: String(result.away.blocks), rightNote: nil,
                          leftValue: Double(result.home.blocks), rightValue: Double(result.away.blocks)),
-            TeamStatsRow(title: "失误", leftMain: String(result.home.turnovers), leftNote: nil,
+            TeamComparisonRowData(title: "失误", leftMain: String(result.home.turnovers), leftNote: nil,
                          rightMain: String(result.away.turnovers), rightNote: nil,
                          leftValue: Double(result.home.turnovers), rightValue: Double(result.away.turnovers),
                          lowerIsBetter: true),
-            TeamStatsRow(title: "犯规", leftMain: String(result.home.fouls), leftNote: nil,
+            TeamComparisonRowData(title: "犯规", leftMain: String(result.home.fouls), leftNote: nil,
                          rightMain: String(result.away.fouls), rightNote: nil,
                          leftValue: Double(result.home.fouls), rightValue: Double(result.away.fouls),
                          lowerIsBetter: true)
@@ -202,7 +191,7 @@ struct ResultDesk: View {
                 .foregroundStyle(Theme.ink)
                 ForEach(rows.indices, id: \.self) { index in
                     let row = rows[index]
-                    comparisonRow(row, leftColor: sideColors.0, rightColor: sideColors.1)
+                    TeamComparisonRow(row: row, leftColor: sideColors.0, rightColor: sideColors.1)
                     if index < rows.count - 1 {
                         Divider().overlay(Theme.line)
                     }
@@ -211,69 +200,6 @@ struct ResultDesk: View {
             .padding(12)
             .deskCard()
         }
-    }
-
-    private func comparisonRow(_ row: TeamStatsRow, leftColor: Color, rightColor: Color) -> some View {
-        let leftIsBetter = row.lowerIsBetter ? row.leftValue < row.rightValue : row.leftValue > row.rightValue
-        let rightIsBetter = row.lowerIsBetter ? row.rightValue < row.leftValue : row.rightValue > row.leftValue
-        let totalValue = row.leftValue + row.rightValue
-        let leftFraction = totalValue == 0 ? 0.5 : min(1, max(0, row.leftValue / totalValue))
-
-        return VStack(spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(row.leftMain)
-                        .font(.system(size: 14, weight: leftIsBetter ? .heavy : .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(leftIsBetter ? leftColor : Theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                    if let note = row.leftNote {
-                        Text(note)
-                            .font(.system(size: 10, weight: .regular))
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(row.title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 64)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if let note = row.rightNote {
-                        Text(note)
-                            .font(.system(size: 10, weight: .regular))
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
-                    Text(row.rightMain)
-                        .font(.system(size: 14, weight: rightIsBetter ? .heavy : .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(rightIsBetter ? rightColor : Theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-
-            GeometryReader { proxy in
-                let availableWidth = max(0, proxy.size.width - 3)
-                let leftWidth = availableWidth * leftFraction
-                HStack(spacing: 3) {
-                    Capsule().fill(leftColor).frame(width: leftWidth)
-                    Capsule().fill(rightColor).frame(width: availableWidth - leftWidth)
-                }
-            }
-            .frame(height: 3)
-        }
-        .padding(.vertical, 6)
     }
 
     private func shootingPercent(_ made: Int, _ attempted: Int) -> Double {

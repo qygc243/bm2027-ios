@@ -87,6 +87,8 @@ private struct TeamOverview: View {
     let season: Season
     let team: Team
     @ObservedObject var game: GameController
+    @State private var scoutingFixture: Fixture?
+    @State private var pendingScoutingResult: GameResult?
 
     private var record: TeamRecord? { season.records[team.id] }
     private var games: Int { (record?.wins ?? 0) + (record?.losses ?? 0) }
@@ -96,6 +98,14 @@ private struct TeamOverview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let next = season.nextFixture, let opponent = season.team(next.opponent(of: team.id)) {
+                Button {
+                    scoutingFixture = next
+                } label: {
+                    NextGameCard(season: season, team: team, fixture: next, opponent: opponent)
+                }
+                .buttonStyle(.plain)
+            }
             HStack(spacing: 8) {
                 statTile(title: "得分 / 场", value: perGame(record?.pointsFor ?? 0))
                 statTile(title: "失分 / 场", value: perGame(record?.pointsAgainst ?? 0))
@@ -107,6 +117,19 @@ private struct TeamOverview: View {
                 leadersCard
             }
             conditionCard
+        }
+        .sheet(item: $scoutingFixture, onDismiss: {
+            if let result = pendingScoutingResult {
+                pendingScoutingResult = nil
+                game.selectedResult = result
+            }
+        }) { fixture in
+            if let scouting = OpponentScouting.make(season: season, userTeamID: team.id, fixture: fixture) {
+                OpponentSheet(scouting: scouting, season: season, game: game) { result in
+                    pendingScoutingResult = result
+                    scoutingFixture = nil
+                }
+            }
         }
     }
 
