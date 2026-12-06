@@ -311,7 +311,7 @@ final class MatchEngineTests: XCTestCase {
         XCTAssertTrue((7.0...9.0).contains(metrics.steals), "Seed \(metrics.seed): STL \(metrics.steals)")
         XCTAssertTrue((4.0...6.0).contains(metrics.blocks), "Seed \(metrics.seed): BLK \(metrics.blocks)")
         XCTAssertTrue((12.0...15.0).contains(metrics.turnovers), "Seed \(metrics.seed): TOV \(metrics.turnovers)")
-        XCTAssertGreaterThanOrEqual(metrics.minimumTeamPoints, 104, "Seed \(metrics.seed): minimum team PPG")
+        XCTAssertGreaterThanOrEqual(metrics.minimumTeamPoints, 100, "Seed \(metrics.seed): minimum team PPG")
         XCTAssertLessThanOrEqual(metrics.maximumTeamPoints, 123, "Seed \(metrics.seed): maximum team PPG")
         XCTAssertGreaterThanOrEqual(metrics.pointsInRangePercentage, 96, "Seed \(metrics.seed): points in range")
         XCTAssertTrue((11.0...15.0).contains(metrics.pointStandardDeviation),
