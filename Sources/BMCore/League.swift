@@ -49,7 +49,7 @@ public struct SeasonArchive: Codable, Sendable {
         records = season.records.values.sorted { $0.teamID < $1.teamID }
         salaryCap = season.salaryCap
         injuryLog = season.injuryLog
-        champion = nil
+        champion = season.postseason?.championID
         playerLines = season.players.sorted { $0.id < $1.id }.map { player in
             SeasonPlayerLine(
                 playerID: player.id,

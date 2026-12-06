@@ -97,6 +97,30 @@ final class GameController: ObservableObject {
         }
     }
 
+    #if DEBUG
+    func loadPostseasonPreview(_ scene: String) async -> Season? {
+        busy = true
+        status = "正在准备季后赛预览…"
+        defer { busy = false }
+        do {
+            let preview = try await Task.detached(priority: .userInitiated) {
+                var preview = try Season(roster: .bundled(), seed: 2027)
+                _ = try preview.simulate(through: preview.lastDay)
+                if scene != "playIn" {
+                    _ = try preview.simulate(through: preview.leagueCalendar.playIn.upperBound)
+                    _ = try preview.simulate(through: preview.leagueCalendar.playoffsStartDay + 4)
+                }
+                return preview
+            }.value
+            season = preview
+            return preview
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+    #endif
+
     func simulate(through day: Int) async {
         await perform("正在后台模拟并保存…") {
             let simulation = try await store.simulate(through: day)
@@ -106,9 +130,10 @@ final class GameController: ObservableObject {
     }
 
     func advance(through targetDay: Int, label: String) async {
-        guard !busy, let startingSeason = season, startingSeason.day <= startingSeason.lastDay else { return }
+        guard !busy, let startingSeason = season,
+              startingSeason.day < startingSeason.leagueCalendar.renewalsDay else { return }
         let startDay = startingSeason.day
-        let target = min(startingSeason.lastDay, max(startDay, targetDay))
+        let target = min(startingSeason.leagueCalendar.renewalsDay - 1, max(startDay, targetDay))
         let total = target - startDay + 1
         let rankBefore = startingSeason.conferenceRank(of: startingSeason.userTeamID)
         let stopOnInjury = UserDefaults.standard.object(forKey: "stopOnUserInjury") as? Bool ?? true
@@ -152,13 +177,17 @@ final class GameController: ObservableObject {
                     stopInjury = injury
                     break
                 }
+                let current = try await store.load()
+                if current.day > startDay && current.keyDates.contains(where: { $0.day == current.day }) {
+                    break
+                }
             }
             let updatedSeason = try await store.save()
             season = updatedSeason
             desk = .home
             let endingDay = reports.last?.day ?? startDay
             let endingDate = reports.last?.date ?? startingSeason.currentDate
-            let recent = updatedSeason.userResults.filter {
+            let recent = (updatedSeason.userResults + updatedSeason.userPostseasonResults).filter {
                 $0.fixture.day >= startDay && $0.fixture.day <= endingDay
             }.sorted { $0.fixture.day < $1.fixture.day }
             summary = AdvanceSummary(
@@ -249,6 +278,14 @@ final class GameController: ObservableObject {
     }
 }
 
+private struct TabPageScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 @MainActor
 struct Dashboard: View {
     @StateObject private var game = GameController()
@@ -257,83 +294,131 @@ struct Dashboard: View {
     @State private var debugPlayerDetail: PlayerDetailRequest?
     @State private var debugPlayerEditor: PlayerEditorRequest?
     @State private var inspectedDebugPlayerArguments = false
+    @State private var tabPageScrollOffset: CGFloat = 0
+    @State private var tabPageScrollOrigin: CGFloat?
 
     var body: some View {
-        ZStack {
-            Theme.background.ignoresSafeArea()
-            if let season = game.season, let team = season.team(season.userTeamID) {
-                Group {
-                    if game.desk == .team && game.teamSection == .lineup {
-                        TeamDesk(season: season, team: team, game: game)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 5)
-                            .frame(maxWidth: 540)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    } else {
-                        ScrollView {
-                            Group {
-                                switch game.desk {
-                                case .home: ScheduleDesk(season: season, team: team, game: game)
-                                case .team: TeamDesk(season: season, team: team, game: game)
-                                case .league: LeagueDesk(season: season, team: team)
-                                case .trade: TradeDesk(season: season, team: team, game: game)
-                                case .more: MoreDesk(team: team, teams: season.teams, season: season)
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.top, 5)
-                            .padding(.bottom, 12)
-                            .frame(maxWidth: 540)
-                            .frame(maxWidth: .infinity)
+        GeometryReader { geometry in
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                if let season = game.season, let team = season.team(season.userTeamID) {
+                    Group {
+                        if game.desk == .team && game.teamSection == .lineup {
+                            TeamDesk(season: season, team: team, game: game)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 5)
+                                .frame(maxWidth: 540)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        } else {
+                            tabPageScrollView(season: season, team: team)
                         }
-                        .scrollIndicators(.hidden)
                     }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
-                .fullScreenCover(item: $debugPlayerDetail) { request in
-                    PlayerDetailSheet(
-                        playerID: request.playerID,
-                        season: season,
-                        team: team,
-                        initialTab: request.initialTab
-                    )
-                    .environmentObject(themeStore)
-                    .environmentObject(assets)
-                }
-                .fullScreenCover(item: $debugPlayerEditor) { request in
-                    if let player = season.players.first(where: { $0.id == request.playerID }) {
-                        PlayerEditorView(player: player, season: season, team: team, scene: request.scene)
-                            .environmentObject(game)
-                            .environmentObject(themeStore)
-                            .environmentObject(assets)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                    .fullScreenCover(item: $debugPlayerDetail) { request in
+                        PlayerDetailSheet(
+                            playerID: request.playerID,
+                            season: season,
+                            team: team,
+                            initialTab: request.initialTab
+                        )
+                        .environmentObject(themeStore)
+                        .environmentObject(assets)
                     }
-                }
-                .onAppear { presentDebugPlayerIfRequested(in: season) }
-                .overlay {
-                    if let progress = game.progress {
-                        AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                    .fullScreenCover(item: $debugPlayerEditor) { request in
+                        if let player = season.players.first(where: { $0.id == request.playerID }) {
+                            PlayerEditorView(player: player, season: season, team: team, scene: request.scene)
+                                .environmentObject(game)
+                                .environmentObject(themeStore)
+                                .environmentObject(assets)
+                        }
                     }
-                }
-                .overlay(alignment: .top) {
-                    if game.busy && game.progress == nil {
-                        loadingPill.padding(.top, 2).allowsHitTesting(false)
+                    .onAppear { presentDebugPlayerIfRequested(in: season) }
+                    .overlay {
+                        if let progress = game.progress {
+                            AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                        }
                     }
-                }
-            } else {
-                VStack(spacing: 16) {
-                    Image(systemName: "basketball").font(.system(size: 42)).foregroundStyle(Theme.mint)
-                    Text("篮球经理 2027").font(.title.bold())
-                    if game.busy {
-                        loadingPill
-                    } else {
-                        DeskButton("重新载入", icon: "arrow.clockwise", primary: true) { Task { await game.load() } }
-                            .frame(maxWidth: 200)
+                    .overlay(alignment: .top) {
+                        if game.busy && game.progress == nil {
+                            loadingPill.padding(.top, 2).allowsHitTesting(false)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 16) {
+                        Image(systemName: "basketball").font(.system(size: 42)).foregroundStyle(Theme.mint)
+                        Text("篮球经理 2027").font(.title.bold())
+                        if game.busy {
+                            loadingPill
+                        } else {
+                            DeskButton("重新载入", icon: "arrow.clockwise", primary: true) { Task { await game.load() } }
+                                .frame(maxWidth: 200)
+                        }
                     }
                 }
             }
+            .overlay(alignment: .top) {
+                let rootTop = geometry.frame(in: .global).minY
+                let fade = min(1, max(0, tabPageScrollOffset / 18))
+                let safeTop = geometry.safeAreaInsets.top
+                let overlayHeight = safeTop + 12
+                let safeTopStop = safeTop / overlayHeight
+                let gradient = LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(0.85), location: 0),
+                        .init(color: .white.opacity(0.6), location: safeTopStop),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                ZStack {
+                    Rectangle()
+                        .fill(Theme.background)
+                        .mask { gradient }
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .mask { gradient }
+                        .opacity(0.5)
+                }
+                .frame(height: overlayHeight)
+                .offset(y: -rootTop)
+                .opacity(fade)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: game.desk) { _ in
+            tabPageScrollOffset = 0
+            tabPageScrollOrigin = nil
+        }
+        .onChange(of: game.teamSection) { _ in
+            tabPageScrollOffset = 0
+            tabPageScrollOrigin = nil
         }
         .task {
             await game.load()
+            #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if let sceneIndex = arguments.firstIndex(of: "-debugPostseasonScene"),
+               arguments.indices.contains(sceneIndex + 1),
+               let preview = await game.loadPostseasonPreview(arguments[sceneIndex + 1]) {
+                game.desk = arguments.contains("-debugPostseasonHome") ? .home : .league
+                updateThemeTeam()
+                let userTeamBox = preview.userPostseasonResults
+                    .flatMap({ [$0.home, $0.away] })
+                    .first(where: { $0.teamID == preview.userTeamID })
+                let userPlayerID = userTeamBox?.players.first(where: { $0.minutes > 0 })?.playerID
+                let playerID = userPlayerID ?? preview.postseasonResults
+                    .flatMap({ [$0.home, $0.away] })
+                    .flatMap(\.players)
+                    .first(where: { $0.minutes > 0 })?.playerID
+                if arguments.contains("-debugPostseasonPlayer"), let playerID {
+                    debugPlayerDetail = PlayerDetailRequest(playerID: playerID, initialTab: 1)
+                    inspectedDebugPlayerArguments = true
+                }
+                return
+            }
+            #endif
             updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
@@ -375,6 +460,50 @@ struct Dashboard: View {
             }
         }
         .environmentObject(game)
+    }
+
+    @ViewBuilder
+    private func tabPageScrollView(season: Season, team: Team) -> some View {
+        let scrollView = ScrollView {
+            Group {
+                switch game.desk {
+                case .home: ScheduleDesk(season: season, team: team, game: game)
+                case .team: TeamDesk(season: season, team: team, game: game)
+                case .league: LeagueDesk(season: season, team: team)
+                case .trade: TradeDesk(season: season, team: team, game: game)
+                case .more: MoreDesk(team: team, teams: season.teams, season: season)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 5)
+            .padding(.bottom, 12)
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
+            .background {
+                GeometryReader { scrollGeometry in
+                    Color.clear.preference(
+                        key: TabPageScrollOffsetKey.self,
+                        value: scrollGeometry.frame(in: .global).minY + 1
+                    )
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+
+        if #available(iOS 18.0, *) {
+            scrollView.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y
+            } action: { _, offset in
+                tabPageScrollOffset = max(0, offset)
+            }
+        } else {
+            scrollView.onPreferenceChange(TabPageScrollOffsetKey.self) { offset in
+                if tabPageScrollOrigin == nil {
+                    tabPageScrollOrigin = offset
+                }
+                tabPageScrollOffset = max(0, (tabPageScrollOrigin ?? offset) - offset)
+            }
+        }
     }
 
     private var loadingPill: some View {
@@ -426,6 +555,7 @@ struct Dashboard: View {
         guard !inspectedDebugPlayerArguments else { return }
         inspectedDebugPlayerArguments = true
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-debugPostseasonScene") { return }
         if let lineupIndex = arguments.firstIndex(of: "-debugLineupScene"),
            arguments.indices.contains(lineupIndex + 1) {
             game.desk = .team

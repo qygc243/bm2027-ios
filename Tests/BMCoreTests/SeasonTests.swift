@@ -73,7 +73,14 @@ final class SeasonTests: XCTestCase {
         let lastDay = league.lastDay
         let result = try league.simulate(through: lastDay)
         XCTAssertEqual(league.results.count, 1_230)
-        XCTAssertNil(league.nextFixture)
+        let nextKnownPostseasonFixture = league.upcomingPostseasonGames(limit: 512)
+            .filter { $0.fixture.includes(league.userTeamID) }
+            .min {
+                $0.fixture.day == $1.fixture.day
+                    ? $0.fixture.id < $1.fixture.id
+                    : $0.fixture.day < $1.fixture.day
+            }?.fixture
+        XCTAssertEqual(league.nextFixture?.id, nextKnownPostseasonFixture?.id)
         XCTAssertEqual(league.userResults.count, 82)
         XCTAssertEqual(result, league.userResults.last)
         XCTAssertTrue(league.records.values.allSatisfy { $0.wins + $0.losses == 82 })

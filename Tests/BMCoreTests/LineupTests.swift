@@ -38,6 +38,10 @@ final class LineupTests: XCTestCase {
         XCTAssertTrue(season.validRotation(partial, for: 1))
         try season.setRotation(partial, for: 1)
         XCTAssertFalse(season.lineupComplete(1))
+        let gameDay = try XCTUnwrap(season.nextGameDay(for: 1))
+        if season.day < gameDay {
+            _ = try season.simulate(through: gameDay - 1)
+        }
         let before = season
         XCTAssertThrowsError(try season.simulateNextDay()) {
             XCTAssertEqual($0 as? GameError, .incompleteLineup)
@@ -45,7 +49,7 @@ final class LineupTests: XCTestCase {
         XCTAssertEqual(season.day, before.day)
         XCTAssertEqual(season.results, before.results)
         XCTAssertEqual(season.rotation(1), before.rotation(1))
-        XCTAssertThrowsError(try season.simulate(through: 2)) {
+        XCTAssertThrowsError(try season.simulate(through: gameDay)) {
             XCTAssertEqual($0 as? GameError, .incompleteLineup)
         }
         XCTAssertEqual(season.day, before.day)

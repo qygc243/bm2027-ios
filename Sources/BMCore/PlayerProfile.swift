@@ -57,6 +57,14 @@ public struct PlayerGameLogEntry: Identifiable, Sendable {
     public let result: GameResult
     public let teamID: Int
     public let line: PlayerLine?
+    public let roundLabel: String?
+
+    init(result: GameResult, teamID: Int, line: PlayerLine?, roundLabel: String? = nil) {
+        self.result = result
+        self.teamID = teamID
+        self.line = line
+        self.roundLabel = roundLabel
+    }
 
     public var id: Int { result.id }
     public var opponentID: Int { result.fixture.opponent(of: teamID) }
@@ -70,6 +78,8 @@ public struct PlayerProfile: Sendable {
     public let player: Player
     public let totals: PlayerSeasonTotals
     public let gameLog: [PlayerGameLogEntry]
+    public let postseasonTotals: PlayerSeasonTotals
+    public let postseasonGameLog: [PlayerGameLogEntry]
     public let injuries: [InjuryRecord]
 }
 
@@ -166,8 +176,57 @@ public extension Season {
         }
 
         let totals = PlayerSeasonTotals(lines: playedEntries.compactMap(\.line))
+        var postseasonPlayedEntries: [PlayerGameLogEntry] = []
+        for result in postseasonResults {
+            for box in [result.home, result.away] {
+                guard let line = box.players.first(where: { $0.playerID == playerID && $0.minutes > 0 }) else {
+                    continue
+                }
+                postseasonPlayedEntries.append(PlayerGameLogEntry(
+                    result: result,
+                    teamID: box.teamID,
+                    line: line,
+                    roundLabel: postseasonRoundLabel(for: result.fixture)
+                ))
+            }
+        }
+        let postseasonPlayedIDs = Set(postseasonPlayedEntries.map(\.id))
+        var postseasonGameLog = postseasonPlayedEntries
+        var loggedPostseasonIDs = postseasonPlayedIDs
+        for injury in injuryLog where injury.playerID == playerID {
+            guard let endDate = utc.date(byAdding: .day, value: injury.days, to: injury.date) else { continue }
+            for result in postseasonResults where result.fixture.includes(injury.teamID)
+                && result.fixture.date >= injury.date
+                && result.fixture.date < endDate
+                && !loggedPostseasonIDs.contains(result.id) {
+                let played = [result.home, result.away].contains { box in
+                    box.players.contains { $0.playerID == playerID && $0.minutes > 0 }
+                }
+                guard !played else { continue }
+                postseasonGameLog.append(PlayerGameLogEntry(
+                    result: result,
+                    teamID: injury.teamID,
+                    line: nil,
+                    roundLabel: postseasonRoundLabel(for: result.fixture)
+                ))
+                loggedPostseasonIDs.insert(result.id)
+            }
+        }
+        postseasonGameLog.sort {
+            if $0.result.fixture.date != $1.result.fixture.date {
+                return $0.result.fixture.date > $1.result.fixture.date
+            }
+            return $0.id > $1.id
+        }
         let injuries = injuryLog.filter { $0.playerID == playerID }.sorted { $0.date > $1.date }
 
-        return PlayerProfile(player: player, totals: totals, gameLog: gameLog, injuries: injuries)
+        return PlayerProfile(
+            player: player,
+            totals: totals,
+            gameLog: gameLog,
+            postseasonTotals: PlayerSeasonTotals(lines: postseasonPlayedEntries.compactMap(\.line)),
+            postseasonGameLog: postseasonGameLog,
+            injuries: injuries
+        )
     }
 }

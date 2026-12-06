@@ -8,6 +8,14 @@ struct NextGameCard: View {
     let opponent: Team
 
     var body: some View {
+        if let postseasonGame = season.postseasonGame(for: fixture.id) {
+            postseasonCard(postseasonGame)
+        } else {
+            regularSeasonCard
+        }
+    }
+
+    private var regularSeasonCard: some View {
         VStack(spacing: 12) {
             HStack {
                 Text("NEXT GAME / 下一场")
@@ -38,6 +46,71 @@ struct NextGameCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 19))
         .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.accentBorder) }
+    }
+
+    private func postseasonCard(_ game: PostseasonGame) -> some View {
+        let series = game.seriesID.flatMap { id in season.allPostseasonSeries().first { $0.id == id } }
+        let host = fixture.homeID == team.id ? team : opponent
+        let teamSeed = season.postseason?.playoffSeed(of: team.id)
+            ?? season.postseason?.initialSeed(of: team.id)
+        let opponentSeed = season.postseason?.playoffSeed(of: opponent.id)
+            ?? season.postseason?.initialSeed(of: opponent.id)
+        let score = series?.score ?? "附加赛"
+        return VStack(spacing: 10) {
+            HStack {
+                Text("NEXT GAME / \(game.label)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.4)
+                    .foregroundStyle(Theme.mint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer()
+                Badge(title: fixture.homeID == team.id ? "主场" : "客场")
+            }
+            HStack(spacing: 8) {
+                postseasonTeamTile(team, seed: teamSeed, wins: series?.wins(for: team.id) ?? 0)
+                VStack(spacing: 3) {
+                    Text(score)
+                        .font(.system(size: 22, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.ink)
+                    Text(series?.status ?? "附加赛")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                postseasonTeamTile(opponent, seed: opponentSeed, wins: series?.wins(for: opponent.id) ?? 0,
+                                   warm: true)
+            }
+            Text("\(fixtureDate(fixture.date)) · 19:30　/　\(host.city) · \(series?.status ?? game.label)")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(13)
+        .background {
+            ZStack {
+                LinearGradient(colors: [Theme.green, Theme.panel], startPoint: .topLeading, endPoint: .bottomTrailing)
+                CourtBackdrop()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 19))
+        .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.accentBorder) }
+    }
+
+    private func postseasonTeamTile(_ rowTeam: Team, seed: Int?, wins: Int, warm: Bool = false) -> some View {
+        VStack(spacing: 4) {
+            TeamMark(team: rowTeam, warm: warm)
+            Text(rowTeam.name)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text("\(seed.map { "\($0) 号种子" } ?? "附加赛") · \(wins) 胜")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
