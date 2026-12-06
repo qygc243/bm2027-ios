@@ -114,7 +114,7 @@ final class LeagueTests: XCTestCase {
         XCTAssertTrue(next.injuryLog.isEmpty)
         XCTAssertEqual(next.injuriesEnabled, previous.injuriesEnabled)
         XCTAssertEqual(next.staminaEnabled, previous.staminaEnabled)
-        XCTAssertEqual(next.rotation(next.userTeamID), previous.rotation(previous.userTeamID))
+        XCTAssertTrue(next.validRotation(next.rotation(next.userTeamID), for: next.userTeamID))
         XCTAssertEqual(next.calendar, deterministicLeague.season.calendar)
         XCTAssertEqual(next.salaryIndex, deterministicLeague.season.salaryIndex)
         XCTAssertEqual(next.salaryCap, SalaryRules.scaled(SalaryRules.baseCap, index: next.salaryIndex))
@@ -126,14 +126,14 @@ final class LeagueTests: XCTestCase {
             XCTAssertEqual(player.teamID, oldPlayer.teamID)
             XCTAssertEqual(player.age, oldPlayer.age + 1)
             XCTAssertEqual(player.yearsLeague, oldPlayer.yearsLeague + 1)
-            XCTAssertEqual(player.contractYears, max(0, oldPlayer.contractYears - 1))
+            XCTAssertEqual(player.contractYears, oldPlayer.pendingContract?.years ?? max(0, oldPlayer.contractYears - 1))
             XCTAssertEqual(player.energy, 99)
             XCTAssertEqual(player.injuryState, oldPlayer.injuryState)
         }
         for oldCoach in previous.coaches {
             let coach = try XCTUnwrap(next.coaches.first { $0.id == oldCoach.id })
             XCTAssertEqual(coach.age, oldCoach.age + 1)
-            XCTAssertEqual(coach.contractYears, max(0, oldCoach.contractYears - 1))
+            XCTAssertEqual(coach.contractYears, oldCoach.pendingContract?.years ?? max(0, oldCoach.contractYears - 1))
         }
         XCTAssertEqual(next.records.count, 30)
         XCTAssertTrue(next.records.values.allSatisfy {

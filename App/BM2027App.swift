@@ -72,6 +72,21 @@ struct PlayerEditorRequest: Identifiable {
     var id: Int { playerID }
 }
 
+struct RenewalGateEntry: Identifiable, Equatable {
+    let asset: RenewalAsset
+    let name: String
+    let status: String
+
+    var id: String { asset.id }
+}
+
+struct RenewalGateState: Identifiable, Equatable {
+    let targetDay: Int
+    let entries: [RenewalGateEntry]
+
+    var id: Int { targetDay }
+}
+
 @MainActor
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
@@ -85,10 +100,13 @@ final class GameController: ObservableObject {
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
+    @Published var showRenewals = false
+    @Published var renewalGate: RenewalGateState?
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
     @Published var summary: AdvanceSummary?
     private var pendingRotation: [RotationSlot]?
+    private var gatedAdvance: (targetDay: Int, label: String)?
 
     private let store = GameStore(url: URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
@@ -107,6 +125,54 @@ final class GameController: ObservableObject {
         await perform("正在保存赛季总结状态…") {
             season = try await store.dismissSeasonSummaryPrompt()
         }
+    }
+
+    func prepareRenewals() async {
+        await perform("正在读取续约名单…") {
+            season = try await store.prepareRenewals()
+        }
+    }
+
+    func submitRenewal(_ asset: RenewalAsset, years: Int, step: Int) async -> RenewalOfferOutcome? {
+        guard !busy else { return nil }
+        status = "正在提交续约报价…"
+        busy = true
+        defer { busy = false }
+        do {
+            let response = try await store.submitRenewal(asset, years: years, step: step)
+            season = response.season
+            return response.outcome
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func acceptRenewalCounter(_ asset: RenewalAsset) async -> RenewalOfferOutcome? {
+        guard !busy else { return nil }
+        status = "正在接受还价…"
+        busy = true
+        defer { busy = false }
+        do {
+            let response = try await store.acceptRenewalCounter(asset)
+            season = response.season
+            return response.outcome
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func dismissRenewalGate() {
+        renewalGate = nil
+        gatedAdvance = nil
+    }
+
+    func continueRenewalAdvance() async {
+        guard let pending = gatedAdvance else { return }
+        renewalGate = nil
+        gatedAdvance = nil
+        await performAdvance(through: pending.targetDay, label: pending.label)
     }
 
     func openPostseasonBracket() {
@@ -175,9 +241,44 @@ final class GameController: ObservableObject {
 
     func advance(through targetDay: Int, label: String) async {
         guard !busy, let startingSeason = season,
-              startingSeason.day < startingSeason.leagueCalendar.renewalsDay else { return }
+              startingSeason.day < startingSeason.leagueCalendar.freeAgencyDay else { return }
+        let target = min(
+            startingSeason.leagueCalendar.freeAgencyDay - 1,
+            max(startingSeason.day, targetDay)
+        )
+        if startingSeason.requiresRenewalGate(whenAdvancingTo: target) {
+            let outstanding = startingSeason.outstandingUserRenewalAssets
+            gatedAdvance = (target, label)
+            renewalGate = RenewalGateState(
+                targetDay: target,
+                entries: outstanding.map { asset in
+                    let status = startingSeason.negotiation(for: asset)
+                    let label: String
+                    switch status?.status {
+                    case .negotiating: label = "谈判中"
+                    case .broken: label = "谈崩"
+                    default: label = "未开始"
+                    }
+                    let name: String
+                    switch asset.kind {
+                    case .player:
+                        name = startingSeason.players.first(where: { $0.id == asset.assetID })?.name ?? "球员"
+                    case .coach:
+                        name = startingSeason.coaches.first(where: { $0.id == asset.assetID })?.name ?? "主教练"
+                    }
+                    return RenewalGateEntry(asset: asset, name: name, status: label)
+                }
+            )
+            return
+        }
+        await performAdvance(through: target, label: label)
+    }
+
+    private func performAdvance(through targetDay: Int, label: String) async {
+        guard !busy, let startingSeason = season,
+              startingSeason.day < startingSeason.leagueCalendar.freeAgencyDay else { return }
         let startDay = startingSeason.day
-        let target = min(startingSeason.leagueCalendar.renewalsDay - 1, max(startDay, targetDay))
+        let target = min(startingSeason.leagueCalendar.freeAgencyDay - 1, max(startDay, targetDay))
         let total = target - startDay + 1
         let rankBefore = startingSeason.conferenceRank(of: startingSeason.userTeamID)
         let stopOnInjury = UserDefaults.standard.object(forKey: "stopOnUserInjury") as? Bool ?? true
@@ -379,6 +480,12 @@ struct Dashboard: View {
                                 .environmentObject(assets)
                         }
                     }
+                    .fullScreenCover(isPresented: $game.showRenewals) {
+                        RenewalDesk(team: team)
+                            .environmentObject(game)
+                            .environmentObject(themeStore)
+                            .environmentObject(assets)
+                    }
                     .onAppear { presentDebugPlayerIfRequested(in: season) }
                     .overlay {
                         if let progress = game.progress {
@@ -494,12 +601,20 @@ struct Dashboard: View {
             updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
-        .alert(shouldShowSummaryAlert ? seasonSummaryAlertTitle : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室"), isPresented: Binding(
-            get: { shouldShowSummaryAlert || game.message != nil || game.incompleteLineupAlert },
+        .alert(
+            shouldShowSummaryAlert
+                ? seasonSummaryAlertTitle
+                : (game.renewalGate != nil
+                    ? "续约截止 · 自由市场"
+                    : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室")),
+            isPresented: Binding(
+            get: { shouldShowSummaryAlert || game.renewalGate != nil || game.message != nil || game.incompleteLineupAlert },
             set: {
                 if !$0 {
                     if shouldShowSummaryAlert {
                         didDismissSummaryAlert = true
+                    } else if game.renewalGate != nil {
+                        game.dismissRenewalGate()
                     } else {
                         game.message = nil
                         game.incompleteLineupAlert = false
@@ -512,6 +627,13 @@ struct Dashboard: View {
                 Button("查看总结") {
                     dismissSeasonSummaryAlert()
                     showSummaryFromAlert = true
+                }
+            } else if game.renewalGate != nil {
+                Button("取消", role: .cancel) { game.dismissRenewalGate() }
+                Button("继续推进") { Task { await game.continueRenewalAdvance() } }
+                Button("前往续约") {
+                    game.dismissRenewalGate()
+                    game.showRenewals = true
                 }
             } else if game.incompleteLineupAlert {
                 Button("自动排阵") { Task { await game.autoRotation() } }
@@ -527,9 +649,12 @@ struct Dashboard: View {
         } message: {
             Text(shouldShowSummaryAlert
                  ? "本赛季奖项、总决赛和球队数据已保存。"
-                 : (game.incompleteLineupAlert
+                 : (game.renewalGate.map { gate in
+                    "仍有到期资产未续约；继续推进至自由市场将按规则释放：\n"
+                        + gate.entries.map { "\($0.name) · \($0.status)" }.joined(separator: "\n")
+                 } ?? (game.incompleteLineupAlert
                     ? "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
-                    : game.message ?? ""))
+                    : game.message ?? "")))
         }
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {
@@ -585,7 +710,7 @@ struct Dashboard: View {
                 case .team: TeamDesk(season: season, team: team, game: game)
                 case .league: LeagueDesk(season: season, team: team, archives: game.archives, game: game)
                 case .trade: TradeDesk(season: season, team: team, game: game)
-                case .more: MoreDesk(team: team, teams: season.teams, season: season, archives: game.archives)
+                case .more: MoreDesk(team: team, teams: season.teams, season: season, archives: game.archives, game: game)
                 }
             }
             .padding(.horizontal, 16)

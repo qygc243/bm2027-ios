@@ -118,6 +118,39 @@ public actor GameStore {
         return season
     }
 
+    public func prepareRenewals() throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.prepareRenewals()
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func submitRenewal(
+        _ asset: RenewalAsset,
+        years: Int,
+        step: Int
+    ) throws -> (season: Season, outcome: RenewalOfferOutcome) {
+        var league = try loadLeague()
+        var season = league.season
+        let outcome = season.submitRenewal(asset, years: years, step: step)
+        league.season = season
+        try persist(league)
+        return (season, outcome)
+    }
+
+    public func acceptRenewalCounter(
+        _ asset: RenewalAsset
+    ) throws -> (season: Season, outcome: RenewalOfferOutcome) {
+        var league = try loadLeague()
+        var season = league.season
+        let outcome = season.acceptRenewalCounter(asset)
+        league.season = season
+        try persist(league)
+        return (season, outcome)
+    }
+
     private func persist(_ league: League) throws {
         let data = try JSONEncoder().encode(Save(version: 5, league: league))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

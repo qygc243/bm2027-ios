@@ -17,6 +17,7 @@ struct MoreDesk: View {
     let teams: [Team]
     let season: Season
     let archives: [SeasonArchive]
+    @ObservedObject var game: GameController
 
     private let seasonItems = [
         MoreItem(title: "伤病中心", icon: "cross.case.fill", milestone: "M2"),
@@ -107,6 +108,13 @@ struct MoreDesk: View {
                 SeasonSummaryDesk(season: season, archives: archives, team: team)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "续约" {
+            Button {
+                game.showRenewals = true
             } label: {
                 rowContent(item)
             }

@@ -84,12 +84,13 @@ public struct Player: Codable, Identifiable, Sendable {
     public internal(set) var injuryState: Int
     public internal(set) var energy: Int = 99
     public internal(set) var honors: PlayerHonors
+    public internal(set) var pendingContract: PendingContract? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
         case passing, rebounding, perimeter, interior, outsideTendency, potential, midRange = "freeThrow", physique
         case block, steal, insideTendency, midRangeTendency = "freeThrowTendency", offense, defense, yearsLeague, draft
-        case height, weight, nationality, injuryState, energy, honors, loyalty
+        case height, weight, nationality, injuryState, energy, honors, loyalty, pendingContract
     }
 
     public static func defaultLoyalty(id: Int) -> Int { 2 + id % 3 }
@@ -131,6 +132,7 @@ extension Player {
         injuryState = try container.decode(Int.self, forKey: .injuryState)
         energy = min(100, max(0, try container.decodeIfPresent(Int.self, forKey: .energy) ?? 99))
         honors = try container.decode(PlayerHonors.self, forKey: .honors)
+        pendingContract = try container.decodeIfPresent(PendingContract.self, forKey: .pendingContract)
     }
 }
 
@@ -177,10 +179,11 @@ public struct Coach: Codable, Identifiable, Sendable {
     public let id: Int
     public let name: String
     public let englishName: String
-    public let teamID: Int
+    public internal(set) var teamID: Int
     public internal(set) var age: Int
     public internal(set) var contractYears: Int
-    public let salary: Int
+    public internal(set) var salary: Int
+    public internal(set) var pendingContract: PendingContract? = nil
     public let techLevel: Int
     public let techDev: Int
     public let shotInsideBase: Int

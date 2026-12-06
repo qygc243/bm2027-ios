@@ -124,6 +124,13 @@ public extension Season {
                 kind: .injury(injury)
             )
         })
+        if let renewalNews {
+            items.append(NewsItem(
+                id: "renewals-\(leagueCalendar.startYear)",
+                date: leagueCalendar.date(of: leagueCalendar.renewalsDay),
+                kind: .story(renewalNews)
+            ))
+        }
         for series in allPostseasonSeries() where series.isComplete
             && (series.series.higherSeedTeamID == userTeamID || series.series.lowerSeedTeamID == userTeamID) {
             guard let winnerID = series.winnerID,
