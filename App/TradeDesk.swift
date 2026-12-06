@@ -125,10 +125,10 @@ struct TradeDesk: View {
                 } label: {
                     Text(item.rawValue)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(selected ? Theme.background : Theme.muted)
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 34)
                         .background(selected ? Theme.mint : Theme.panel, in: Capsule())
-                        .overlay { Capsule().strokeBorder(selected ? Theme.mint : Theme.line) }
+                        .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                 }
                 .buttonStyle(.plain)
             }
@@ -192,7 +192,7 @@ struct TradeDesk: View {
             checkRow("我方净薪资变化", evaluation == nil ? "—" : (difference > 0 ? "+" : "") + money(difference))
             Divider().background(Theme.line)
             checkRow("游戏内交易限制", evaluation.map { $0.salaryMatches ? "✓  通过" : "未通过" } ?? "待选筹码",
-                     color: evaluation.map { $0.salaryMatches ? Theme.mint : Theme.gold } ?? Theme.muted)
+                     color: evaluation.map { $0.salaryMatches ? Theme.win : Theme.gold } ?? Theme.muted)
         }
         .padding(.horizontal, 11).padding(.vertical, 4).deskCard()
     }

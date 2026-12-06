@@ -50,7 +50,7 @@ struct NewsItemRow: View {
             Spacer(minLength: 4)
             Text(result.winnerID == team.id ? "胜" : "负")
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(result.winnerID == team.id ? Theme.mint : Theme.loss)
+                .foregroundStyle(result.winnerID == team.id ? Theme.win : Theme.loss)
         }
         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .contentShape(Rectangle())

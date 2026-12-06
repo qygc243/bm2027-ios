@@ -57,11 +57,11 @@ struct TeamDesk: View {
                     } label: {
                         Text(section.rawValue)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(selected ? Theme.background : Theme.ink)
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.ink)
                             .padding(.horizontal, 14)
                             .frame(minHeight: 34)
                             .background(selected ? Theme.mint : Theme.panel, in: Capsule())
-                            .overlay { Capsule().strokeBorder(selected ? Theme.mint : Theme.line) }
+                            .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                     }
                     .buttonStyle(.plain)
                 }
@@ -119,7 +119,7 @@ private struct TeamOverview: View {
                 Spacer()
                 if !recent.isEmpty {
                     let wins = recent.filter { $0.winnerID == team.id }.count
-                    Badge(title: "\(wins) 胜 \(recent.count - wins) 负")
+                    Badge(title: "\(wins) 胜 \(recent.count - wins) 负", tone: .win)
                 }
             }
             if recent.isEmpty {
@@ -148,7 +148,7 @@ private struct TeamOverview: View {
         let opponentBox = result.home.teamID == team.id ? result.away : result.home
         let opponent = season.team(result.fixture.opponent(of: team.id))
         let resultLabel = won ? "胜" : "负"
-        let resultColor = won ? Theme.mint : Theme.loss
+        let resultColor = won ? Theme.win : Theme.loss
 
         return Button {
             game.selectedResult = result
@@ -241,8 +241,8 @@ private struct TeamOverview: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
-                Badge(title: injured.isEmpty ? "全员健康" : "\(injured.count) 人伤停",
-                      warm: !injured.isEmpty)
+                    Badge(title: injured.isEmpty ? "全员健康" : "\(injured.count) 人伤停",
+                          warm: !injured.isEmpty, tone: injured.isEmpty ? .win : nil)
             }
             ForEach(Array(injured.prefix(3))) { player in
                 HStack(spacing: 6) {

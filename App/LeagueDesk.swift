@@ -125,11 +125,11 @@ struct LeagueDesk: View {
                 .font(.system(size: compact ? 10 : 11, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .foregroundStyle(selected ? Theme.background : Theme.muted)
+                .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
                 .frame(maxWidth: .infinity, minHeight: compact ? 31 : 34)
                 .padding(.horizontal, compact ? 2 : 5)
                 .background(selected ? Theme.mint : Theme.panel, in: Capsule())
-                .overlay { Capsule().strokeBorder(selected ? Theme.mint : Theme.line) }
+                .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
         }
         .buttonStyle(.plain)
     }

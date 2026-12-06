@@ -1,19 +1,135 @@
 import BMCore
 import SwiftUI
+import UIKit
 
 enum Theme {
-    static let background = Color(red: 16/255, green: 21/255, blue: 23/255)
-    static let panel = Color(red: 26/255, green: 33/255, blue: 36/255)
-    static let tab = Color(red: 23/255, green: 30/255, blue: 33/255)
-    static let line = Color(red: 42/255, green: 52/255, blue: 56/255)
-    static let ink = Color(red: 241/255, green: 245/255, blue: 242/255)
-    static let muted = Color(red: 154/255, green: 168/255, blue: 170/255)
-    static let mint = Color(red: 173/255, green: 244/255, blue: 195/255)
-    static let gold = Color(red: 237/255, green: 194/255, blue: 133/255)
-    static let loss = Color(red: 240/255, green: 120/255, blue: 110/255)
-    static let active = Color(red: 42/255, green: 68/255, blue: 56/255)
-    static let warm = Color(red: 60/255, green: 53/255, blue: 42/255)
-    static let green = Color(red: 34/255, green: 61/255, blue: 51/255)
+    private enum Token: Sendable {
+        case background, panel, tab, line, ink, muted, mint, win, loss, lossBackground
+        case gold, active, soft, accentBorder, warm, warmBorder, green, sub, chip, dim2, grab, bar, onAccent
+    }
+
+    private struct RGB {
+        let red: Double
+        let green: Double
+        let blue: Double
+    }
+
+    static var background: Color { color(.background) }
+    static var panel: Color { color(.panel) }
+    static var tab: Color { color(.tab) }
+    static var line: Color { color(.line) }
+    static var ink: Color { color(.ink) }
+    static var muted: Color { color(.muted) }
+    static var mint: Color { color(.mint) }
+    static var win: Color { color(.win) }
+    static var loss: Color { color(.loss) }
+    static var lossBackground: Color { color(.lossBackground) }
+    static var gold: Color { color(.gold) }
+    static var active: Color { color(.active) }
+    static var soft: Color { color(.soft) }
+    static var accentBorder: Color { color(.accentBorder) }
+    static var warm: Color { color(.warm) }
+    static var warmBorder: Color { color(.warmBorder) }
+    static var green: Color { color(.green) }
+    static var sub: Color { color(.sub) }
+    static var chip: Color { color(.chip) }
+    static var dim2: Color { color(.dim2) }
+    static var grab: Color { color(.grab) }
+    static var bar: Color { color(.bar) }
+    static var onAccent: Color { color(.onAccent) }
+
+    static func sideColors(left: Team, right: Team, userTeamID: Int) -> (Color, Color) {
+        (
+            sideColor(team: left, other: right, userTeamID: userTeamID, isRight: false),
+            sideColor(team: right, other: left, userTeamID: userTeamID, isRight: true)
+        )
+    }
+
+    private static func sideColor(team: Team, other: Team, userTeamID: Int, isRight: Bool) -> Color {
+        Color(uiColor: UIColor { traits in
+            let preferences = ThemeStore.paletteSettings()
+            let useTeamColor = preferences.useTeamColor
+            guard useTeamColor else { return resolve(.mint, traits: traits) }
+
+            let mode: TeamColorMode = traits.userInterfaceStyle == .dark ? .dark : .light
+            let leftIsUser = isRight ? other.id == userTeamID : team.id == userTeamID
+            let rightIsUser = isRight ? team.id == userTeamID : other.id == userTeamID
+            let neitherIsUser = !leftIsUser && !rightIsUser
+            let isClose = TeamColors.areTooClose(team.code, other.code, mode: mode)
+            if isClose && team.id != userTeamID && (other.id == userTeamID || (neitherIsUser && isRight)) {
+                return resolve(.ink, traits: traits)
+            }
+
+            return uiColor(TeamColors.adjusted(for: team.code, mode: mode))
+        })
+    }
+
+    private static func color(_ token: Token) -> Color {
+        Color(uiColor: UIColor { traits in resolve(token, traits: traits) })
+    }
+
+    private static func resolve(_ token: Token, traits: UITraitCollection) -> UIColor {
+        let dark = traits.userInterfaceStyle == .dark
+        let mode: TeamColorMode = dark ? .dark : .light
+        let preferences = ThemeStore.paletteSettings()
+        let teamCode = preferences.useTeamColor ? preferences.teamCode : "MINT"
+        let teamColor = TeamColors.adjusted(for: teamCode, mode: mode)
+        let accent = RGB(red: teamColor.red, green: teamColor.green, blue: teamColor.blue)
+
+        let background = rgb(dark ? "101517" : "E8ECEA")
+        let panel = rgb(dark ? "1A2124" : "F7F9F8")
+        let value: RGB
+        switch token {
+        case .background: value = background
+        case .panel: value = panel
+        case .tab: value = rgb(dark ? "171E21" : "F1F4F3")
+        case .line: value = rgb(dark ? "2A3438" : "D3DAD8")
+        case .ink: value = rgb(dark ? "F1F5F2" : "151B1D")
+        case .muted: value = rgb(dark ? "9AA8AA" : "5A676A")
+        case .mint: value = accent
+        case .win: value = rgb(dark ? "ADF4C3" : "16834A")
+        case .loss: value = rgb(dark ? "F0786E" : "C9372C")
+        case .lossBackground: value = rgb(dark ? "3D2624" : "FBE3E0")
+        case .gold: value = rgb(dark ? "EDC285" : "9A6512")
+        case .active: value = mix(accent, panel, dark ? 0.20 : 0.12)
+        case .soft: value = mix(accent, panel, dark ? 0.30 : 0.22)
+        case .accentBorder: value = mix(accent, panel, 0.40)
+        case .warm: value = rgb(dark ? "3C352A" : "F6EBD9")
+        case .warmBorder: value = rgb(dark ? "5A4D38" : "E3CFAE")
+        case .green: value = mix(accent, panel, dark ? 0.16 : 0.08)
+        case .sub: value = rgb(dark ? "141A1C" : "EEF2F0")
+        case .chip: value = rgb(dark ? "232C2F" : "E1E6E4")
+        case .dim2: value = rgb(dark ? "C8D2D3" : "3A4447")
+        case .grab: value = rgb(dark ? "3A4549" : "C9D0CE")
+        case .bar: value = rgb(dark ? "5B6B70" : "B8C2C4")
+        case .onAccent: value = dark ? background : RGB(red: 1, green: 1, blue: 1)
+        }
+        return uiColor(value)
+    }
+
+    private static func rgb(_ hex: String) -> RGB {
+        RGB(
+            red: Double(Int(hex.prefix(2), radix: 16) ?? 0) / 255,
+            green: Double(Int(hex.dropFirst(2).prefix(2), radix: 16) ?? 0) / 255,
+            blue: Double(Int(hex.dropFirst(4).prefix(2), radix: 16) ?? 0) / 255
+        )
+    }
+
+    private static func mix(_ first: RGB, _ second: RGB, _ amount: Double) -> RGB {
+        RGB(
+            red: first.red * amount + second.red * (1 - amount),
+            green: first.green * amount + second.green * (1 - amount),
+            blue: first.blue * amount + second.blue * (1 - amount)
+        )
+    }
+
+    private static func uiColor(_ color: TeamColorRGB) -> UIColor {
+        UIColor(red: CGFloat(color.red), green: CGFloat(color.green), blue: CGFloat(color.blue), alpha: 1)
+    }
+
+    private static func uiColor(_ color: RGB) -> UIColor {
+        UIColor(red: CGFloat(color.red), green: CGFloat(color.green), blue: CGFloat(color.blue), alpha: 1)
+    }
 }
 
 extension View {
@@ -84,12 +200,34 @@ struct SectionBar: View {
 struct Badge: View {
     let title: String
     var warm = false
+    var tone: Tone? = nil
+
+    enum Tone {
+        case win
+        case loss
+    }
 
     var body: some View {
         Text(title).font(.system(size: 10, weight: .bold))
-            .foregroundStyle(warm ? Theme.gold : Theme.mint)
+            .foregroundStyle(warm ? Theme.gold : toneColor)
             .padding(.horizontal, 7).padding(.vertical, 5)
-            .background(warm ? Theme.warm : Theme.active, in: RoundedRectangle(cornerRadius: 7))
+            .background(warm ? Theme.warm : toneBackground, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private var toneColor: Color {
+        switch tone {
+        case .win: return Theme.win
+        case .loss: return Theme.loss
+        case nil: return Theme.mint
+        }
+    }
+
+    private var toneBackground: Color {
+        switch tone {
+        case .win: return Theme.win.opacity(0.14)
+        case .loss: return Theme.lossBackground
+        case nil: return Theme.active
+        }
     }
 }
 
@@ -113,7 +251,7 @@ struct DeskButton: View {
                 .font(.system(size: 13, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(primary ? Theme.background : Theme.ink)
+                .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
                 .background(primary ? Theme.mint : Theme.panel, in: RoundedRectangle(cornerRadius: 13))
                 .overlay {
                     if !primary { RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.line) }
@@ -145,7 +283,7 @@ struct TeamMark: View {
                     RoundedRectangle(cornerRadius: size * 0.3)
                         .fill(warm ? Theme.warm : Theme.active)
                     RoundedRectangle(cornerRadius: size * 0.3)
-                        .strokeBorder((warm ? Theme.gold : Theme.mint).opacity(0.23))
+                        .strokeBorder(warm ? Theme.warmBorder : Theme.accentBorder)
                     if let image = assets.teamLogo(team.id) {
                         Image(uiImage: image)
                             .resizable()

@@ -1,3 +1,4 @@
+import BMCore
 import SwiftUI
 
 private struct MoreItem: Identifiable {
@@ -10,6 +11,11 @@ private struct MoreItem: Identifiable {
 
 @MainActor
 struct MoreDesk: View {
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    let team: Team
+    let teams: [Team]
+
     private let seasonItems = [
         MoreItem(title: "伤病中心", icon: "cross.case.fill", milestone: "M2"),
         MoreItem(title: "赛季总结", icon: "star.fill", milestone: "M3"),
@@ -25,6 +31,7 @@ struct MoreDesk: View {
         MoreItem(title: "名人堂 · 历史", icon: "crown.fill", milestone: "M6"),
         MoreItem(title: "联盟编辑", icon: "slider.horizontal.3", milestone: "M6"),
         MoreItem(title: "素材包导入", icon: "square.stack.3d.up.fill", milestone: "M2"),
+        MoreItem(title: "外观", icon: "paintpalette.fill", milestone: "M2"),
         MoreItem(title: "设置：伤病 / 体能开关、存档", icon: "flag.fill", milestone: "M2")
     ]
 
@@ -41,6 +48,7 @@ struct MoreDesk: View {
             group("休赛期（到时间才开放）", items: offseasonItems)
             group("联盟与存档", items: archiveItems)
         }
+        .accessibilityIdentifier("more-\(themeStore.revision)")
     }
 
     private func group(_ title: String, items: [MoreItem]) -> some View {
@@ -65,7 +73,16 @@ struct MoreDesk: View {
 
     @ViewBuilder
     private func row(_ item: MoreItem) -> some View {
-        if item.title == "素材包导入" {
+        if item.title == "外观" {
+            NavigationLink {
+                AppearanceDesk(team: team, teams: teams)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "素材包导入" {
             NavigationLink {
                 AssetPackView()
                     .navigationBarTitleDisplayMode(.inline)

@@ -161,7 +161,7 @@ struct MonthGrid: View {
                 legendOutline(color: Theme.ink, title: "今天")
                 legendItem(color: Theme.mint, title: "模拟到")
             } else {
-                Text("绿色比分 胜").foregroundStyle(Theme.mint)
+                Text("绿色比分 胜").foregroundStyle(Theme.win)
                 Text("红色比分 负").foregroundStyle(Theme.loss)
             }
         }
@@ -269,7 +269,7 @@ struct MonthGrid: View {
         HStack(spacing: 2) {
             Text("\(dateNumber)")
                 .font(.system(size: 10, weight: isTarget ? .bold : .regular))
-                .foregroundStyle(isTarget ? Theme.background : Theme.muted)
+                .foregroundStyle(isTarget ? Theme.onAccent : Theme.muted)
             Spacer(minLength: 0)
             if fixture != nil {
                 Text(isHome ? "主" : "客")
@@ -288,13 +288,13 @@ struct MonthGrid: View {
         if isTarget {
             Text("目标")
                 .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(Theme.background)
+                .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity)
         } else if let score {
             Text(score)
                 .font(.system(size: 9, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(isWin ? Theme.mint : Theme.loss)
+                .foregroundStyle(isWin ? Theme.win : Theme.loss)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
@@ -313,24 +313,24 @@ struct MonthGrid: View {
     private func cellFill(isTarget: Bool, isInTargetRange: Bool, isBreak: Bool) -> Color {
         if isTarget { return Theme.mint }
         if isInTargetRange {
-            return Color(red: 30/255, green: 46/255, blue: 40/255)
+            return Theme.green
         }
         if isBreak {
-            return Color(red: 38/255, green: 34/255, blue: 25/255)
+            return Theme.warm
         }
         return Theme.panel
     }
 
     private func cellBorder(isToday: Bool, isSelected: Bool, isDeadline: Bool, isInTargetRange: Bool) -> Color {
-        if isToday { return .white }
-        if isSelected { return Theme.mint }
+        if isToday { return Theme.ink }
+        if isSelected { return Theme.accentBorder }
         if isDeadline { return Theme.gold.opacity(0.75) }
-        if isInTargetRange { return Color(red: 47/255, green: 84/255, blue: 68/255) }
+        if isInTargetRange { return Theme.accentBorder }
         return Theme.line
     }
 
     private func cellTitleColor(isTarget: Bool, isBreak: Bool, hasFixture: Bool, event: String?) -> Color {
-        if isTarget { return Theme.background }
+        if isTarget { return Theme.onAccent }
         if !hasFixture && (isBreak || event == "交易截止") { return Theme.gold }
         return hasFixture ? Theme.ink : Theme.muted.opacity(0.75)
     }
@@ -475,7 +475,7 @@ struct AdvancePickerSheet: View {
             } label: {
                 Text("开始模拟")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Theme.background)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(Theme.mint, in: RoundedRectangle(cornerRadius: 13))
             }
@@ -486,7 +486,7 @@ struct AdvancePickerSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 11)
         .padding(.bottom, 10)
-        .background(Color(red: 20/255, green: 26/255, blue: 28/255))
+        .background(Theme.sub)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
     }
 
@@ -624,6 +624,8 @@ struct SeasonCalendarSheet: View {
             Text(score)
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
+                .foregroundStyle(result.map { $0.winnerID == season.userTeamID ? Theme.win : Theme.loss }
+                    ?? (isUserGame ? Theme.mint : Theme.ink))
                 .frame(width: 82)
             Text(away).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -709,7 +711,7 @@ struct AdvanceSummarySheet: View {
                         let improved = summary.rankAfter < summary.rankBefore
                         Text("\(improved ? "↑" : "↓")\(abs(summary.rankBefore - summary.rankAfter))")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(improved ? Theme.mint : Theme.loss)
+                            .foregroundStyle(improved ? Theme.win : Theme.loss)
                     }
                 }
             }
@@ -742,7 +744,7 @@ struct AdvanceSummarySheet: View {
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(Theme.gold)
                         } else {
-                            Badge(title: "已复出", warm: false)
+                            Badge(title: "已复出", tone: .win)
                         }
                     }
                     .frame(minHeight: 52)
@@ -796,7 +798,7 @@ struct AdvanceSummarySheet: View {
             Text("\(userScore) : \(opponentScore) \(isWin ? "胜" : "负") ›")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(isWin ? Theme.mint : Theme.loss)
+                .foregroundStyle(isWin ? Theme.win : Theme.loss)
         }
         .frame(minHeight: 52)
     }
@@ -809,7 +811,7 @@ struct AdvanceSummarySheet: View {
             Text(value)
                 .font(.system(size: 20, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(Theme.win)
         }
         .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
         .padding(.horizontal, 12)
@@ -834,7 +836,7 @@ struct AdvanceSummarySheet: View {
     private func summaryButton(_ title: String, primary: Bool) -> some View {
         Text(title)
             .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(primary ? Theme.background : Theme.ink)
+            .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
             .frame(maxWidth: .infinity, minHeight: 46)
             .background(primary ? Theme.mint : Theme.panel, in: RoundedRectangle(cornerRadius: 13))
             .overlay {

@@ -194,10 +194,10 @@ struct AssetPackView: View {
                     } label: {
                         Text(String(era.suffix(4)))
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(selected ? Theme.background : Theme.ink)
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.ink)
                             .frame(maxWidth: .infinity, minHeight: 31)
                             .background(selected ? Theme.mint : Theme.panel, in: Capsule())
-                            .overlay { Capsule().strokeBorder(selected ? Theme.mint : Theme.line) }
+                            .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                     }
                     .buttonStyle(.plain)
                 }
@@ -216,13 +216,13 @@ struct AssetPackView: View {
         } label: {
             HStack(spacing: 8) {
                 if assets.isDownloading {
-                    ProgressView().tint(Theme.background)
+                    ProgressView().tint(Theme.onAccent)
                 }
                 Text(primaryTitle)
                     .font(.system(size: 13, weight: .bold))
             }
             .frame(maxWidth: .infinity, minHeight: 46)
-            .foregroundStyle(Theme.background)
+            .foregroundStyle(Theme.onAccent)
             .background(Theme.mint, in: RoundedRectangle(cornerRadius: 13))
         }
         .buttonStyle(.plain)

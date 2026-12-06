@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct BM2027App: App {
     @StateObject private var assetLibrary = AssetLibrary()
+    @StateObject private var themeStore = ThemeStore.shared
 
     var body: some Scene {
         WindowGroup {
@@ -14,7 +15,8 @@ struct BM2027App: App {
                     .toolbar(.hidden, for: .navigationBar)
             }
             .environmentObject(assetLibrary)
-            .preferredColorScheme(.dark)
+            .environmentObject(themeStore)
+            .preferredColorScheme(themeStore.appearance.colorScheme)
             .tint(Theme.mint)
         }
     }
@@ -203,6 +205,7 @@ final class GameController: ObservableObject {
 @MainActor
 struct Dashboard: View {
     @StateObject private var game = GameController()
+    @EnvironmentObject private var themeStore: ThemeStore
 
     var body: some View {
         ZStack {
@@ -215,7 +218,7 @@ struct Dashboard: View {
                         case .team: TeamDesk(season: season, team: team, game: game)
                         case .league: LeagueDesk(season: season, team: team)
                         case .trade: TradeDesk(season: season, team: team, game: game)
-                        case .more: MoreDesk()
+                        case .more: MoreDesk(team: team, teams: season.teams)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -249,7 +252,11 @@ struct Dashboard: View {
                 }
             }
         }
-        .task { await game.load() }
+        .task {
+            await game.load()
+            updateThemeTeam()
+        }
+        .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
         .alert("经理办公室", isPresented: Binding(
             get: { game.message != nil },
             set: { if !$0 { game.message = nil } }
@@ -261,11 +268,13 @@ struct Dashboard: View {
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {
                 AdvanceSummarySheet(summary: summary, season: season, team: team, game: game)
+                    .environmentObject(themeStore)
             }
         }
         .sheet(item: $game.selectedResult) { result in
             if let season = game.season, let team = season.team(season.userTeamID) {
                 ResultSheet(result: result, season: season, team: team)
+                    .environmentObject(themeStore)
             }
         }
     }
@@ -281,7 +290,8 @@ struct Dashboard: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        let revision = themeStore.revision
+        return HStack(spacing: 0) {
             ForEach(Desk.allCases, id: \.self) { item in
                 Button {
                     game.desk = item
@@ -305,6 +315,12 @@ struct Dashboard: View {
         .padding(.vertical, 4)
         .background(Theme.tab)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+        .accessibilityIdentifier("tabbar-\(revision)")
+    }
+
+    private func updateThemeTeam() {
+        guard let season = game.season, let team = season.team(season.userTeamID) else { return }
+        themeStore.setTeamCode(team.code)
     }
 }
 
@@ -364,8 +380,7 @@ private struct AdvanceProgressOverlay: View {
                 .padding(.top, 3)
             }
             .padding(20)
-            .background(Color(red: 20/255, green: 26/255, blue: 28/255),
-                        in: RoundedRectangle(cornerRadius: 22))
+            .background(Theme.sub, in: RoundedRectangle(cornerRadius: 22))
             .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.line) }
             .padding(.horizontal, 24)
         }

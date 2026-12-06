@@ -53,7 +53,8 @@ struct RotationDesk: View {
                     }
                 }
                 Spacer()
-                Badge(title: valid ? "✓  分配完成" : "需合计 240 分钟", warm: !valid)
+                Badge(title: valid ? "✓  分配完成" : "需合计 240 分钟",
+                      warm: !valid, tone: valid ? .win : nil)
             }
             GeometryReader { geometry in
                 HStack(spacing: 3) {

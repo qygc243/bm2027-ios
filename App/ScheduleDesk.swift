@@ -97,7 +97,7 @@ struct ScheduleDesk: View {
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
         .overlay {
             RoundedRectangle(cornerRadius: 13)
-                .strokeBorder(highlighted ? Theme.mint.opacity(0.45) : Theme.line)
+                .strokeBorder(highlighted ? Theme.accentBorder : Theme.line)
         }
     }
 
@@ -129,7 +129,7 @@ struct ScheduleDesk: View {
             .background(LinearGradient(colors: [Theme.green, Theme.panel],
                                        startPoint: .topLeading, endPoint: .bottomTrailing),
                         in: RoundedRectangle(cornerRadius: 19))
-            .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.mint.opacity(0.17)) }
+            .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.accentBorder) }
         }
         .buttonStyle(.plain)
         .disabled(game.busy)
@@ -190,7 +190,7 @@ struct ScheduleDesk: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 19))
-        .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.mint.opacity(0.17)) }
+        .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.accentBorder) }
     }
 
 }
