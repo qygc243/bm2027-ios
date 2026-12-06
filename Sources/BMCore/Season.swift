@@ -81,7 +81,7 @@ public struct SeasonMilestone: Identifiable, Equatable, Sendable {
 
 public struct Season: Codable, Sendable {
     public let teams: [Team]
-    public private(set) var players: [Player]
+    public internal(set) var players: [Player]
     public let coaches: [Coach]
     public let userTeamID: Int
     public let leagueCalendar: LeagueCalendar
@@ -93,6 +93,11 @@ public struct Season: Codable, Sendable {
     public internal(set) var staminaEnabled = true
     public internal(set) var injuryLog: [InjuryRecord] = []
     public internal(set) var postseason: Postseason? = nil
+    public internal(set) var awards: SeasonAwards? = nil
+    public internal(set) var summary: SeasonSummary? = nil
+    public internal(set) var awardsHonorsApplied = false
+    public private(set) var summaryPromptDismissed = false
+    public private(set) var preseasonStrength: [Int: Double]
     public internal(set) var salaryIndex: Double
     public internal(set) var salaryPenalties: [Int: Int]
     private var rotations: [Int: [RotationSlot]]
@@ -118,6 +123,7 @@ public struct Season: Codable, Sendable {
         players = initialPlayers
         coaches = roster.coaches
         self.userTeamID = userTeamID
+        preseasonStrength = AwardCalculations.preseasonStrength(teams: roster.teams, players: initialPlayers)
         leagueCalendar = LeagueCalendar(startYear: startYear)
         calendar = SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
@@ -163,6 +169,7 @@ public struct Season: Codable, Sendable {
         players = nextPlayers
         coaches = nextCoaches
         userTeamID = previous.userTeamID
+        preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
         leagueCalendar = nextLeagueCalendar
         calendar = SeasonSchedule.makeCalendar(
             teams: previous.teams,
@@ -734,6 +741,7 @@ public struct Season: Codable, Sendable {
             )
             self.postseason = postseason
         }
+        finalizeAwardsIfNeeded()
         let simulatedDay = day
         let previousInjuryCount = injuryLog.count
         var dayResults: [GameResult] = []
@@ -775,6 +783,7 @@ public struct Season: Codable, Sendable {
             )
             self.postseason = postseason
         }
+        finalizeAwardsIfNeeded()
         let userInjuries = injuryLog.dropFirst(previousInjuryCount).filter { $0.teamID == userTeamID }
         let report = DayReport(
             day: simulatedDay,
@@ -990,7 +999,8 @@ public struct Season: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
-        case injuriesEnabled, staminaEnabled, injuryLog, postseason, salaryIndex, salaryPenalties, rotations, random
+        case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
+        case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, rotations, random
     }
 
     public init(from decoder: Decoder) throws {
@@ -1008,6 +1018,13 @@ public struct Season: Codable, Sendable {
         staminaEnabled = try container.decodeIfPresent(Bool.self, forKey: .staminaEnabled) ?? true
         injuryLog = try container.decodeIfPresent([InjuryRecord].self, forKey: .injuryLog) ?? []
         postseason = try container.decodeIfPresent(Postseason.self, forKey: .postseason)
+        awards = try container.decodeIfPresent(SeasonAwards.self, forKey: .awards)
+        summary = try container.decodeIfPresent(SeasonSummary.self, forKey: .summary)
+        awardsHonorsApplied = try container.decodeIfPresent(Bool.self, forKey: .awardsHonorsApplied)
+            ?? (awards != nil)
+        summaryPromptDismissed = try container.decodeIfPresent(Bool.self, forKey: .summaryPromptDismissed) ?? false
+        preseasonStrength = try container.decodeIfPresent([Int: Double].self, forKey: .preseasonStrength)
+            ?? AwardCalculations.preseasonStrength(teams: teams, players: players)
         salaryIndex = try container.decodeIfPresent(Double.self, forKey: .salaryIndex) ?? 1.0
         salaryPenalties = try container.decodeIfPresent([Int: Int].self, forKey: .salaryPenalties) ?? [:]
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
@@ -1015,6 +1032,10 @@ public struct Season: Codable, Sendable {
         for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
             rotations[team.id] = Self.autoRotation(for: roster(team.id))
         }
+    }
+
+    public mutating func markSeasonSummaryPromptDismissed() {
+        summaryPromptDismissed = true
     }
 
     public func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {

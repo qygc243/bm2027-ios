@@ -709,7 +709,7 @@ struct PlayerDetailSheet: View {
                         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line) }
                     }
                 }
-                Text("只列出拿过的。开档前的荣誉来自原版数据，以后各赛季的奖项做好后（M3）会自动累加。")
+                Text("只列出拿过的。开档前的荣誉来自原版数据，赛季结束后奖项会自动累加。")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 2)

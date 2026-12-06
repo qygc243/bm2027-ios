@@ -20,6 +20,8 @@ public struct SeasonArchive: Codable, Sendable {
     public let injuryLog: [InjuryRecord]
     public let champion: Int?
     public let playerLines: [SeasonPlayerLine]
+    public let awards: SeasonAwards?
+    public let summary: SeasonSummary?
 
     public init(
         startYear: Int,
@@ -28,7 +30,9 @@ public struct SeasonArchive: Codable, Sendable {
         salaryCap: Int,
         injuryLog: [InjuryRecord],
         champion: Int?,
-        playerLines: [SeasonPlayerLine]
+        playerLines: [SeasonPlayerLine],
+        awards: SeasonAwards? = nil,
+        summary: SeasonSummary? = nil
     ) {
         self.startYear = startYear
         self.userTeamID = userTeamID
@@ -37,6 +41,8 @@ public struct SeasonArchive: Codable, Sendable {
         self.injuryLog = injuryLog
         self.champion = champion
         self.playerLines = playerLines
+        self.awards = awards
+        self.summary = summary
     }
 
     init(season: Season) {
@@ -50,6 +56,8 @@ public struct SeasonArchive: Codable, Sendable {
         salaryCap = season.salaryCap
         injuryLog = season.injuryLog
         champion = season.postseason?.championID
+        awards = season.awards
+        summary = season.summary
         playerLines = season.players.sorted { $0.id < $1.id }.map { player in
             SeasonPlayerLine(
                 playerID: player.id,

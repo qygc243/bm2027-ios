@@ -16,6 +16,7 @@ struct MoreDesk: View {
     let team: Team
     let teams: [Team]
     let season: Season
+    let archives: [SeasonArchive]
 
     private let seasonItems = [
         MoreItem(title: "伤病中心", icon: "cross.case.fill", milestone: "M2"),
@@ -95,6 +96,15 @@ struct MoreDesk: View {
         } else if item.title == "素材包导入" {
             NavigationLink {
                 AssetPackView()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "赛季总结" {
+            NavigationLink {
+                SeasonSummaryDesk(season: season, archives: archives, team: team)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             } label: {

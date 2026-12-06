@@ -1,6 +1,6 @@
 import Foundation
 
-public struct PlayerSeasonTotals: Codable, Sendable {
+public struct PlayerSeasonTotals: Codable, Equatable, Sendable {
     public let games: Int
     public let starts: Int
     public let minutes: Int
