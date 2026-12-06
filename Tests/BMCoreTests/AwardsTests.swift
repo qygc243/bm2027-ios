@@ -71,9 +71,9 @@ final class AwardsTests: XCTestCase {
             let allPlayers = family.flatMap { $0 }
             XCTAssertEqual(Set(allPlayers.map(\.playerID)).count, allPlayers.count)
             for team in family {
-                XCTAssertEqual(team.filter { [.pointGuard, .shootingGuard].contains($0.position) }.count, 2)
-                XCTAssertEqual(team.filter { [.smallForward, .powerForward].contains($0.position) }.count, 2)
-                XCTAssertEqual(team.filter { $0.position == .center }.count, 1)
+                XCTAssertEqual(team.count, AwardSelectionGroup.rosterOrder.count)
+                XCTAssertEqual(team.compactMap(\.selectionGroup), AwardSelectionGroup.rosterOrder)
+                XCTAssertEqual(team.map { selectionGroup(for: $0.position) }, AwardSelectionGroup.rosterOrder)
             }
         }
         XCTAssertEqual(Set(awards.leaders.map(\.category.rawValue)).count, 6)
@@ -174,5 +174,13 @@ final class AwardsTests: XCTestCase {
             honors.defTeam1, honors.defTeam2, honors.defTeam3, honors.dpoy, honors.fmvps, honors.rings,
             honors.mvps, honors.sixmans
         ]
+    }
+
+    private func selectionGroup(for position: Position) -> AwardSelectionGroup {
+        switch position {
+        case .pointGuard, .shootingGuard: return .guardPosition
+        case .smallForward, .powerForward: return .forward
+        case .center: return .center
+        }
     }
 }

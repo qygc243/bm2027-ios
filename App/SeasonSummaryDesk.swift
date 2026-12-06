@@ -85,7 +85,6 @@ struct SeasonSummaryDesk: View {
             }
             .scrollIndicators(.hidden)
         }
-        .navigationTitle("赛季总结")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
     }
@@ -383,9 +382,12 @@ struct SeasonSummaryDesk: View {
     private func lineupRows(_ players: [SeasonAwardPlayer], tier: Int) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(players.enumerated()), id: \.element.playerID) { index, player in
+                let slotGroups = AwardSelectionGroup.rosterOrder
+                let fallbackGroup = slotGroups.indices.contains(index) ? slotGroups[index] : nil
+                let group = player.selectionGroup ?? fallbackGroup
                 PlayerDetailButton(playerID: player.playerID, season: season, team: team) {
                     HStack(spacing: 6) {
-                        Text(tier == 1 ? ["后卫", "前锋", "中锋"][min(index, 2)] : "\(tier)阵")
+                        Text(group?.title ?? "\(tier)阵")
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(Theme.muted)
                             .frame(width: 30, alignment: .leading)

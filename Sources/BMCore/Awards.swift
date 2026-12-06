@@ -147,12 +147,39 @@ public struct AwardRace: Sendable {
     public let coaches: [AwardCoachRaceEntry]
 }
 
+public enum AwardSelectionGroup: String, Codable, CaseIterable, Equatable, Sendable {
+    case guardPosition = "G"
+    case forward = "F"
+    case center = "C"
+
+    public var title: String {
+        switch self {
+        case .guardPosition: return "后卫"
+        case .forward: return "前锋"
+        case .center: return "中锋"
+        }
+    }
+
+    public var positions: [Position] {
+        switch self {
+        case .guardPosition: return [.pointGuard, .shootingGuard]
+        case .forward: return [.smallForward, .powerForward]
+        case .center: return [.center]
+        }
+    }
+
+    public static let rosterOrder: [Self] = [
+        .guardPosition, .guardPosition, .forward, .forward, .center
+    ]
+}
+
 public struct SeasonAwardPlayer: Codable, Equatable, Identifiable, Sendable {
     public let playerID: Int
     public let name: String
     public let teamID: Int
     public let teamName: String
     public let position: Position
+    public internal(set) var selectionGroup: AwardSelectionGroup? = nil
     public let seed: Int?
     public let value: Double
     public let totals: PlayerSeasonTotals
@@ -660,13 +687,15 @@ public extension Season {
         var teams: [[SeasonAwardPlayer]] = []
         for _ in 0..<3 {
             var selected: [SeasonAwardPlayer] = []
-            for positions in [
-                [Position.pointGuard, .shootingGuard],
-                [.smallForward, .powerForward],
-                [.center]
+            for (group, count) in [
+                (AwardSelectionGroup.guardPosition, 2),
+                (.forward, 2),
+                (.center, 1)
             ] {
-                let count = positions.count == 1 ? 1 : 2
-                selected.append(contentsOf: available.filter { positions.contains($0.position) }.prefix(count))
+                for var player in available.filter({ group.positions.contains($0.position) }).prefix(count) {
+                    player.selectionGroup = group
+                    selected.append(player)
+                }
             }
             let selectedIDs = Set(selected.map(\.playerID))
             teams.append(selected)
