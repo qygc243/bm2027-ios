@@ -360,30 +360,31 @@ struct Dashboard: View {
                 let rootTop = geometry.frame(in: .global).minY
                 let fade = min(1, max(0, tabPageScrollOffset / 18))
                 let safeTop = geometry.safeAreaInsets.top
-                let overlayHeight = safeTop + 28
+                let overlayHeight = safeTop + 12
                 let safeTopStop = safeTop / overlayHeight
-                let firstFadeStop = safeTopStop + (1 - safeTopStop) / 3
-                let secondFadeStop = safeTopStop + (1 - safeTopStop) * 2 / 3
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .frame(height: overlayHeight)
-                    .mask {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white, location: 0),
-                                .init(color: .white, location: safeTopStop),
-                                .init(color: .white.opacity(0.7), location: firstFadeStop),
-                                .init(color: .white.opacity(0.3), location: secondFadeStop),
-                                .init(color: .clear, location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .offset(y: -rootTop)
-                    .opacity(fade)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                let gradient = LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(0.85), location: 0),
+                        .init(color: .white.opacity(0.6), location: safeTopStop),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                ZStack {
+                    Rectangle()
+                        .fill(Theme.background)
+                        .mask { gradient }
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .mask { gradient }
+                        .opacity(0.5)
+                }
+                .frame(height: overlayHeight)
+                .offset(y: -rootTop)
+                .opacity(fade)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         .onChange(of: game.desk) { _ in
