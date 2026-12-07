@@ -18,23 +18,60 @@ enum SeasonSchedule {
         let gameCounts: [Int]
     }
 
-    static func makeCalendar(teams: [Team], leagueCalendar: LeagueCalendar, seed: UInt64) -> [[Fixture]] {
+    private enum ScheduleGenerationError: LocalizedError {
+        case attemptsExhausted(year: Int, seed: UInt64, attempts: Int, failures: [String])
+
+        var errorDescription: String? {
+            switch self {
+            case let .attemptsExhausted(year, seed, attempts, failures):
+                let details = failures.suffix(4).joined(separator: "; ")
+                return "Unable to build the \(year) schedule for seed \(seed) after \(attempts) attempts: \(details)"
+            }
+        }
+    }
+
+    private static let scheduleBuildAttemptLimit = 512
+
+    static func makeCalendar(
+        teams: [Team],
+        leagueCalendar: LeagueCalendar,
+        seed: UInt64
+    ) throws -> [[Fixture]] {
         let orderedTeams = teams.sorted { $0.id < $1.id }
         let teamIndex = Dictionary(uniqueKeysWithValues: orderedTeams.enumerated().map { ($1.id, $0) })
         let pairings = makePairings(teams: orderedTeams, teamIndex: teamIndex)
 
-        for attempt in 0..<8 {
-            var random = GameRandom(state: seed &+ UInt64(attempt) &* 0x9E3779B97F4A7C15)
+        var failures: [String] = []
+        for attempt in 0..<scheduleBuildAttemptLimit {
+            var random = GameRandom(state: scheduleSeed(seed, attempt: attempt))
+            var failureReason: String?
             if let result = buildRoundSchedule(
                 orderedTeams: orderedTeams,
                 pairings: pairings,
                 leagueCalendar: leagueCalendar,
-                random: &random
+                random: &random,
+                failureReason: &failureReason
             ) {
                 return result
             }
+            failures.append("attempt \(attempt + 1): \(failureReason ?? "unknown failure")")
         }
-        preconditionFailure("Unable to build a valid regular-season schedule for \(leagueCalendar.startYear), seed \(seed)")
+        throw ScheduleGenerationError.attemptsExhausted(
+            year: leagueCalendar.startYear,
+            seed: seed,
+            attempts: scheduleBuildAttemptLimit,
+            failures: Array(failures.suffix(4))
+        )
+    }
+
+    private static func scheduleSeed(_ seed: UInt64, attempt: Int) -> UInt64 {
+        if attempt < 8 {
+            return seed &+ UInt64(attempt) &* 0x9E3779B97F4A7C15
+        }
+        var value = seed &+ UInt64(attempt)
+        value = (value ^ (value >> 30)) &* 0xBF58476D1CE4E5B9
+        value = (value ^ (value >> 27)) &* 0x94D049BB133111EB
+        return value ^ (value >> 31)
     }
 
     private static func makePairings(teams: [Team], teamIndex: [Int: Int]) -> [Pairing] {
@@ -113,11 +150,13 @@ enum SeasonSchedule {
         orderedTeams: [Team],
         pairings: [Pairing],
         leagueCalendar: LeagueCalendar,
-        random: inout GameRandom
+        random: inout GameRandom,
+        failureReason: inout String?
     ) -> [[Fixture]]? {
         let teamCount = orderedTeams.count
         let pairingMatrix = matrix(for: pairings, teamCount: teamCount)
         guard pairingMatrix.games.allSatisfy({ row in row.filter { $0 > 0 }.allSatisfy { $0 >= 2 } }) else {
+            failureReason = "opponent pairing counts"
             return nil
         }
 
@@ -172,11 +211,15 @@ enum SeasonSchedule {
                 guard extraGames[first][second] >= 0,
                       extraHome[first][second] >= 0,
                       extraHome[second][first] >= 0 else {
+                    failureReason = "base-round home/away split for pair \(first + 1)-\(second + 1)"
                     return nil
                 }
             }
         }
-        guard (0..<teamCount).allSatisfy({ extraGames[$0].reduce(0, +) == 24 }) else { return nil }
+        guard (0..<teamCount).allSatisfy({ extraGames[$0].reduce(0, +) == 24 }) else {
+            failureReason = "remaining opponent-game totals"
+            return nil
+        }
 
         let preBreakDates = (0..<leagueCalendar.allStarBreak.lowerBound)
             .filter { !leagueCalendar.isBlackout($0) }
@@ -200,12 +243,17 @@ enum SeasonSchedule {
             gamesPerRound: Array(repeating: 15, count: 56),
             leagueCalendar: leagueCalendar,
             random: &random
-        ), let postPlans = makeRoundPlans(
+        ) else {
+            failureReason = "pre-All-Star date layout"
+            return nil
+        }
+        guard let postPlans = makeRoundPlans(
             on: postBreakDates,
             gamesPerRound: postGameCounts,
             leagueCalendar: leagueCalendar,
             random: &random
         ) else {
+            failureReason = "post-All-Star date layout"
             return nil
         }
 
@@ -227,8 +275,10 @@ enum SeasonSchedule {
                 calendar: &calendar,
                 fixtureID: &fixtureID,
                 backToBackLimit: 12,
-                random: &random
+                random: &random,
+                failureReason: &failureReason
             ) else {
+                failureReason = "base round \(roundIndex + 1): \(failureReason ?? "date/rest constraints")"
                 return nil
             }
         }
@@ -240,6 +290,7 @@ enum SeasonSchedule {
             let nextPlan = roundIndex + 3 < postPlans.count ? postPlans[roundIndex + 3] : nil
             var scheduledRound: [(home: Int, away: Int)]?
             var scheduledTeams = Set<Int>()
+            var lastAttemptFailure = "no feasible candidate round"
             for _ in 0..<32 {
                 var availableGames = extraGames
                 var edgePreference = Array(
@@ -249,7 +300,9 @@ enum SeasonSchedule {
                 var round: [(home: Int, away: Int)] = []
                 var playedTeams = Set<Int>()
                 var failed = false
+                var attemptFailure = "conference matching failed"
                 for conferenceRange in [0..<(teamCount / 2), (teamCount / 2)..<teamCount] {
+                    let conferenceName = conferenceRange.lowerBound == 0 ? "East" : "West"
                     let gamesPerConference = conferenceRange.lowerBound == 0
                         ? (eastReducedRounds.contains(roundIndex) ? 6 : 7)
                         : (westReducedRounds.contains(roundIndex) ? 6 : 7)
@@ -259,6 +312,7 @@ enum SeasonSchedule {
                         let degree = extraGames[team].reduce(0, +)
                         guard degree > 0 else { continue }
                         guard degree <= roundsLeft else {
+                            failureReason = "extra round \(roundIndex + 1): team \(team + 1) has \(degree) games over \(roundsLeft) rounds"
                             return nil
                         }
                         let playableDates = plan.dates.filter {
@@ -274,6 +328,17 @@ enum SeasonSchedule {
                         guard !playableDates.isEmpty else {
                             if degree == roundsLeft || byeCounts[team] >= 2 {
                                 failed = true
+                                let restrictions = plan.dates.compactMap { day in
+                                    restConstraintFailure(
+                                        team: team,
+                                        day: day,
+                                        gameDays: gameDays,
+                                        backToBacks: backToBacks,
+                                        allStarBreak: leagueCalendar.allStarBreak,
+                                        backToBackLimit: 16
+                                    ).map { "\(day): \($0)" }
+                                }
+                                attemptFailure = "extra round \(roundIndex + 1): team \(team + 1) has no playable date (\(restrictions.joined(separator: ", ")))"
                                 break
                             }
                             continue
@@ -302,6 +367,7 @@ enum SeasonSchedule {
                     guard candidates.count >= teamsToPlay,
                           mustPlay.count <= teamsToPlay else {
                         failed = true
+                        attemptFailure = "extra round \(roundIndex + 1) \(conferenceName): \(candidates.count) candidates, \(mustPlay.count) mandatory, need \(teamsToPlay)"
                         break
                     }
                     let mandatory = mustPlay
@@ -326,8 +392,14 @@ enum SeasonSchedule {
                         remainingGames: availableGames,
                         edgePreference: edgePreference,
                         random: &random
-                    ), matching.count == gamesPerConference else {
+                    ) else {
                         failed = true
+                        attemptFailure = "extra round \(roundIndex + 1) \(conferenceName): no opponent matching"
+                        break
+                    }
+                    guard matching.count == gamesPerConference else {
+                        failed = true
+                        attemptFailure = "extra round \(roundIndex + 1) \(conferenceName): matching has \(matching.count) games, need \(gamesPerConference)"
                         break
                     }
                     for (first, second) in matching {
@@ -342,18 +414,24 @@ enum SeasonSchedule {
                         playedTeams.insert(second)
                     }
                 }
-                guard !failed else { continue }
+                guard !failed else {
+                    lastAttemptFailure = attemptFailure
+                    continue
+                }
+                var assignmentFailure: String?
                 guard assignRound(
-                        round,
-                        to: plan,
-                        leagueCalendar: leagueCalendar,
-                        gameDays: &gameDays,
-                        backToBacks: &backToBacks,
-                        calendar: &calendar,
-                        fixtureID: &fixtureID,
-                        backToBackLimit: 16,
-                        random: &random
-                      ) else {
+                    round,
+                    to: plan,
+                    leagueCalendar: leagueCalendar,
+                    gameDays: &gameDays,
+                    backToBacks: &backToBacks,
+                    calendar: &calendar,
+                    fixtureID: &fixtureID,
+                    backToBackLimit: 16,
+                    random: &random,
+                    failureReason: &assignmentFailure
+                ) else {
+                    lastAttemptFailure = "extra round \(roundIndex + 1): \(assignmentFailure ?? "date assignment failed")"
                     continue
                 }
                 scheduledRound = round
@@ -361,6 +439,7 @@ enum SeasonSchedule {
                 break
             }
             guard let scheduledRound else {
+                failureReason = "extra round \(roundIndex + 1) exhausted 32 attempts: \(lastAttemptFailure)"
                 return nil
             }
             for (home, away) in scheduledRound {
@@ -371,20 +450,32 @@ enum SeasonSchedule {
             for team in 0..<teamCount where extraGames[team].reduce(0, +) > 0 && !scheduledTeams.contains(team) {
                 byeCounts[team] += 1
                 if byeCounts[team] > 2 {
+                    failureReason = "extra round \(roundIndex + 1): team \(team + 1) exceeded two byes"
                     return nil
                 }
             }
         }
         guard extraGames.allSatisfy({ $0.allSatisfy { $0 == 0 } }),
               extraHome.allSatisfy({ $0.allSatisfy { $0 == 0 } }) else {
+            failureReason = "unmatched extra opponent games or home/away split"
             return nil
         }
 
         let preBreakGames = gameDays.map { $0.filter { $0 < leagueCalendar.allStarBreak.lowerBound }.count }
-        guard fixtureID == 1_230,
-              gameDays.allSatisfy({ $0.count == 82 }),
-              preBreakGames.allSatisfy({ (52...60).contains($0) }),
-              backToBacks.allSatisfy({ $0 <= 16 }) else {
+        guard fixtureID == 1_230 else {
+            failureReason = "final fixture count \(fixtureID), expected 1230"
+            return nil
+        }
+        guard gameDays.allSatisfy({ $0.count == 82 }) else {
+            failureReason = "final team game counts"
+            return nil
+        }
+        guard preBreakGames.allSatisfy({ (52...60).contains($0) }) else {
+            failureReason = "final All-Star game distribution"
+            return nil
+        }
+        guard backToBacks.allSatisfy({ $0 <= 16 }) else {
+            failureReason = "final back-to-back limit"
             return nil
         }
         return calendar
@@ -490,19 +581,39 @@ enum SeasonSchedule {
         calendar: inout [[Fixture]],
         fixtureID: inout Int,
         backToBackLimit: Int,
-        random: inout GameRandom
+        random: inout GameRandom,
+        failureReason: inout String?
     ) -> Bool {
         guard games.count == plan.gameCounts.reduce(0, +),
               plan.dates.count == plan.gameCounts.count,
               plan.gameCounts.reduce(0, +) == games.count else {
+            failureReason = "round game count does not match its date plan"
             return false
         }
         var assignments = Array(repeating: -1, count: games.count)
         if plan.dates.count == 1 {
             for (index, game) in games.enumerated() {
                 let day = plan.dates[0]
-                guard canPlay(team: game.home, day: day, gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: backToBackLimit),
-                      canPlay(team: game.away, day: day, gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: backToBackLimit) else {
+                if let reason = restConstraintFailure(
+                    team: game.home,
+                    day: day,
+                    gameDays: gameDays,
+                    backToBacks: backToBacks,
+                    allStarBreak: leagueCalendar.allStarBreak,
+                    backToBackLimit: backToBackLimit
+                ) {
+                    failureReason = "team \(game.home + 1) unavailable on \(day): \(reason)"
+                    return false
+                }
+                if let reason = restConstraintFailure(
+                    team: game.away,
+                    day: day,
+                    gameDays: gameDays,
+                    backToBacks: backToBacks,
+                    allStarBreak: leagueCalendar.allStarBreak,
+                    backToBackLimit: backToBackLimit
+                ) {
+                    failureReason = "team \(game.away + 1) unavailable on \(day): \(reason)"
                     return false
                 }
                 assignments[index] = 0
@@ -516,7 +627,10 @@ enum SeasonSchedule {
                     && canPlay(team: game.away, day: plan.dates[0], gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: backToBackLimit)
                 let canLate = canPlay(team: game.home, day: plan.dates[1], gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: backToBackLimit)
                     && canPlay(team: game.away, day: plan.dates[1], gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: backToBackLimit)
-                guard canEarly || canLate else { return false }
+                guard canEarly || canLate else {
+                    failureReason = "game \(index + 1) unavailable on either date \(plan.dates)"
+                    return false
+                }
                 if canEarly && !canLate {
                     forcedEarly.append(index)
                 } else if !canEarly && canLate {
@@ -531,7 +645,10 @@ enum SeasonSchedule {
             }
             let minimumEarly = max(2, max(forcedEarly.count, games.count - 15))
             let maximumEarly = min(15, min(forcedEarly.count + optional.count, games.count - 2))
-            guard minimumEarly <= maximumEarly else { return false }
+            guard minimumEarly <= maximumEarly else {
+                failureReason = "two-date plan has no feasible game split: \(forcedEarly.count) forced early, \(forcedLate.count) forced late, \(optional.count) flexible, feasible \(minimumEarly)...\(maximumEarly)"
+                return false
+            }
             var requestedEarly = plan.gameCounts[0]
             if let openingIndex = plan.dates.firstIndex(of: leagueCalendar.openingDay) {
                 requestedEarly = openingIndex == 0 ? 2 : games.count - 2
@@ -543,6 +660,7 @@ enum SeasonSchedule {
             guard requestedEarly >= minimumEarly,
                   requestedEarly <= maximumEarly,
                   games.count - requestedEarly >= forcedLate.count else {
+                failureReason = "two-date plan cannot fit requested game counts"
                 return false
             }
             let earlyNeeded = requestedEarly - forcedEarly.count
@@ -561,7 +679,11 @@ enum SeasonSchedule {
                         && canPlay(team: game.away, day: day, gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: backToBackLimit)
                 }
             }
-            guard allowedDates.allSatisfy({ !$0.isEmpty }) else { return false }
+            guard allowedDates.allSatisfy({ !$0.isEmpty }) else {
+                let gameIndex = allowedDates.firstIndex(where: \.isEmpty) ?? 0
+                failureReason = "game \(gameIndex + 1) has no date under rest, back-to-back, or All-Star constraints"
+                return false
+            }
             let order = games.indices.sorted {
                 if allowedDates[$0].count != allowedDates[$1].count {
                     return allowedDates[$0].count < allowedDates[$1].count
@@ -595,7 +717,10 @@ enum SeasonSchedule {
                 }
                 return false
             }
-            guard search(0) else { return false }
+            guard search(0) else {
+                failureReason = "game-to-date matching could not fill the round plan"
+                return false
+            }
         }
 
         var projectedBackToBacks = backToBacks
@@ -609,6 +734,7 @@ enum SeasonSchedule {
             }
             guard projectedBackToBacks[game.home] <= backToBackLimit,
                   projectedBackToBacks[game.away] <= backToBackLimit else {
+                failureReason = "back-to-back limit \(backToBackLimit) exceeded"
                 return false
             }
         }
@@ -649,6 +775,29 @@ enum SeasonSchedule {
             allStarBreak: allStarBreak,
             backToBackLimit: backToBackLimit
         )
+    }
+
+    private static func restConstraintFailure(
+        team: Int,
+        day: Int,
+        gameDays: [[Int]],
+        backToBacks: [Int],
+        allStarBreak: ClosedRange<Int>,
+        backToBackLimit: Int
+    ) -> String? {
+        let playedDays = gameDays[team]
+        if playedDays.suffix(2).first == day - 2 && playedDays.suffix(2).last == day - 1 {
+            return "third consecutive game"
+        }
+        if playedDays.last == day - 1 && backToBacks[team] >= backToBackLimit {
+            return "back-to-back limit \(backToBackLimit)"
+        }
+        if let lastGame = playedDays.last,
+           day - lastGame > 5,
+           !spansAllStarBreak(from: lastGame, to: day, breakRange: allStarBreak) {
+            return "maximum game gap outside All-Star break"
+        }
+        return nil
     }
 
     private static func canPlay(
