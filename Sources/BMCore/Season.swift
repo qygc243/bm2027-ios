@@ -143,7 +143,7 @@ public struct Season: Codable, Sendable {
         self.userTeamID = userTeamID
         preseasonStrength = AwardCalculations.preseasonStrength(teams: roster.teams, players: initialPlayers)
         leagueCalendar = LeagueCalendar(startYear: startYear)
-        calendar = SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
+        calendar = try SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
         salaryIndex = 1.0
         salaryPenalties = [:]
@@ -155,7 +155,7 @@ public struct Season: Codable, Sendable {
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
     }
 
-    init(rollingOver previous: Season) {
+    init(rollingOver previous: Season) throws {
         var previousRandom = previous.random
         let scheduleSeed = previousRandom.next()
         let growthRate = Double(300 + Int(previousRandom.next() % 501)) / 10_000
@@ -207,7 +207,7 @@ public struct Season: Codable, Sendable {
         userTeamID = previous.userTeamID
         preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
         leagueCalendar = nextLeagueCalendar
-        calendar = SeasonSchedule.makeCalendar(
+        calendar = try SeasonSchedule.makeCalendar(
             teams: previous.teams,
             leagueCalendar: nextLeagueCalendar,
             seed: scheduleSeed

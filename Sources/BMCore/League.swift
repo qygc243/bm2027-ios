@@ -80,7 +80,7 @@ public struct League: Codable, Sendable {
     public mutating func startNextSeason() throws {
         guard season.phase == .complete else { throw GameError.seasonNotFinished }
         let archive = SeasonArchive(season: season)
-        let nextSeason = Season(rollingOver: season)
+        let nextSeason = try Season(rollingOver: season)
         history.append(archive)
         season = nextSeason
     }
