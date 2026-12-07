@@ -1,5 +1,6 @@
 import BMCore
 import SwiftUI
+import UIKit
 
 @MainActor
 struct FreeAgencyDesk: View {
@@ -7,11 +8,15 @@ struct FreeAgencyDesk: View {
     let team: Team
     private let startsWithReport: Bool
     @EnvironmentObject private var game: GameController
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var assets: AssetLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var section: Section = .players
     @State private var position: Position?
     @State private var sort: Sort = .overall
     @State private var selectedAsset: RenewalAsset?
+    @State private var playerDetailRequest: PlayerDetailRequest?
+    @State private var longPressedPlayerID: Int?
     @State private var pendingCoachAsset: RenewalAsset?
     @State private var showingCoachConfirmation = false
     @State private var showingReport: Bool
@@ -57,6 +62,17 @@ struct FreeAgencyDesk: View {
                 )
                 .environmentObject(game)
             }
+        }
+        .fullScreenCover(item: $playerDetailRequest, onDismiss: {
+            longPressedPlayerID = nil
+        }) { request in
+            PlayerDetailSheet(
+                playerID: request.playerID,
+                season: season,
+                team: detailTeam(for: request.playerID)
+            )
+            .environmentObject(themeStore)
+            .environmentObject(assets)
         }
         .confirmationDialog(
             "替换主教练",
@@ -302,11 +318,22 @@ struct FreeAgencyDesk: View {
             } else {
                 ForEach(freePlayers, id: \.id) { player in
                     let asset = RenewalAsset(kind: .player, assetID: player.id)
-                    Button { select(asset) } label: {
+                    Button {
+                        if longPressedPlayerID == player.id {
+                            longPressedPlayerID = nil
+                            return
+                        }
+                        guard isBidDay || signingOpen else { return }
+                        select(asset)
+                    } label: {
                         playerRow(player, asset: asset)
+                            .contentShape(Rectangle())
+                            .onLongPressGesture(minimumDuration: 0.4) {
+                                longPressedPlayerID = player.id
+                                playerDetailRequest = makePlayerDetailRequest(for: player)
+                            }
                     }
                     .buttonStyle(.plain)
-                    .disabled(!isBidDay && !signingOpen)
                     if player.id != freePlayers.last?.id {
                         Divider().overlay(Theme.line).padding(.leading, 58)
                     }
@@ -514,36 +541,38 @@ struct FreeAgencyDesk: View {
                 let resultTeam = result.won ? team : result.signedTeamID.flatMap(season.team)
                 let salary = result.signedSalary ?? result.bid.salary
                 let years = result.signedYears ?? result.bid.years
-                HStack(spacing: 8) {
-                    if let resultTeam {
-                        TeamMark(team: resultTeam, size: 28, bare: true)
-                    } else {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 21))
-                            .foregroundStyle(Theme.muted)
-                            .frame(width: 28, height: 28)
+                playerDetailRow(player) {
+                    HStack(spacing: 8) {
+                        if let resultTeam {
+                            TeamMark(team: resultTeam, size: 28, bare: true)
+                        } else {
+                            Image(systemName: "person.crop.circle")
+                                .font(.system(size: 21))
+                                .foregroundStyle(Theme.muted)
+                                .frame(width: 28, height: 28)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(player?.name ?? coach?.name ?? "自由球员")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                            Text(player.map { "\($0.position.code) · \($0.rating)" }
+                                 ?? coach.map { "主教练 · \(loyaltyLabel($0.loyalty))" }
+                                 ?? "自由球员")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Spacer(minLength: 5)
+                        Text(result.won
+                             ? "签下 \(salaryMoney(salary)) × \(years)"
+                             : resultTeam.map { "去了\($0.name) \(salaryMoney(salary)) × \(years)" } ?? "暂未签约")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(result.won ? Theme.win : Theme.muted)
+                            .multilineTextAlignment(.trailing)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(player?.name ?? coach?.name ?? "自由球员")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Theme.ink)
-                        Text(player.map { "\($0.position.code) · \($0.rating)" }
-                             ?? coach.map { "主教练 · \(loyaltyLabel($0.loyalty))" }
-                             ?? "自由球员")
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(Theme.muted)
-                    }
-                    Spacer(minLength: 5)
-                    Text(result.won
-                         ? "签下 \(salaryMoney(salary)) × \(years)"
-                         : resultTeam.map { "去了\($0.name) \(salaryMoney(salary)) × \(years)" } ?? "暂未签约")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(result.won ? Theme.win : Theme.muted)
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
+                    .padding(.vertical, 3)
                 }
-                .padding(.vertical, 3)
             }
         }
         .padding(12)
@@ -576,28 +605,30 @@ struct FreeAgencyDesk: View {
                     let coach = signing.asset.kind == .coach
                         ? season.coaches.first(where: { $0.id == signing.asset.assetID })
                         : nil
-                    HStack(spacing: 8) {
-                        if let signingTeam = season.team(signing.teamID) {
-                            TeamMark(team: signingTeam, size: 28, bare: true)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(player?.name ?? coach?.name ?? "自由球员")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                            Text(player.map { "\($0.position.code) · \($0.rating)" }
-                                 ?? coach.map { "主教练 · \(loyaltyLabel($0.loyalty))" }
-                                 ?? "自由球员")
-                                .font(.system(size: 8, weight: .medium))
+                    playerDetailRow(player) {
+                        HStack(spacing: 8) {
+                            if let signingTeam = season.team(signing.teamID) {
+                                TeamMark(team: signingTeam, size: 28, bare: true)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(player?.name ?? coach?.name ?? "自由球员")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                Text(player.map { "\($0.position.code) · \($0.rating)" }
+                                     ?? coach.map { "主教练 · \(loyaltyLabel($0.loyalty))" }
+                                     ?? "自由球员")
+                                    .font(.system(size: 8, weight: .medium))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            Spacer(minLength: 4)
+                            Text("\(salaryMoney(signing.salary)) × \(signing.years)")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
                                 .foregroundStyle(Theme.muted)
+                                .multilineTextAlignment(.trailing)
                         }
-                        Spacer(minLength: 4)
-                        Text("\(salaryMoney(signing.salary)) × \(signing.years)")
-                            .font(.system(size: 9, weight: .bold, design: .rounded))
-                            .foregroundStyle(Theme.muted)
-                            .multilineTextAlignment(.trailing)
+                        .padding(.vertical, 6)
                     }
-                    .padding(.vertical, 6)
                     if signing.id != sorted.last?.id {
                         Divider().overlay(Theme.line)
                     }
@@ -650,6 +681,30 @@ struct FreeAgencyDesk: View {
                 guard await game.prepareFreeAgencyNegotiation(for: asset) != nil else { return }
                 selectedAsset = asset
             }
+        }
+    }
+
+    private func detailTeam(for playerID: Int) -> Team {
+        guard let player = season.players.first(where: { $0.id == playerID }),
+              let playerTeam = season.team(player.teamID) else {
+            return team
+        }
+        return playerTeam
+    }
+
+    @ViewBuilder
+    private func playerDetailRow<Content: View>(
+        _ player: Player?,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        if let player {
+            content()
+                .contentShape(Rectangle())
+                .onLongPressGesture(minimumDuration: 0.4) {
+                    playerDetailRequest = makePlayerDetailRequest(for: player)
+                }
+        } else {
+            content()
         }
     }
 
@@ -739,10 +794,13 @@ private struct FreeAgencyBidSheet: View {
     let team: Team
     let initialSeason: Season
     @EnvironmentObject private var game: GameController
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var assets: AssetLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var years = 1
     @State private var step = 0.0
     @State private var contentHeight: CGFloat = 0
+    @State private var playerDetailRequest: PlayerDetailRequest?
 
     private var season: Season { game.season ?? initialSeason }
     private var player: Player? { asset.kind == .player ? season.players.first(where: { $0.id == asset.assetID }) : nil }
@@ -821,12 +879,25 @@ private struct FreeAgencyBidSheet: View {
                 step = Double(bid.step)
             }
         }
+        .fullScreenCover(item: $playerDetailRequest) { request in
+            PlayerDetailSheet(
+                playerID: request.playerID,
+                season: season,
+                team: detailTeam
+            )
+            .environmentObject(themeStore)
+            .environmentObject(assets)
+        }
     }
 
     private var sheetHeader: some View {
         HStack(spacing: 10) {
             if let player {
                 PlayerThumb(playerID: player.id, name: player.name, width: 42, height: 48)
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.4) {
+                        playerDetailRequest = makePlayerDetailRequest(for: player)
+                    }
             } else {
                 Image(systemName: "person.crop.rectangle.fill")
                     .font(.system(size: 22))
@@ -856,6 +927,11 @@ private struct FreeAgencyBidSheet: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var detailTeam: Team {
+        guard let player, let playerTeam = season.team(player.teamID) else { return team }
+        return playerTeam
     }
 
     private var contractControls: some View {
@@ -980,10 +1056,13 @@ private struct FreeAgencyNegotiationSheet: View {
     let initialSeason: Season
     let initialNegotiation: RenewalNegotiation
     @EnvironmentObject private var game: GameController
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var assets: AssetLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var years: Int
     @State private var step: Double
     @State private var contentHeight: CGFloat = 0
+    @State private var playerDetailRequest: PlayerDetailRequest?
 
     init(asset: RenewalAsset, team: Team, season: Season, initialNegotiation: RenewalNegotiation) {
         self.asset = asset
@@ -1106,12 +1185,25 @@ private struct FreeAgencyNegotiationSheet: View {
             step = Double(value)
             years = negotiation.counterYears ?? years
         }
+        .fullScreenCover(item: $playerDetailRequest) { request in
+            PlayerDetailSheet(
+                playerID: request.playerID,
+                season: season,
+                team: detailTeam
+            )
+            .environmentObject(themeStore)
+            .environmentObject(assets)
+        }
     }
 
     private var sheetHeader: some View {
         HStack(spacing: 9) {
             if let player {
                 PlayerThumb(playerID: player.id, name: player.name, width: 40, height: 45)
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.4) {
+                        playerDetailRequest = makePlayerDetailRequest(for: player)
+                    }
             } else {
                 Image(systemName: "person.crop.rectangle.fill")
                     .foregroundStyle(Theme.mint)
@@ -1150,6 +1242,11 @@ private struct FreeAgencyNegotiationSheet: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var detailTeam: Team {
+        guard let player, let playerTeam = season.team(player.teamID) else { return team }
+        return playerTeam
     }
 
     private var negotiationControls: some View {
@@ -1294,4 +1391,10 @@ private struct FreeAgencySheetHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
+}
+
+@MainActor
+private func makePlayerDetailRequest(for player: Player) -> PlayerDetailRequest {
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    return PlayerDetailRequest(playerID: player.id)
 }
