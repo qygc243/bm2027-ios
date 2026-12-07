@@ -206,6 +206,73 @@ final class RenewalsTests: XCTestCase {
         )
     }
 
+    func testNaturalAIRenewalsMeetMinimumCommittedRoster() throws {
+        var season = try Season(roster: .bundled(), seed: 38)
+        season = try settingDay(season, day: season.leagueCalendar.renewalsDay)
+        season.prepareRenewals()
+
+        for team in season.teams where team.id != season.userTeamID {
+            let retainedCount = season.roster(team.id).filter {
+                $0.contractYears > 1 || $0.pendingContract != nil
+            }.count
+            XCTAssertGreaterThanOrEqual(
+                retainedCount,
+                SalaryRules.rosterMin,
+                "AI team \(team.id) has only \(retainedCount) committed players"
+            )
+        }
+    }
+
+    func testAIRenewalFloorUsesScaledMinimumWhenStepZeroExceedsCeiling() throws {
+        var season = try Season(roster: .bundled(), seed: 39)
+        let teamID = try XCTUnwrap(season.teams.first { $0.id != season.userTeamID }?.id)
+        let teamIndices = season.players.indices.filter { season.players[$0].teamID == teamID }
+        XCTAssertGreaterThanOrEqual(teamIndices.count, 2)
+        let expiringIndex = teamIndices[0]
+        let committedIndex = teamIndices[1]
+        let expiringID = season.players[expiringIndex].id
+        let committedSalary = season.renewalCeiling + 1_000_000
+
+        for index in teamIndices where index != expiringIndex && index != committedIndex {
+            season.players[index].teamID = 0
+        }
+        season.players[expiringIndex].contractYears = 1
+        season.players[expiringIndex].pendingContract = nil
+        season.players[committedIndex].contractYears = 2
+        season.players[committedIndex].salary = committedSalary
+        season.players[committedIndex].pendingContract = nil
+
+        season = try settingDay(season, day: season.leagueCalendar.renewalsDay)
+        season.prepareRenewals()
+
+        let player = try XCTUnwrap(season.players.first { $0.id == expiringID })
+        XCTAssertEqual(
+            player.pendingContract?.salary,
+            SalaryRules.scaled(SalaryRules.minSalary, index: season.salaryIndex)
+        )
+        XCTAssertGreaterThan(season.renewalCommittedPayroll(teamID: teamID), season.renewalCeiling)
+    }
+
+    func testNaturalAIRenewalPendingContractsAreDeterministicForSameSeed() throws {
+        var first = try Season(roster: .bundled(), seed: 40)
+        var second = try Season(roster: .bundled(), seed: 40)
+        first = try settingDay(first, day: first.leagueCalendar.renewalsDay)
+        second = try settingDay(second, day: second.leagueCalendar.renewalsDay)
+
+        first.prepareRenewals()
+        second.prepareRenewals()
+
+        XCTAssertEqual(first.renewalNews, second.renewalNews)
+        XCTAssertEqual(
+            first.players.map { "\($0.id):\($0.pendingContract?.salary ?? -1):\($0.pendingContract?.years ?? -1)" },
+            second.players.map { "\($0.id):\($0.pendingContract?.salary ?? -1):\($0.pendingContract?.years ?? -1)" }
+        )
+        XCTAssertEqual(
+            first.coaches.map { "\($0.id):\($0.pendingContract?.salary ?? -1):\($0.pendingContract?.years ?? -1)" },
+            second.coaches.map { "\($0.id):\($0.pendingContract?.salary ?? -1):\($0.pendingContract?.years ?? -1)" }
+        )
+    }
+
     func testPendingContractsApplyAtRolloverAndUnrenewedAssetsEnterPools() throws {
         var season = try Season(roster: .bundled(), seed: 3)
         let playerID = 3
