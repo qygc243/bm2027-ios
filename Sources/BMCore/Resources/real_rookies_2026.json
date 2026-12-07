@@ -1,0 +1,65 @@
+[
+  {
+    "id": 3356, "teamID": 0, "name": "赵维伦", "englishName": "Zhao Weilun",
+    "position": 1, "secondaryPosition": null, "rating": 72, "age": 21, "salary": 0, "contractYears": 0,
+    "passing": 82, "rebounding": 58, "perimeter": 80, "interior": 62, "outsideTendency": 85,
+    "potential": 8, "freeThrow": 78, "physique": 77, "block": 45, "steal": 70, "insideTendency": 55,
+    "freeThrowTendency": 75, "offense": 79, "defense": 64, "yearsLeague": 0, "draft": 202600,
+    "height": 193, "weight": 82, "nationality": "中国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  },
+  {
+    "id": 3357, "teamID": 0, "name": "淡厚然", "englishName": "Dan Houran",
+    "position": 4, "secondaryPosition": null, "rating": 72, "age": 21, "salary": 0, "contractYears": 0,
+    "passing": 58, "rebounding": 80, "perimeter": 52, "interior": 76, "outsideTendency": 40,
+    "potential": 7, "freeThrow": 60, "physique": 88, "block": 82, "steal": 65, "insideTendency": 85,
+    "freeThrowTendency": 45, "offense": 59, "defense": 84, "yearsLeague": 0, "draft": 202600,
+    "height": 208, "weight": 100, "nationality": "中国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  },
+  {
+    "id": 3358, "teamID": 0, "name": "王俊杰", "englishName": "Wang Junjie",
+    "position": 3, "secondaryPosition": 2, "rating": 75, "age": 21, "salary": 0, "contractYears": 0,
+    "passing": 72, "rebounding": 75, "perimeter": 78, "interior": 74, "outsideTendency": 82,
+    "potential": 7, "freeThrow": 75, "physique": 76, "block": 68, "steal": 66, "insideTendency": 65,
+    "freeThrowTendency": 70, "offense": 75, "defense": 72, "yearsLeague": 0, "draft": 202600,
+    "height": 198, "weight": 85, "nationality": "中国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  },
+  {
+    "id": 3359, "teamID": 0, "name": "张博源", "englishName": "Zhang Boyuan",
+    "position": 3, "secondaryPosition": 4, "rating": 72, "age": 19, "salary": 0, "contractYears": 0,
+    "passing": 65, "rebounding": 73, "perimeter": 69, "interior": 76, "outsideTendency": 68,
+    "potential": 8, "freeThrow": 68, "physique": 79, "block": 76, "steal": 63, "insideTendency": 72,
+    "freeThrowTendency": 62, "offense": 68, "defense": 74, "yearsLeague": 0, "draft": 202600,
+    "height": 203, "weight": 95, "nationality": "中国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  },
+  {
+    "id": 3360, "teamID": 0, "name": "卡梅伦·布泽尔", "englishName": "Cameron Boozer",
+    "position": 4, "secondaryPosition": null, "rating": 77, "age": 19, "salary": 0, "contractYears": 0,
+    "passing": 70, "rebounding": 83, "perimeter": 53, "interior": 84, "outsideTendency": 55,
+    "potential": 8, "freeThrow": 62, "physique": 87, "block": 81, "steal": 73, "insideTendency": 80,
+    "freeThrowTendency": 59, "offense": 68, "defense": 86, "yearsLeague": 0, "draft": 202600,
+    "height": 204, "weight": 115, "nationality": "美国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  },
+  {
+    "id": 3361, "teamID": 0, "name": "达林·彼得森", "englishName": "Darryn Peterson",
+    "position": 2, "secondaryPosition": null, "rating": 76, "age": 19, "salary": 0, "contractYears": 0,
+    "passing": 72, "rebounding": 70, "perimeter": 79, "interior": 81, "outsideTendency": 75,
+    "potential": 8, "freeThrow": 75, "physique": 82, "block": 67, "steal": 71, "insideTendency": 80,
+    "freeThrowTendency": 73, "offense": 78, "defense": 75, "yearsLeague": 0, "draft": 202600,
+    "height": 194, "weight": 90, "nationality": "美国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  },
+  {
+    "id": 3362, "teamID": 0, "name": "AJ·迪班察", "englishName": "AJ Dybantsa",
+    "position": 3, "secondaryPosition": null, "rating": 73, "age": 19, "salary": 0, "contractYears": 0,
+    "passing": 60, "rebounding": 75, "perimeter": 70, "interior": 78, "outsideTendency": 69,
+    "potential": 9, "freeThrow": 70, "physique": 84, "block": 68, "steal": 68, "insideTendency": 77,
+    "freeThrowTendency": 61, "offense": 68, "defense": 76, "yearsLeague": 0, "draft": 202600,
+    "height": 0, "weight": 0, "nationality": "美国", "injuryState": 0,
+    "honors": {"allStars": 0, "allStarsMvps": 0, "allTeam1": 0, "allTeam2": 0, "allTeam3": 0, "best3ptsers": 0, "bestBlockers": 0, "bestPassers": 0, "bestRebounders": 0, "bestRookie": 0, "bestScorers": 0, "bestStealers": 0, "defTeam1": 0, "defTeam2": 0, "defTeam3": 0, "dpoy": 0, "fmvps": 0, "mvps": 0, "rings": 0, "sixmans": 0}
+  }
+]

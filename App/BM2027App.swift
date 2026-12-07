@@ -93,6 +93,12 @@ struct DraftGateState: Identifiable, Equatable {
     var id: Int { targetDay * 100 + overallPosition }
 }
 
+struct SecondRoundGateState: Identifiable, Equatable {
+    let targetDay: Int
+    let count: Int
+    var id: Int { targetDay }
+}
+
 @MainActor
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
@@ -109,7 +115,9 @@ final class GameController: ObservableObject {
     @Published var showRenewals = false
     @Published var renewalGate: RenewalGateState?
     @Published var showDraft = false
+    @Published var showLottery = false
     @Published var draftGate: DraftGateState?
+    @Published var secondRoundGate: SecondRoundGateState?
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
     @Published var summary: AdvanceSummary?
@@ -184,6 +192,37 @@ final class GameController: ObservableObject {
         }
     }
 
+    func openLottery() {
+        showLottery = true
+    }
+
+    func drawLottery() async {
+        await perform("正在进行乐透抽签…") {
+            season = try await store.drawLottery()
+        }
+    }
+
+    func signSecondRoundPick(_ playerID: Int) async -> Bool {
+        guard !busy else { return false }
+        status = "正在提交次轮签约…"
+        busy = true
+        defer { busy = false }
+        do {
+            let response = try await store.signSecondRoundPick(playerID)
+            season = response.season
+            return response.signed
+        } catch {
+            handle(error)
+            return false
+        }
+    }
+
+    func releaseSecondRoundPick(_ playerID: Int) async {
+        await perform("正在将新秀加入自由市场…") {
+            season = try await store.releaseSecondRoundPick(playerID)
+        }
+    }
+
     func passDraftPick() async {
         await perform("正在放弃选秀权…") {
             season = try await store.passDraftPick()
@@ -214,6 +253,21 @@ final class GameController: ObservableObject {
         guard let pending = gatedAdvance else { return }
         renewalGate = nil
         gatedAdvance = nil
+        await performAdvance(through: pending.targetDay, label: pending.label)
+    }
+
+    func dismissSecondRoundGate() {
+        secondRoundGate = nil
+        gatedAdvance = nil
+    }
+
+    func continueSecondRoundAdvance() async {
+        guard let pending = gatedAdvance else { return }
+        secondRoundGate = nil
+        gatedAdvance = nil
+        await perform("正在释放未签约次轮新秀…") {
+            season = try await store.releaseUndecidedSecondRoundPicks()
+        }
         await performAdvance(through: pending.targetDay, label: pending.label)
     }
 
@@ -314,6 +368,15 @@ final class GameController: ObservableObject {
                     }
                     return RenewalGateEntry(asset: asset, name: name, status: label)
                 }
+            )
+            return
+        }
+        if target >= startingSeason.leagueCalendar.freeAgencyDay - 1,
+           !startingSeason.pendingSecondRoundPlayers.isEmpty {
+            gatedAdvance = (target, label)
+            secondRoundGate = SecondRoundGateState(
+                targetDay: target,
+                count: startingSeason.pendingSecondRoundPlayers.count
             )
             return
         }
@@ -517,47 +580,7 @@ struct Dashboard: View {
             ZStack {
                 Theme.background.ignoresSafeArea()
                 if let season = game.season, let team = season.team(season.userTeamID) {
-                    Group {
-                        if game.desk == .team && game.teamSection == .lineup {
-                            TeamDesk(season: season, team: team, game: game)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 5)
-                                .frame(maxWidth: 540)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        } else {
-                            tabPageScrollView(season: season, team: team)
-                        }
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
-                    .fullScreenCover(item: $debugPlayerDetail) { request in
-                        PlayerDetailSheet(
-                            playerID: request.playerID,
-                            season: season,
-                            team: team,
-                            initialTab: request.initialTab
-                        )
-                        .environmentObject(themeStore)
-                        .environmentObject(assets)
-                    }
-                    .fullScreenCover(item: $debugPlayerEditor) { request in
-                        if let player = season.players.first(where: { $0.id == request.playerID }) {
-                            PlayerEditorView(player: player, season: season, team: team, scene: request.scene)
-                                .environmentObject(game)
-                                .environmentObject(themeStore)
-                                .environmentObject(assets)
-                        }
-                    }
-                    .fullScreenCover(isPresented: $game.showRenewals) {
-                        RenewalDesk(team: team)
-                            .environmentObject(game)
-                            .environmentObject(themeStore)
-                            .environmentObject(assets)
-                    }
-                    .fullScreenCover(isPresented: $game.showDraft) {
-                        DraftDesk(season: season, team: team)
-                            .environmentObject(themeStore)
-                            .environmentObject(assets)
-                    }
+                    dashboardPresentedContent(season: season, team: team)
                     .onAppear { presentDebugPlayerIfRequested(in: season) }
                     .overlay {
                         if let progress = game.progress {
@@ -678,19 +701,21 @@ struct Dashboard: View {
                 ? seasonSummaryAlertTitle
                 : (game.renewalGate != nil
                     ? "续约截止 · 自由市场"
-                    : (game.draftGate != nil
-                        ? "选秀大会 · 第 \(game.draftGate?.overallPosition ?? 0) 顺位"
-                        : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室"))),
+                    : (game.secondRoundGate != nil
+                        ? "次轮新秀 · 签约决定"
+                        : (game.draftGate != nil
+                            ? "选秀大会 · 第 \(game.draftGate?.overallPosition ?? 0) 顺位"
+                            : (game.incompleteLineupAlert ? "首发阵容未完成" : "经理办公室")))),
             isPresented: Binding(
             get: {
-                shouldShowSummaryAlert || game.renewalGate != nil || game.draftGate != nil
+                shouldShowSummaryAlert || game.renewalGate != nil || game.secondRoundGate != nil || game.draftGate != nil
                     || game.message != nil || game.incompleteLineupAlert
             },
             set: {
                 if !$0 {
                     if shouldShowSummaryAlert {
                         didDismissSummaryAlert = true
-                    } else if game.renewalGate == nil {
+                    } else if game.renewalGate == nil && game.secondRoundGate == nil {
                         game.message = nil
                         game.incompleteLineupAlert = false
                     }
@@ -710,6 +735,11 @@ struct Dashboard: View {
                     game.dismissRenewalGate()
                     game.showRenewals = true
                 }
+            } else if game.secondRoundGate != nil {
+                Button("稍后决定", role: .cancel) { game.dismissSecondRoundGate() }
+                Button("继续并进入自由市场", role: .destructive) {
+                    Task { await game.continueSecondRoundAdvance() }
+                }
             } else if game.draftGate != nil {
                 Button("取消", role: .cancel) { game.dismissDraftGate() }
                 Button("代我选") { Task { await game.resolveDraftGate(pass: false) } }
@@ -726,16 +756,7 @@ struct Dashboard: View {
                 Button("确定", role: .cancel) { game.message = nil }
             }
         } message: {
-            Text(shouldShowSummaryAlert
-                 ? "本赛季奖项、总决赛和球队数据已保存。"
-                 : (game.renewalGate.map { gate in
-                    "仍有到期资产未续约；继续推进至自由市场将按规则释放：\n"
-                        + gate.entries.map { "\($0.name) · \($0.status)" }.joined(separator: "\n")
-                 } ?? (game.draftGate.map { gate in
-                    "继续推进将越过第 \(gate.overallPosition) 顺位。可以让 AI 按最佳可用球员规则代选、放弃这个签，或取消推进。"
-                 } ?? (game.incompleteLineupAlert
-                    ? "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
-                    : game.message ?? ""))))
+            Text(globalAlertMessage)
         }
         .sheet(item: $game.summary) { summary in
             if let season = game.season, let team = season.team(season.userTeamID) {
@@ -764,10 +785,92 @@ struct Dashboard: View {
         }
     }
 
+    @ViewBuilder
+    private func dashboardContent(season: Season, team: Team) -> some View {
+        if game.desk == .team && game.teamSection == .lineup {
+            TeamDesk(season: season, team: team, game: game)
+                .padding(.horizontal, 16)
+                .padding(.top, 5)
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            tabPageScrollView(season: season, team: team)
+        }
+    }
+
+    private func dashboardPresentedContent(season: Season, team: Team) -> some View {
+        dashboardSheetContent(season: season, team: team)
+            .fullScreenCover(isPresented: $game.showRenewals) {
+                RenewalDesk(team: team)
+                    .environmentObject(game)
+                    .environmentObject(themeStore)
+                    .environmentObject(assets)
+            }
+            .fullScreenCover(isPresented: $game.showDraft) {
+                DraftDesk(season: season, team: team)
+                    .environmentObject(themeStore)
+                    .environmentObject(assets)
+            }
+            .fullScreenCover(isPresented: $game.showLottery) {
+                LotteryDesk(initialSeason: season, team: team)
+                    .environmentObject(game)
+                    .environmentObject(themeStore)
+                    .environmentObject(assets)
+            }
+    }
+
+    private func dashboardSheetContent(season: Season, team: Team) -> some View {
+        dashboardContent(season: season, team: team)
+            .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+            .fullScreenCover(item: $debugPlayerDetail) { request in
+                PlayerDetailSheet(
+                    playerID: request.playerID,
+                    season: season,
+                    team: team,
+                    initialTab: request.initialTab
+                )
+                .environmentObject(themeStore)
+                .environmentObject(assets)
+            }
+            .fullScreenCover(item: $debugPlayerEditor) { request in
+                playerEditorContent(request: request, season: season, team: team)
+            }
+    }
+
+    @ViewBuilder
+    private func playerEditorContent(request: PlayerEditorRequest, season: Season, team: Team) -> some View {
+        if let player = season.players.first(where: { $0.id == request.playerID }) {
+            PlayerEditorView(player: player, season: season, team: team, scene: request.scene)
+                .environmentObject(game)
+                .environmentObject(themeStore)
+                .environmentObject(assets)
+        }
+    }
+
     private var shouldShowSummaryAlert: Bool {
         guard game.desk == .home, let season = game.season,
               season.summary != nil, !season.summaryPromptDismissed else { return false }
         return !didDismissSummaryAlert
+    }
+
+    private var globalAlertMessage: String {
+        if shouldShowSummaryAlert {
+            return "本赛季奖项、总决赛和球队数据已保存。"
+        }
+        if let gate = game.renewalGate {
+            let entries = gate.entries.map { "\($0.name) · \($0.status)" }.joined(separator: "\n")
+            return "仍有到期资产未续约；继续推进至自由市场将按规则释放：\n\(entries)"
+        }
+        if let gate = game.secondRoundGate {
+            return "\(gate.count) 名次轮新秀未决定，继续将进入自由市场。"
+        }
+        if let gate = game.draftGate {
+            return "继续推进将越过第 \(gate.overallPosition) 顺位。可以让 AI 按最佳可用球员规则代选、放弃这个签，或取消推进。"
+        }
+        if game.incompleteLineupAlert {
+            return "首发不满 5 人时不能推进日期。可以自动排阵，或前往阵容页指定球员。"
+        }
+        return game.message ?? ""
     }
 
     private var seasonSummaryAlertTitle: String {

@@ -187,6 +187,46 @@ public actor GameStore {
         return season
     }
 
+    public func drawLottery() throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        if season.drawLottery() {
+            league.season = season
+            try persist(league)
+        }
+        return season
+    }
+
+    public func signSecondRoundPick(_ playerID: Int) throws -> (season: Season, signed: Bool) {
+        var league = try loadLeague()
+        var season = league.season
+        let signed = season.signSecondRoundPick(playerID)
+        if signed {
+            league.season = season
+            try persist(league)
+        }
+        return (season, signed)
+    }
+
+    public func releaseSecondRoundPick(_ playerID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        guard season.releaseSecondRoundPick(playerID) else { throw GameError.invalidTrade }
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func releaseUndecidedSecondRoundPicks() throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        if season.releaseUndecidedSecondRoundPicks() > 0 {
+            league.season = season
+            try persist(league)
+        }
+        return season
+    }
+
     private func persist(_ league: League) throws {
         let data = try JSONEncoder().encode(Save(version: 5, league: league))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

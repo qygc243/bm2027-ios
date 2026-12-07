@@ -18,7 +18,9 @@ struct ScheduleDesk: View {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
                        subtitle: "\(seasonYearLabel(season)) \(isRenewalWindow ? "续约窗口" : season.phaseTitle) · " + seasonDateLabel(season.currentDate),
                        control: "赛季日历", icon: "calendar") { showCalendar = true }
-            if isDraftWindow {
+            if isLotteryStopWindow {
+                lotteryStopCard
+            } else if isDraftWindow {
                 draftStopCard
             } else if isRenewalWindow {
                 renewalStopCard
@@ -57,6 +59,9 @@ struct ScheduleDesk: View {
             } else if isRenewalWindow {
                 offseasonNewsSection
             } else {
+                if season.lotteryResult != nil && season.day < season.leagueCalendar.renewalsDay {
+                    lotteryResultNews
+                }
                 newsSection
             }
         }
@@ -146,6 +151,12 @@ struct ScheduleDesk: View {
             && season.day < season.leagueCalendar.freeAgencyDay
     }
 
+    private var isLotteryStopWindow: Bool {
+        season.day >= season.leagueCalendar.lotteryDay
+            && season.day < season.leagueCalendar.renewalsDay
+            && season.lotteryResult == nil
+    }
+
     private var isDraftWindow: Bool {
         season.day >= season.leagueCalendar.draftRound1Day
             && season.day < season.leagueCalendar.freeAgencyDay
@@ -196,8 +207,72 @@ struct ScheduleDesk: View {
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line) }
     }
 
+    private var lotteryStopCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("选秀乐透")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(Theme.mint)
+                Spacer()
+                Text("5/12")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+            }
+            Text("选秀乐透抽签")
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(Theme.ink)
+            Text("查看 14 支乐透球队的状元签与前四顺位概率，或揭晓抽签结果。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                game.openLottery()
+            } label: {
+                HStack(spacing: 7) {
+                    Text("查看乐透抽签")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Theme.mint, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(game.busy)
+        }
+        .padding(14)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var lotteryResultNews: some View {
+        Button {
+            game.openLottery()
+        } label: {
+            offseasonRow(
+                title: "选秀乐透结果已公布",
+                detail: season.draftNews.first(where: { $0.contains("乐透抽签完成") }) ?? "查看乐透抽签与前四顺位",
+                symbol: "sparkles",
+                accent: Theme.gold
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var draftNewsSection: some View {
         VStack(spacing: 8) {
+            if !season.pendingSecondRoundPlayers.isEmpty {
+                Button {
+                    Task { await game.openDraft() }
+                } label: {
+                    offseasonRow(
+                        title: "次轮新秀待签约",
+                        detail: "\(season.pendingSecondRoundPlayers.count) 名次轮新秀等待你的决定",
+                        symbol: "signature",
+                        accent: Theme.gold
+                    )
+                }
+                .buttonStyle(.plain)
+            }
             Button {
                 Task { await game.openDraft() }
             } label: {

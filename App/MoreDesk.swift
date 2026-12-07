@@ -121,7 +121,14 @@ struct MoreDesk: View {
             .buttonStyle(.plain)
         } else if item.title == "选秀大会" {
             Button {
-                Task { await game.openDraft() }
+                if let season = game.season,
+                   (season.lotteryResult != nil
+                    || (season.day >= season.leagueCalendar.lotteryDay
+                        && season.day < season.leagueCalendar.draftRound1Day)) {
+                    game.openLottery()
+                } else {
+                    Task { await game.openDraft() }
+                }
             } label: {
                 rowContent(item)
             }

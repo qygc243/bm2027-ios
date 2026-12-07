@@ -25,23 +25,29 @@ public struct DraftState: Codable, Equatable, Sendable {
         case prospectIDs, order, picks, orderAnnounced, finished, completedRounds
     }
 
-    public init(prospectIDs: [Int], order: [Int]) {
+    public init(prospectIDs: [Int], order: [Int], secondRoundOrder: [Int]? = nil) {
         self.prospectIDs = prospectIDs
         self.order = order
-        picks = (1...2).flatMap { round in
-            order.enumerated().map { index, teamID in
-                DraftPick(round: round, position: index + 1, teamID: teamID, playerID: nil, passed: false)
-            }
-        }
+        picks = Self.makePicks(firstRoundOrder: order, secondRoundOrder: secondRoundOrder ?? order)
         orderAnnounced = false
         finished = false
     }
 
-    mutating func createPicks(order: [Int]) {
+    mutating func createPicks(order: [Int], secondRoundOrder: [Int]? = nil) {
         self.order = order
-        picks = (1...2).flatMap { round in
-            order.enumerated().map { index, teamID in
-                DraftPick(round: round, position: index + 1, teamID: teamID, playerID: nil, passed: false)
+        picks = Self.makePicks(firstRoundOrder: order, secondRoundOrder: secondRoundOrder ?? order)
+    }
+
+    private static func makePicks(firstRoundOrder: [Int], secondRoundOrder: [Int]) -> [DraftPick] {
+        [firstRoundOrder, secondRoundOrder].enumerated().flatMap { roundIndex, teamOrder in
+            teamOrder.enumerated().map { index, teamID in
+                DraftPick(
+                    round: roundIndex + 1,
+                    position: index + 1,
+                    teamID: teamID,
+                    playerID: nil,
+                    passed: false
+                )
             }
         }
     }
@@ -76,40 +82,6 @@ public struct DraftState: Codable, Equatable, Sendable {
 }
 
 public enum DraftRules {
-    public static func lotteryOrder(
-        standingsWorstToBest: [Int],
-        seed: UInt64
-    ) -> [Int] {
-        guard standingsWorstToBest.count >= 9 else { return standingsWorstToBest }
-        var random = GameRandom(state: seed)
-        var order = standingsWorstToBest
-        for start in stride(from: 0, to: 9, by: 3) {
-            for index in stride(from: start + 2, through: start + 1, by: -1) {
-                let swap = Season.randomInt(start...index, random: &random)
-                order.swapAt(index, swap)
-            }
-        }
-        return order
-    }
-
-    public static func lotteryOrder(
-        teams: [Team],
-        records: [Int: TeamRecord],
-        tiebreakRanks: [Int: Int],
-        seed: UInt64
-    ) -> [Int] {
-        let worstToBest = teams.sorted { lhs, rhs in
-            let lhsRate = records[lhs.id]?.winRate ?? 0
-            let rhsRate = records[rhs.id]?.winRate ?? 0
-            if lhsRate != rhsRate { return lhsRate < rhsRate }
-            let lhsRank = tiebreakRanks[lhs.id] ?? 0
-            let rhsRank = tiebreakRanks[rhs.id] ?? 0
-            if lhsRank != rhsRank { return lhsRank > rhsRank }
-            return lhs.id < rhs.id
-        }.map(\.id)
-        return lotteryOrder(standingsWorstToBest: worstToBest, seed: seed)
-    }
-
     public static func salary(round: Int, position: Int, salaryIndex: Double) -> Int {
         guard round == 1 else { return 0 }
         let base: Int
@@ -201,6 +173,15 @@ public enum DraftRules {
         return pools
     }()
 
+    private static let realProspects2026: [Player] = {
+        guard let url = Bundle.module.url(forResource: "real_rookies_2026", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let prospects = try? JSONDecoder().decode([Player].self, from: data) else {
+            fatalError("Missing 2026 real draft prospects")
+        }
+        return prospects
+    }()
+
     private static func randomElement(from values: [String], random: inout GameRandom) -> String {
         values[Season.randomInt(0...(values.count - 1), random: &random)]
     }
@@ -237,7 +218,8 @@ public enum DraftRules {
 
     static func generateProspects(startingID: Int, startYear: Int, seed: UInt64) -> [Player] {
         var random = GameRandom(state: seed ^ UInt64(startYear))
-        var players: [Player] = []
+        var players = startYear == 2026 ? realProspects2026 : []
+        var nextGeneratedID = max(startingID, (players.map(\.id).max() ?? 0) + 1)
         let rookieWeights = [
             [11, 7, 14, 10, 17, 9, 14, 11],
             [11, 5, 13, 10, 15, 10, 15, 12],
@@ -246,9 +228,13 @@ public enum DraftRules {
             [14, 15, 7, 14, 11, 16, 11, 10]
         ]
         for position in Position.allCases {
-            for _ in 0..<15 {
+            let importedCount = players.filter { $0.position == position }.count
+            for _ in 0..<max(0, 15 - importedCount) {
                 let age = (0..<8).map { _ in Season.randomInt(18...26, random: &random) }.sorted()[2]
-                let potential = (0..<7).map { _ in Season.randomInt(1...10, random: &random) }.sorted()[3]
+                var potential = (0..<8).map { _ in Season.randomInt(1...10, random: &random) }.sorted()[3]
+                if (8...9).contains(potential), Season.randomInt(0...2, random: &random) == 0 {
+                    potential += 1
+                }
                 let identity = internationalNameAndNationality(random: &random)
                 let secondaryDraw = Season.randomInt(1...5, random: &random)
                 let adjustedSecondaryDraw = potential >= 5 ? secondaryDraw - 1 : secondaryDraw
@@ -277,19 +263,26 @@ public enum DraftRules {
                         )
                     }
                 }
-                let skills = PlayerSkills(
-                    passing: attributes[4],
-                    rebounding: attributes[3],
-                    perimeter: attributes[6],
-                    interior: attributes[5],
-                    midRange: attributes[7],
-                    physique: attributes[0],
-                    block: attributes[1],
-                    steal: attributes[2],
-                    insideTendency: tendencies[0],
-                    outsideTendency: tendencies[1],
-                    midRangeTendency: tendencies[2]
-                )
+                if attributes[0] <= 60 {
+                    attributes[0] = Season.randomInt(60...70, random: &random)
+                }
+                var skills = makeSkills(attributes: attributes, tendencies: tendencies)
+                let maximumOverall = potential < 9 ? 78 : 81
+                while true {
+                    let overall = PlayerRatings.overall(position: position, skills: skills)
+                    if overall > maximumOverall {
+                        let skillIndex = Season.randomInt(2...11, random: &random)
+                        let change = Season.randomInt(-3 ... -1, random: &random)
+                        updateGeneratedSkill(skillIndex, by: change, attributes: &attributes, tendencies: &tendencies)
+                    } else if overall < 56 {
+                        let skillIndex = Season.randomInt(1...11, random: &random)
+                        let change = Season.randomInt(1...3, random: &random)
+                        updateGeneratedSkill(skillIndex, by: change, attributes: &attributes, tendencies: &tendencies)
+                    } else {
+                        break
+                    }
+                    skills = makeSkills(attributes: attributes, tendencies: tendencies)
+                }
                 let bodyRange: (height: ClosedRange<Int>, weight: ClosedRange<Int>)
                 switch position {
                 case .pointGuard: bodyRange = (185...196, 80...92)
@@ -298,7 +291,8 @@ public enum DraftRules {
                 case .powerForward: bodyRange = (203...211, 100...115)
                 case .center: bodyRange = (208...221, 105...125)
                 }
-                let id = startingID + players.count
+                let id = nextGeneratedID
+                nextGeneratedID += 1
                 players.append(Player(
                     id: id,
                     teamID: 0,
@@ -344,5 +338,34 @@ public enum DraftRules {
             }
         }
         return players
+    }
+
+    private static func makeSkills(attributes: [Int], tendencies: [Int]) -> PlayerSkills {
+        PlayerSkills(
+            passing: attributes[4],
+            rebounding: attributes[3],
+            perimeter: attributes[6],
+            interior: attributes[5],
+            midRange: attributes[7],
+            physique: attributes[0],
+            block: attributes[1],
+            steal: attributes[2],
+            insideTendency: tendencies[0],
+            outsideTendency: tendencies[1],
+            midRangeTendency: tendencies[2]
+        )
+    }
+
+    private static func updateGeneratedSkill(
+        _ index: Int,
+        by change: Int,
+        attributes: inout [Int],
+        tendencies: inout [Int]
+    ) {
+        if index <= 8 {
+            attributes[index - 1] = min(99, max(25, attributes[index - 1] + change))
+        } else {
+            tendencies[index - 9] = min(99, max(25, tendencies[index - 9] + change))
+        }
     }
 }

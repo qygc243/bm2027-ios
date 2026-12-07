@@ -65,6 +65,7 @@ final class LeagueTests: XCTestCase {
 
             let expectedPhase: SeasonPhase
             switch nextKeyDate.kind {
+            case .lottery: expectedPhase = .lottery
             case .playIn: expectedPhase = .playIn
             case .playoffs: expectedPhase = .playoffs
             case .renewals: expectedPhase = .renewals

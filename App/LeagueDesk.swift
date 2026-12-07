@@ -475,7 +475,7 @@ struct LeagueDesk: View {
             case .notStarted:
                 return ("季后赛", "季后赛即将开始。")
             }
-        case .renewals, .draft, .freeAgency, .complete:
+        case .lottery, .renewals, .draft, .freeAgency, .complete:
             if let championID = season.postseason?.championID {
                 return ("总冠军", "季后赛结束 · 总冠军 \(season.team(championID)?.name ?? "球队")")
             }

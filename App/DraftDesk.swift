@@ -54,6 +54,7 @@ struct DraftDesk: View {
     @State private var filter: DraftPositionFilter = .all
     @State private var sort: DraftSort = .rating
     @State private var selectedPlayerID: Int?
+    @State private var signingPlayerID: Int?
     @State private var showPassConfirmation = false
     @State private var resultsRound = 1
     @State private var measuredSheetHeight: CGFloat = 620
@@ -66,6 +67,9 @@ struct DraftDesk: View {
     private var season: Season { game.season ?? initialSeason }
     private var selectedPlayer: Player? {
         season.players.first { $0.id == selectedPlayerID }
+    }
+    private var signingPlayer: Player? {
+        season.players.first { $0.id == signingPlayerID }
     }
     private var pick: DraftPick? { season.currentDraftPick }
     private var onUserClock: Bool { season.awaitingUserDraftPick }
@@ -116,6 +120,18 @@ struct DraftDesk: View {
                 guard height > 0 else { return }
                 measuredSheetHeight = min(height + 28, UIScreen.main.bounds.height * 0.88)
             }
+        }
+        .sheet(item: Binding(
+            get: { signingPlayer },
+            set: { signingPlayerID = $0?.id }
+        )) { player in
+            SecondRoundSigningSheet(
+                player: player,
+                season: season,
+                onSign: { await game.signSecondRoundPick(player.id) },
+                onRelease: { await game.releaseSecondRoundPick(player.id) },
+                onClose: { signingPlayerID = nil }
+            )
         }
         .alert("放弃这个选秀权？", isPresented: $showPassConfirmation) {
             Button("取消", role: .cancel) {}
@@ -371,11 +387,12 @@ struct DraftDesk: View {
         .padding(.top, 8)
     }
 
+    @ViewBuilder
     private func resultRow(_ pick: DraftPick) -> some View {
         let team = season.team(pick.teamID)
         let player = pick.playerID.flatMap { id in season.players.first { $0.id == id } }
         let isUserPick = pick.teamID == season.userTeamID
-        return HStack(spacing: 9) {
+        let row = HStack(spacing: 9) {
             Text("\(pick.overallPosition)")
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(isUserPick ? Theme.mint : Theme.muted)
@@ -408,6 +425,14 @@ struct DraftDesk: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
+            if pick.round == 2, let player {
+                Text(player.teamID == 0 ? "自由球员" : (player.pendingContract == nil ? "待签约" : "已签约"))
+                    .font(.system(size: 8, weight: .heavy))
+                    .foregroundStyle(player.teamID == 0 ? Theme.muted : Theme.gold)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(Theme.tab, in: Capsule())
+            }
             if isUserPick {
                 Text("我的选秀权")
                     .font(.system(size: 8, weight: .heavy))
@@ -421,6 +446,16 @@ struct DraftDesk: View {
         .padding(.vertical, 8)
         .background(isUserPick ? Theme.active.opacity(0.75) : Theme.panel, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isUserPick ? Theme.accentBorder : Theme.line) }
+        if pick.round == 2, isUserPick, let player {
+            Button {
+                if player.pendingContract == nil { signingPlayerID = player.id }
+            } label: {
+                row
+            }
+            .buttonStyle(.plain)
+        } else {
+            row
+        }
     }
 
     private func initials(_ name: String) -> String {
@@ -534,5 +569,178 @@ private struct DraftConfirmSheet: View {
     private func money(_ amount: Int) -> String {
         guard amount % 10_000 != 0 else { return "$\(amount / 10_000) 万" }
         return String(format: "$%.1f 万", Double(amount) / 10_000)
+    }
+}
+
+private struct SecondRoundSigningSheet: View {
+    let player: Player
+    let season: Season
+    let onSign: () async -> Bool
+    let onRelease: () async -> Void
+    let onClose: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var errorMessage: String?
+    @State private var measurements = SecondRoundSigningLayout()
+    @State private var maximumSheetHeight: CGFloat = 0
+    @State private var selectedDetent: PresentationDetent = .large
+
+    private var minimumSalary: Int {
+        SalaryRules.scaled(SalaryRules.minSalary, index: season.salaryIndex)
+    }
+
+    private var contentHeight: CGFloat {
+        measurements.header + measurements.actions + 14 + 36
+    }
+
+    private var needsLargeDetent: Bool {
+        maximumSheetHeight > 0 && contentHeight > maximumSheetHeight
+    }
+
+    private var sheetDetents: Set<PresentationDetent> {
+        guard maximumSheetHeight > 0, contentHeight > 0, !needsLargeDetent else {
+            return [.large]
+        }
+        return [.height(contentHeight), .large]
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("次轮新秀")
+                                .font(.system(size: 10, weight: .heavy))
+                                .tracking(1.2)
+                                .foregroundStyle(Theme.mint)
+                            Text(player.name)
+                                .font(.system(size: 21, weight: .heavy))
+                                .foregroundStyle(Theme.ink)
+                        }
+                        Spacer()
+                        Text("\(player.rating)")
+                            .font(.system(size: 22, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Theme.mint)
+                    }
+                    Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(player.potential) · \(player.nationality)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: SecondRoundSigningLayoutKey.self,
+                            value: SecondRoundSigningLayout(header: proxy.size.height)
+                        )
+                    }
+                }
+                VStack(spacing: 8) {
+                    Button {
+                        Task {
+                            if await onSign() {
+                                onClose()
+                                dismiss()
+                            } else {
+                                errorMessage = "签约会使球队名单超过 18 人，请先调整阵容后再签约。"
+                            }
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Text("签底薪合同")
+                                .font(.system(size: 13, weight: .heavy))
+                            Text("\(money(minimumSalary)) × 2 年")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Theme.mint, in: RoundedRectangle(cornerRadius: 13))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        Task {
+                            await onRelease()
+                            onClose()
+                            dismiss()
+                        }
+                    } label: {
+                        Text("不签约，进入自由市场")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 43)
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    Button("稍后决定") {
+                        onClose()
+                        dismiss()
+                    }
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: SecondRoundSigningLayoutKey.self,
+                            value: SecondRoundSigningLayout(actions: proxy.size.height)
+                        )
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.background.ignoresSafeArea())
+            .onAppear {
+                updateSheetGeometry(size: geometry.size.height)
+            }
+            .onChange(of: geometry.size.height) { height in
+                updateSheetGeometry(size: height)
+            }
+            .onPreferenceChange(SecondRoundSigningLayoutKey.self) { value in
+                measurements = value
+                updateSelectedDetent()
+            }
+        }
+        .presentationDetents(sheetDetents, selection: $selectedDetent)
+        .presentationDragIndicator(.visible)
+        .alert("暂时无法签约", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("确定", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func updateSheetGeometry(size: CGFloat) {
+        maximumSheetHeight = max(maximumSheetHeight, size)
+        updateSelectedDetent()
+    }
+
+    private func updateSelectedDetent() {
+        guard maximumSheetHeight > 0, contentHeight > 0 else { return }
+        selectedDetent = needsLargeDetent ? .large : .height(contentHeight)
+    }
+
+    private func money(_ amount: Int) -> String {
+        guard amount % 10_000 != 0 else { return "$\(amount / 10_000) 万" }
+        return String(format: "$%.1f 万", Double(amount) / 10_000)
+    }
+}
+
+private struct SecondRoundSigningLayout: Equatable {
+    var header: CGFloat = 0
+    var actions: CGFloat = 0
+}
+
+private struct SecondRoundSigningLayoutKey: PreferenceKey {
+    static var defaultValue = SecondRoundSigningLayout()
+
+    static func reduce(value: inout SecondRoundSigningLayout, nextValue: () -> SecondRoundSigningLayout) {
+        let next = nextValue()
+        if next.header > 0 { value.header = next.header }
+        if next.actions > 0 { value.actions = next.actions }
     }
 }
