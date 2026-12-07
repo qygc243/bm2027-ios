@@ -20,7 +20,7 @@ final class ScheduleTests: XCTestCase {
             for seed in seeds {
                 let leagueCalendar = LeagueCalendar(startYear: year)
                 let started = ProcessInfo.processInfo.systemUptime
-                let calendar = SeasonSchedule.makeCalendar(
+                let calendar = try SeasonSchedule.makeCalendar(
                     teams: teams,
                     leagueCalendar: leagueCalendar,
                     seed: seed
@@ -67,7 +67,7 @@ final class ScheduleTests: XCTestCase {
         }
 
         XCTAssertNotEqual(schedules["2026-2027"], schedules["2026-7"])
-        let repeated = SeasonSchedule.makeCalendar(
+        let repeated = try SeasonSchedule.makeCalendar(
             teams: teams,
             leagueCalendar: LeagueCalendar(startYear: 2026),
             seed: 2027
@@ -78,6 +78,35 @@ final class ScheduleTests: XCTestCase {
                 + "back-to-backs \(minimumBackToBacks)...\(maximumBackToBacks); "
                 + "ordinary daily games \(minimumOrdinaryGamesPerDay)...\(maximumOrdinaryGamesPerDay)"
         )
+    }
+
+    func testRolloverSeedAndYearSeedSweepGenerateSchedules() throws {
+        let teams = try Roster.bundled().teams
+        let sweepStarted = ProcessInfo.processInfo.systemUptime
+        let rolloverSchedule = try SeasonSchedule.makeCalendar(
+            teams: teams,
+            leagueCalendar: LeagueCalendar(startYear: 2028),
+            seed: 9_646_298_338_427_956_326
+        )
+        XCTAssertEqual(rolloverSchedule.reduce(0) { $0 + $1.count }, 1_230)
+
+        for year in 2026...2030 {
+            let leagueCalendar = LeagueCalendar(startYear: year)
+            for rawSeed in 0..<10 {
+                let schedule = try SeasonSchedule.makeCalendar(
+                    teams: teams,
+                    leagueCalendar: leagueCalendar,
+                    seed: UInt64(rawSeed)
+                )
+                XCTAssertEqual(
+                    schedule.reduce(0) { $0 + $1.count },
+                    1_230,
+                    "Expected 1230 games for \(year), seed \(rawSeed)"
+                )
+            }
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - sweepStarted
+        print("Schedule seed sweep generated 1,001 schedules in \(elapsed)s")
     }
 
     private func validate(_ calendar: [[Fixture]], teams: [Team], leagueCalendar: LeagueCalendar) {

@@ -9,14 +9,16 @@ struct ScheduleDesk: View {
     @State private var pickingDay = false
     @State private var showCalendar = false
     @State private var showNews = false
+    @State private var showSeasonSummary = false
     @State private var scoutingFixture: Fixture?
     @State private var pendingScoutingResult: GameResult?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
-                       subtitle: "\(seasonYearLabel(season)) \(season.phaseTitle) · " + seasonDateLabel(season.currentDate),
+                       subtitle: "\(seasonYearLabel(season)) \(isRenewalWindow ? "续约窗口" : season.phaseTitle) · " + seasonDateLabel(season.currentDate),
                        control: "赛季日历", icon: "calendar") { showCalendar = true }
+            if isRenewalWindow { renewalStopCard }
             if season.phase == .playIn, case .directlyQualified(let seed) = season.userPostseasonStatus {
                 postseasonStatusCard(title: "附加赛", detail: "你的球队\(team.conference == .east ? "东部" : "西部")第 \(seed)，直接进季后赛",
                                      symbol: "checkmark.seal.fill", accent: Theme.win)
@@ -37,16 +39,37 @@ struct ScheduleDesk: View {
                     postseasonMilestoneCard(keyDate)
                 }
             } else {
-                noGameStatus
-                if season.day < season.leagueCalendar.renewalsDay { advanceControls }
+                if isRenewalWindow {
+                    advanceControls
+                } else {
+                    noGameStatus
+                    if season.day < season.leagueCalendar.renewalsDay {
+                        advanceControls
+                    }
+                }
             }
-            newsSection
+            if isRenewalWindow {
+                offseasonNewsSection
+            } else {
+                newsSection
+            }
         }
         .sheet(isPresented: $showCalendar) {
             SeasonCalendarSheet(season: season, teamID: team.id)
         }
         .sheet(isPresented: $showNews) {
             AllNewsSheet(season: season, team: team)
+        }
+        .sheet(isPresented: $showSeasonSummary) {
+            NavigationStack {
+                SeasonSummaryDesk(season: season, archives: game.archives, team: team)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("关闭") { showSeasonSummary = false }
+                        }
+                    }
+            }
+            .environmentObject(game)
         }
         .sheet(isPresented: $pickingDay) {
             AdvancePickerSheet(season: season, teamID: team.id) { target, label in
@@ -73,7 +96,11 @@ struct ScheduleDesk: View {
         let postseason = season.day > season.lastDay && season.day < season.leagueCalendar.renewalsDay
         return VStack(spacing: 8) {
             LazyVGrid(columns: columns, spacing: 8) {
-                if postseason {
+                if isRenewalWindow {
+                    quickAdvanceButton(title: "一天", span: .day)
+                    quickAdvanceButton(title: "选秀", span: .draft)
+                    quickAdvanceButton(title: "自由市场", span: .freeAgency)
+                } else if postseason {
                     quickAdvanceButton(title: "一天", span: .day)
                     quickAdvanceButton(title: "本轮", span: .playoffRound)
                     quickAdvanceButton(title: "季后赛", span: .postseason)
@@ -88,10 +115,94 @@ struct ScheduleDesk: View {
                     quickAdvanceTile(title: "模拟到…", subtitle: "在日历上选", highlighted: true)
                 }
                 .buttonStyle(.plain)
-                .disabled(game.busy || season.day >= season.leagueCalendar.renewalsDay)
+                .disabled(game.busy || season.day >= season.leagueCalendar.freeAgencyDay)
             }
         }
         .disabled(game.busy)
+    }
+
+    private var isRenewalWindow: Bool {
+        season.day >= season.leagueCalendar.renewalsDay
+            && season.day < season.leagueCalendar.freeAgencyDay
+    }
+
+    private var renewalStopCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("OFFSEASON")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .tracking(1.5)
+                    .foregroundStyle(Theme.mint)
+                Spacer()
+                Text("6/22 — 6/30")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+            }
+            Text("续约")
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(Theme.ink)
+            Text("\(season.userRenewalAssets.filter { $0.kind == .player }.count) 名球员合同到期 · 6 月 30 日前谈妥，未续约球员将在 7 月 1 日进入自由市场。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 0) {
+                renewalStep("续约", day: season.leagueCalendar.renewalsDay)
+                renewalStep("选秀", day: season.leagueCalendar.draftRound1Day)
+                renewalStep("自由市场", day: season.leagueCalendar.freeAgencyDay)
+                renewalStep("新赛季", day: season.leagueCalendar.nextOpeningDay)
+            }
+            Button {
+                game.showRenewals = true
+            } label: {
+                HStack(spacing: 7) {
+                    Text("前往续约")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Theme.mint, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(game.busy)
+        }
+        .padding(14)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line) }
+    }
+
+    private func renewalStep(_ title: String, day: Int) -> some View {
+        let nextDate = [
+            season.leagueCalendar.draftRound1Day,
+            season.leagueCalendar.freeAgencyDay,
+            season.leagueCalendar.nextOpeningDay
+        ].first(where: { $0 > day }) ?? season.leagueCalendar.nextOpeningDay
+        let current = season.day >= day && season.day < nextDate
+        let completed = season.day >= nextDate
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                Circle()
+                    .fill(current || completed ? Theme.mint : Theme.line)
+                    .frame(width: 7, height: 7)
+                Text(title)
+                    .font(.system(size: 9, weight: current ? .bold : .medium))
+                    .foregroundStyle(current ? Theme.ink : Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(seasonShortDateLabel(day: day, in: season))
+                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if title != "新赛季" {
+                Rectangle()
+                    .fill(current || completed ? Theme.mint.opacity(0.35) : Theme.line)
+                    .frame(height: 1)
+                    .padding(.horizontal, 3)
+                    .padding(.top, 3)
+            }
+        }
     }
 
     private var noGameStatus: some View {
@@ -118,6 +229,22 @@ struct ScheduleDesk: View {
                 accent: Theme.gold
             ))
         default:
+            if isRenewalWindow {
+                return AnyView(postseasonStatusCard(
+                    title: "续约窗口开启",
+                    detail: "处理到期合同，推进至 7 月 1 日前完成续约。",
+                    symbol: "pencil.and.list.clipboard",
+                    accent: Theme.gold
+                ))
+            }
+            if season.phase == .freeAgency {
+                return AnyView(postseasonStatusCard(
+                    title: "自由市场已开启",
+                    detail: "本次续约处理已完成，可查看阵容与球员池。",
+                    symbol: "person.3.fill",
+                    accent: Theme.mint
+                ))
+            }
             if season.phase == .regularSeason {
                 return AnyView(postseasonStatusCard(
                     title: "82 场全部完成",
@@ -197,7 +324,10 @@ struct ScheduleDesk: View {
             guard let target else { return }
             Task { await game.advance(through: target, label: title) }
         } label: {
-            quickAdvanceTile(title: title, subtitle: target.map { "到 " + seasonShortDateLabel(day: $0, in: season) } ?? "已结束")
+            let destination = span == .freeAgency
+                ? seasonShortDateLabel(day: season.leagueCalendar.freeAgencyDay, in: season)
+                : target.map { seasonShortDateLabel(day: $0, in: season) }
+            quickAdvanceTile(title: title, subtitle: destination.map { "到 " + $0 } ?? "已结束")
         }
         .buttonStyle(.plain)
         .disabled(game.busy || target == nil)
@@ -284,6 +414,57 @@ struct ScheduleDesk: View {
                 .deskCard()
             }
         }
+    }
+
+    private var offseasonNewsSection: some View {
+        let champion = season.summary.flatMap { season.team($0.championID)?.name }
+        return VStack(spacing: 8) {
+            Button { showNews = true } label: {
+                offseasonRow(
+                    title: "联盟续约动态",
+                    detail: season.renewalNews ?? "查看今天的联盟续约动态",
+                    symbol: "arrow.left.arrow.right",
+                    accent: Theme.gold
+                )
+            }
+            .buttonStyle(.plain)
+            Button { showSeasonSummary = true } label: {
+                offseasonRow(
+                    title: "赛季总结",
+                    detail: champion.map { "总冠军 · \($0)" } ?? "查看本赛季总结",
+                    symbol: "trophy.fill",
+                    accent: Theme.mint
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func offseasonRow(title: String, detail: String, symbol: String, accent: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(accent)
+                .frame(width: 30, height: 30)
+                .background(Theme.tab, in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Text(detail)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.muted)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .deskCard()
     }
 
     private func matchup(next: Fixture, opponent: Team) -> some View {
