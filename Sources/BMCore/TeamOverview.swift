@@ -131,6 +131,15 @@ public extension Season {
                 kind: .story(renewalNews)
             ))
         }
+        for (index, text) in draftNews.enumerated() {
+            let eventDay = text.contains("第 2 轮") || text.contains("次轮")
+                ? leagueCalendar.draftRound2Day : leagueCalendar.draftRound1Day
+            items.append(NewsItem(
+                id: "draft-\(leagueCalendar.startYear)-\(index)",
+                date: leagueCalendar.date(of: eventDay),
+                kind: .story(text)
+            ))
+        }
         for series in allPostseasonSeries() where series.isComplete
             && (series.series.higherSeedTeamID == userTeamID || series.series.lowerSeedTeamID == userTeamID) {
             guard let winnerID = series.winnerID,

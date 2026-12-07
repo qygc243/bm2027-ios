@@ -136,6 +136,10 @@ final class AwardsTests: XCTestCase {
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: loaded.players.map { ($0.id, honorValues($0.honors)) }), savedHonors)
 
         while season.day <= season.yearLastDay {
+            if season.awaitingUserDraftPick {
+                XCTAssertTrue(season.autoResolveUserDraftPick())
+                continue
+            }
             _ = try season.simulateNextDay()
         }
         let honorsAtSeasonEnd = Dictionary(uniqueKeysWithValues: season.players.map { ($0.id, honorValues($0.honors)) })
@@ -146,8 +150,11 @@ final class AwardsTests: XCTestCase {
         XCTAssertEqual(archive.awards, awards)
         XCTAssertEqual(archive.summary, summary)
         for player in league.season.players {
-            let expected = try XCTUnwrap(honorsAtSeasonEnd[player.id])
-            XCTAssertEqual(honorValues(player.honors), expected)
+            if let expected = honorsAtSeasonEnd[player.id] {
+                XCTAssertEqual(honorValues(player.honors), expected)
+            } else {
+                XCTAssertTrue(honorValues(player.honors).allSatisfy { $0 == 0 })
+            }
         }
     }
 

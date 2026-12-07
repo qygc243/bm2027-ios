@@ -9,11 +9,12 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(season.lastDay, season.calendar.count - 1)
         XCTAssertEqual(season.yearLastDay, season.leagueCalendar.nextOpeningDay - 1)
         XCTAssertEqual(season.keyDates.map(\.kind), [
-            .playIn, .playoffs, .renewals, .draftRound1, .draftRound2, .freeAgency, .newSeason
+            .playIn, .playoffs, .lottery, .renewals, .draftRound1, .draftRound2, .freeAgency, .newSeason
         ])
         XCTAssertEqual(season.keyDates.map(\.day), [
             season.leagueCalendar.regularSeasonLastDay + 1,
             season.leagueCalendar.playoffsStartDay,
+            season.leagueCalendar.lotteryDay,
             season.leagueCalendar.renewalsDay,
             season.leagueCalendar.draftRound1Day,
             season.leagueCalendar.draftRound2Day,
@@ -21,7 +22,7 @@ final class LeagueTests: XCTestCase {
             season.leagueCalendar.nextOpeningDay
         ])
         XCTAssertEqual(season.keyDates.map(\.title), [
-            "附加赛", "季后赛", "续约", "选秀首轮", "选秀次轮", "自由市场", "新赛季"
+            "附加赛", "季后赛", "选秀抽签", "续约", "选秀首轮", "选秀次轮", "自由市场", "新赛季"
         ])
         XCTAssertEqual(season.milestones.count, 3)
 
@@ -52,13 +53,20 @@ final class LeagueTests: XCTestCase {
                 checkedOffseasonRecovery = true
             }
 
-            _ = try season.simulate(through: season.yearLastDay)
+            while season.day < nextKeyDate.day {
+                if season.awaitingUserDraftPick {
+                    XCTAssertTrue(season.autoResolveUserDraftPick())
+                } else {
+                    _ = try season.simulate(through: season.yearLastDay)
+                }
+            }
             if startingDay > season.lastDay {
                 XCTAssertEqual(season.results.count, resultsBefore)
             }
 
             let expectedPhase: SeasonPhase
             switch nextKeyDate.kind {
+            case .lottery: expectedPhase = .lottery
             case .playIn: expectedPhase = .playIn
             case .playoffs: expectedPhase = .playoffs
             case .renewals: expectedPhase = .renewals
@@ -74,7 +82,7 @@ final class LeagueTests: XCTestCase {
             ].contains(nextKeyDate.kind)
             if conditionalRoundStart && !season.userAliveInPlayoffs {
                 XCTAssertGreaterThan(season.day, nextKeyDate.day)
-                XCTAssertEqual(season.phase, .renewals)
+                XCTAssertTrue([SeasonPhase.lottery, .renewals].contains(season.phase))
             } else {
                 XCTAssertEqual(season.day, nextKeyDate.day)
                 XCTAssertEqual(season.phase, expectedPhase)
@@ -82,6 +90,10 @@ final class LeagueTests: XCTestCase {
         }
 
         XCTAssertTrue(checkedOffseasonRecovery)
+        XCTAssertEqual(season.draftState?.picks.filter { $0.playerID != nil }.count, 60)
+        let pickedProspectIDs = Set(season.draftState?.picks.compactMap(\.playerID) ?? [])
+        XCTAssertEqual(season.draftProspects.filter { !pickedProspectIDs.contains($0.id) }.count, 15)
+        XCTAssertGreaterThan(season.freeAgents.count, 694)
         XCTAssertEqual(season.results.count, 1_230)
         XCTAssertNil(season.targetDay(for: .day))
         XCTAssertThrowsError(try season.simulateNextDay()) {
@@ -127,6 +139,8 @@ final class LeagueTests: XCTestCase {
             XCTAssertEqual(player.age, oldPlayer.age + 1)
             XCTAssertEqual(player.yearsLeague, oldPlayer.yearsLeague + 1)
             XCTAssertEqual(player.contractYears, oldPlayer.pendingContract?.years ?? max(0, oldPlayer.contractYears - 1))
+            XCTAssertEqual(player.salary, oldPlayer.pendingContract?.salary ?? oldPlayer.salary)
+            XCTAssertNil(player.pendingContract)
             XCTAssertEqual(player.energy, 99)
             XCTAssertEqual(player.injuryState, oldPlayer.injuryState)
         }
@@ -373,6 +387,10 @@ final class LeagueTests: XCTestCase {
 
     private func finishYear(_ season: inout Season) throws {
         while season.phase != .complete {
+            if season.awaitingUserDraftPick {
+                XCTAssertTrue(season.autoResolveUserDraftPick())
+                continue
+            }
             _ = try season.simulate(through: season.yearLastDay)
         }
     }

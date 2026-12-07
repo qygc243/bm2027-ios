@@ -5,9 +5,9 @@ final class RosterImportTests: XCTestCase {
     func testCompleteRosterAndCoaches() throws {
         let season = try Season(roster: .bundled())
 
-        XCTAssertEqual(season.players.count, 1191)
+        XCTAssertEqual(season.players.count, 1266)
         XCTAssertEqual(season.players.filter { (1...30).contains($0.teamID) }.count, 512)
-        XCTAssertEqual(season.freeAgents.count, 679)
+        XCTAssertEqual(season.freeAgents.count, 754)
         XCTAssertEqual(season.coaches.count, 70)
         XCTAssertEqual(season.coaches.filter { (1...30).contains($0.teamID) }.count, 30)
         for team in season.teams {
@@ -62,7 +62,7 @@ final class RosterImportTests: XCTestCase {
 
         XCTAssertEqual(decoded.coaches.count, 70)
         XCTAssertEqual(decoded.coach(of: 1)?.englishName, "Joe Mazzulla")
-        XCTAssertEqual(decoded.freeAgents.count, 679)
+        XCTAssertEqual(decoded.freeAgents.count, 754)
         XCTAssertEqual(decoded.freeAgents.map(\.id), season.freeAgents.map(\.id))
     }
 }

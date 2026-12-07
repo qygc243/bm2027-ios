@@ -18,7 +18,13 @@ struct ScheduleDesk: View {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
                        subtitle: "\(seasonYearLabel(season)) \(isRenewalWindow ? "续约窗口" : season.phaseTitle) · " + seasonDateLabel(season.currentDate),
                        control: "赛季日历", icon: "calendar") { showCalendar = true }
-            if isRenewalWindow { renewalStopCard }
+            if isLotteryStopWindow {
+                lotteryStopCard
+            } else if isDraftWindow {
+                draftStopCard
+            } else if isRenewalWindow {
+                renewalStopCard
+            }
             if season.phase == .playIn, case .directlyQualified(let seed) = season.userPostseasonStatus {
                 postseasonStatusCard(title: "附加赛", detail: "你的球队\(team.conference == .east ? "东部" : "西部")第 \(seed)，直接进季后赛",
                                      symbol: "checkmark.seal.fill", accent: Theme.win)
@@ -48,9 +54,14 @@ struct ScheduleDesk: View {
                     }
                 }
             }
-            if isRenewalWindow {
+            if isDraftWindow {
+                draftNewsSection
+            } else if isRenewalWindow {
                 offseasonNewsSection
             } else {
+                if season.lotteryResult != nil && season.day < season.leagueCalendar.renewalsDay {
+                    lotteryResultNews
+                }
                 newsSection
             }
         }
@@ -96,7 +107,21 @@ struct ScheduleDesk: View {
         let postseason = season.day > season.lastDay && season.day < season.leagueCalendar.renewalsDay
         return VStack(spacing: 8) {
             LazyVGrid(columns: columns, spacing: 8) {
-                if isRenewalWindow {
+                if isDraftWindow {
+                    Button {
+                        Task { await game.advance(through: season.day, label: "到我的签") }
+                    } label: {
+                        quickAdvanceTile(title: "到我的签", subtitle: "处理前序选秀权", highlighted: true)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        Task { await game.advance(through: season.day, label: "本轮") }
+                    } label: {
+                        quickAdvanceTile(title: "本轮", subtitle: "逐签推进")
+                    }
+                    .buttonStyle(.plain)
+                    quickAdvanceButton(title: "自由市场", span: .freeAgency)
+                } else if isRenewalWindow {
                     quickAdvanceButton(title: "一天", span: .day)
                     quickAdvanceButton(title: "选秀", span: .draft)
                     quickAdvanceButton(title: "自由市场", span: .freeAgency)
@@ -124,6 +149,155 @@ struct ScheduleDesk: View {
     private var isRenewalWindow: Bool {
         season.day >= season.leagueCalendar.renewalsDay
             && season.day < season.leagueCalendar.freeAgencyDay
+    }
+
+    private var isLotteryStopWindow: Bool {
+        season.day >= season.leagueCalendar.lotteryDay
+            && season.day < season.leagueCalendar.renewalsDay
+            && season.lotteryResult == nil
+    }
+
+    private var isDraftWindow: Bool {
+        season.day >= season.leagueCalendar.draftRound1Day
+            && season.day < season.leagueCalendar.freeAgencyDay
+    }
+
+    private var draftStopCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("OFFSEASON")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .tracking(1.5)
+                    .foregroundStyle(Theme.mint)
+                Spacer()
+                Text("6/24 — 6/25")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+            }
+            Text("选秀首轮")
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(Theme.ink)
+            Text("联盟球队按常规赛顺位选择新秀；轮到你时可从完整名单中选择或放弃选秀权。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 0) {
+                renewalStep("续约", day: season.leagueCalendar.renewalsDay)
+                renewalStep("选秀", day: season.leagueCalendar.draftRound1Day)
+                renewalStep("自由市场", day: season.leagueCalendar.freeAgencyDay)
+                renewalStep("新赛季", day: season.leagueCalendar.nextOpeningDay)
+            }
+            Button {
+                Task { await game.openDraft() }
+            } label: {
+                HStack(spacing: 7) {
+                    Text("前往选秀大会")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Theme.mint, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(game.busy)
+        }
+        .padding(14)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line) }
+    }
+
+    private var lotteryStopCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("选秀乐透")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(Theme.mint)
+                Spacer()
+                Text("5/12")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+            }
+            Text("选秀乐透抽签")
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(Theme.ink)
+            Text("查看 14 支乐透球队的状元签与前四顺位概率，或揭晓抽签结果。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                game.openLottery()
+            } label: {
+                HStack(spacing: 7) {
+                    Text("查看乐透抽签")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Theme.mint, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(game.busy)
+        }
+        .padding(14)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var lotteryResultNews: some View {
+        Button {
+            game.openLottery()
+        } label: {
+            offseasonRow(
+                title: "选秀乐透结果已公布",
+                detail: season.draftNews.first(where: { $0.contains("乐透抽签完成") }) ?? "查看乐透抽签与前四顺位",
+                symbol: "sparkles",
+                accent: Theme.gold
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var draftNewsSection: some View {
+        VStack(spacing: 8) {
+            if !season.pendingSecondRoundPlayers.isEmpty {
+                Button {
+                    Task { await game.openDraft() }
+                } label: {
+                    offseasonRow(
+                        title: "次轮新秀待签约",
+                        detail: "\(season.pendingSecondRoundPlayers.count) 名次轮新秀等待你的决定",
+                        symbol: "signature",
+                        accent: Theme.gold
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            Button {
+                Task { await game.openDraft() }
+            } label: {
+                offseasonRow(
+                    title: season.draftState?.finished == true ? "选秀结果" : "选秀顺位",
+                    detail: season.draftState?.finished == true
+                        ? "首轮与次轮选秀结果"
+                        : season.draftState?.orderAnnounced == true
+                            ? "首轮与次轮顺位已公布"
+                            : "查看新秀名单与选秀顺位",
+                    symbol: "list.number",
+                    accent: Theme.mint
+                )
+            }
+            .buttonStyle(.plain)
+            Button { showNews = true } label: {
+                offseasonRow(
+                    title: "续约结果",
+                    detail: season.renewalNews ?? "查看联盟续约动态",
+                    symbol: "arrow.left.arrow.right",
+                    accent: Theme.gold
+                )
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var renewalStopCard: some View {
@@ -403,6 +577,8 @@ struct ScheduleDesk: View {
                         NewsItemRow(item: item, season: season, team: team) {
                             if case .game(let result) = item.kind {
                                 game.selectedResult = result
+                            } else if case .story(let text) = item.kind, text.contains("选秀") {
+                                Task { await game.openDraft() }
                             }
                         }
                         if index < news.count - 1 {

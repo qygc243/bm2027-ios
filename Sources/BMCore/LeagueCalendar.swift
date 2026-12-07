@@ -21,6 +21,10 @@ public struct LeagueCalendar: Codable, Equatable, Sendable {
     public let summerLeagueDay: Int
     public let nextOpeningDay: Int
 
+    public var lotteryDay: Int {
+        Self.dayIndex(Self.date(year: startYear + 1, month: 5, day: 12), from: openingDate)
+    }
+
     public var regularSeasonDays: ClosedRange<Int> { openingDay...regularSeasonLastDay }
 
     public init(startYear: Int) {
