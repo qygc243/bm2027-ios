@@ -27,7 +27,7 @@ struct TradeProposalCarousel: View {
     private var title: String {
         switch mode {
         case .seek: "寻求报价"
-        case .ask: "\(partnerName) 的出价"
+        case .ask: "\(partnerName)的出价"
         case .counter: "对方还价"
         }
     }
@@ -37,7 +37,7 @@ struct TradeProposalCarousel: View {
         case .seek:
             "你送出 \(assetSummary) · \(Set(proposals.map(\.partnerID)).count) 支球队出价"
         case .ask:
-            "你想要 \(assetSummary) · \(partnerName) 给了 \(proposals.count) 个方案"
+            "你想要 \(assetSummary) · \(partnerName)给了 \(proposals.count) 个方案"
         case .counter:
             "对方调整后的方案 · 接受即成交"
         }
@@ -48,7 +48,7 @@ struct TradeProposalCarousel: View {
         case .seek:
             "左右滑动看各队方案，按对你的价值排序"
         case .ask:
-            "都是 \(partnerName) 自己挑的，接受即成交"
+            "都是\(partnerName)自己挑的，接受即成交"
         case .counter:
             nil
         }
@@ -61,97 +61,111 @@ struct TradeProposalCarousel: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geometry in
-                let cardWidth = geometry.size.width - 44
-                let stride = cardWidth + 12
-                VStack(spacing: 10) {
+                let cardWidth = geometry.size.width - 36
+                let stride = cardWidth + 10
+                VStack(spacing: 14) {
                     HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(title)
-                                .font(.system(size: 20, weight: .bold))
+                                .font(.system(size: 24, weight: .bold))
                                 .foregroundStyle(Theme.ink)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(subtitle)
-                                    .font(.system(size: 10, weight: .medium))
+                            Text(subtitle)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.dim2)
+                                .lineLimit(2)
+                            if let subtitleDetail {
+                                Text(subtitleDetail)
+                                    .font(.system(size: 12, weight: .regular))
                                     .foregroundStyle(Theme.muted)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                if let subtitleDetail {
-                                    Text(subtitleDetail)
-                                        .font(.system(size: 9, weight: .medium))
-                                        .foregroundStyle(Theme.muted.opacity(0.8))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                }
                             }
                         }
                         Spacer(minLength: 0)
-                        Button("关闭") { dismiss() }
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.mint)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Theme.muted)
+                                .frame(width: 32, height: 32)
+                                .background(Theme.chip, in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 18)
 
                     if proposals.isEmpty {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             Image(systemName: "magnifyingglass")
-                                .font(.system(size: 24, weight: .light))
+                                .font(.system(size: 32, weight: .light))
                                 .foregroundStyle(Theme.muted)
                             Text("暂时没有合适的报价")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(Theme.ink)
                             Text("可以调整我方筹码，或稍后再次询价。")
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.muted)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 220)
-                        .padding(20)
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                        .padding(24)
                     } else {
-                        HStack(spacing: 12) {
-                            ForEach(proposals.indices, id: \.self) { index in
-                                let proposal = proposals[index]
-                                TradeProposalCard(
-                                    season: season,
-                                    proposal: proposal,
-                                    index: index + 1,
-                                    total: proposals.count,
-                                    isBest: proposal.id == bestProposalID,
-                                    onLoad: { onLoad(proposal) },
-                                    onAccept: { onAccept(proposal) },
-                                    onPlayerDetail: onPlayerDetail
-                                )
-                                .frame(width: cardWidth)
-                                .opacity(index == page ? 1 : 0.55)
-                                .scaleEffect(index == page ? 1 : 0.96)
-                                .environmentObject(assets)
-                            }
-                        }
-                        .offset(x: (geometry.size.width - cardWidth) / 2 - CGFloat(page) * stride)
-                        .animation(.spring(response: 0.3, dampingFraction: 0.84), value: page)
-                        .gesture(
-                            DragGesture(minimumDistance: 15)
-                                .onEnded { value in
-                                    if value.translation.width < -45 {
-                                        page = min(proposals.count - 1, page + 1)
-                                    } else if value.translation.width > 45 {
-                                        page = max(0, page - 1)
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 14) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    ForEach(proposals.indices, id: \.self) { index in
+                                        let proposal = proposals[index]
+                                        TradeProposalCard(
+                                            season: season,
+                                            proposal: proposal,
+                                            index: index + 1,
+                                            total: proposals.count,
+                                            isBest: proposal.id == bestProposalID,
+                                            onLoad: { onLoad(proposal) },
+                                            onAccept: { onAccept(proposal) },
+                                            onPlayerDetail: onPlayerDetail
+                                        )
+                                        .frame(width: cardWidth)
+                                        .opacity(index == page ? 1 : 0.55)
+                                        .scaleEffect(index == page ? 1 : 0.96)
+                                        .environmentObject(assets)
                                     }
                                 }
-                        )
-                        .frame(width: geometry.size.width, alignment: .leading)
-                        .clipped()
+                                .offset(x: (geometry.size.width - cardWidth) / 2 - CGFloat(page) * stride)
+                                .animation(.spring(response: 0.3, dampingFraction: 0.84), value: page)
+                                .gesture(
+                                    DragGesture(minimumDistance: 15)
+                                        .onEnded { value in
+                                            if value.translation.width < -45 {
+                                                page = min(proposals.count - 1, page + 1)
+                                            } else if value.translation.width > 45 {
+                                                page = max(0, page - 1)
+                                            }
+                                        }
+                                )
+                                .frame(width: geometry.size.width, alignment: .leading)
+                                .clipped()
 
-                        HStack(spacing: 5) {
-                            ForEach(proposals.indices, id: \.self) { index in
-                                Capsule()
-                                    .fill(index == page ? Theme.mint : Theme.line)
-                                    .frame(width: index == page ? 17 : 5, height: 5)
+                                HStack(spacing: 6) {
+                                    ForEach(proposals.indices, id: \.self) { index in
+                                        Capsule()
+                                            .fill(index == page ? Theme.mint : Theme.line)
+                                            .frame(width: index == page ? 22 : 6, height: 6)
+                                    }
+                                }
+                                .padding(.top, 2)
+
+                                Text("接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.muted)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 18)
+                                    .padding(.bottom, 16)
                             }
                         }
-                        .padding(.top, 1)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Theme.background)
             }
             .background(Theme.background)
@@ -174,8 +188,8 @@ private struct TradeProposalCard: View {
     @EnvironmentObject private var assets: AssetLibrary
 
     private let tileColumns = [
-        GridItem(.flexible(), spacing: 6),
-        GridItem(.flexible(), spacing: 6)
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
     ]
 
     private var partner: Team? { season.team(proposal.partnerID) }
@@ -185,41 +199,59 @@ private struct TradeProposalCard: View {
     private var incomingPlayers: [Player] {
         proposal.incomingIDs.compactMap { id in season.players.first { $0.id == id } }.sorted { $0.id < $1.id }
     }
+    private var outgoingPicks: [TradePick] { proposal.outgoingPicks.sorted(by: tradePickSort) }
+    private var incomingPicks: [TradePick] { proposal.incomingPicks.sorted(by: tradePickSort) }
     private var sentNeutralValue: Double {
-        season.bundleValue(players: outgoingPlayers, picks: Array(proposal.outgoingPicks))
+        season.bundleValue(players: outgoingPlayers, picks: outgoingPicks)
     }
     private var receivedNeutralValue: Double {
-        season.bundleValue(players: incomingPlayers, picks: Array(proposal.incomingPicks))
+        season.bundleValue(players: incomingPlayers, picks: incomingPicks)
+    }
+    private var incomingSalary: Int {
+        incomingPlayers.reduce(0) { $0 + playerSalary($1) }
+    }
+    private var outgoingSalary: Int {
+        outgoingPlayers.reduce(0) { $0 + playerSalary($1) }
     }
     private var evaluation: TradeEvaluation? { try? season.evaluate(proposal.offer) }
 
     var body: some View {
         VStack(spacing: 0) {
             cardHeader
-            VStack(alignment: .leading, spacing: 7) {
+            Rectangle().fill(Theme.line).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 14) {
                 assetSection(
                     title: "你得到",
+                    salaryLabel: "收进 \(tradeSalaryMoney(incomingSalary))",
                     players: incomingPlayers,
-                    picks: proposal.incomingPicks.sorted(by: tradePickSort),
-                    color: Theme.mint
+                    picks: incomingPicks,
+                    accent: Theme.mint
                 )
-                HStack(spacing: 8) {
+
+                HStack(spacing: 10) {
                     Rectangle().fill(Theme.line).frame(height: 1)
                     Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                     Rectangle().fill(Theme.line).frame(height: 1)
                 }
-                .padding(.horizontal, 6)
+
                 assetSection(
                     title: "你送出",
+                    salaryLabel: "送出 \(tradeSalaryMoney(outgoingSalary))",
                     players: outgoingPlayers,
-                    picks: proposal.outgoingPicks.sorted(by: tradePickSort),
-                    color: Theme.gold
+                    picks: outgoingPicks,
+                    accent: Theme.muted
                 )
-                valuationBlock
-                ruleBlock
-                HStack(spacing: 7) {
+            }
+            .padding(16)
+
+            Rectangle().fill(Theme.line).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 12) {
+                valuationAndRules
+                HStack(spacing: 10) {
                     cardButton("载入交易台", icon: "square.and.pencil", primary: false, action: onLoad)
                     cardButton(
                         "接受方案",
@@ -230,79 +262,96 @@ private struct TradeProposalCard: View {
                     )
                 }
             }
-            .padding(9)
+            .padding(16)
+            .background(Theme.sub.opacity(0.65))
         }
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20))
         .overlay {
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(isBest ? Theme.mint.opacity(0.75) : Theme.line, lineWidth: isBest ? 1.4 : 1)
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(isBest ? Theme.mint.opacity(0.75) : Theme.line, lineWidth: isBest ? 1.5 : 1)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
     }
 
     private var cardHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             if let partner {
-                TeamMark(team: partner, warm: true, size: 31)
+                TeamMark(team: partner, warm: true, size: 42)
                     .environmentObject(assets)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text("\(partner?.city ?? "") \(partner?.name ?? "球队")")
-                        .font(.system(size: 11, weight: .bold))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(partner?.name ?? "球队")
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
-                    Text(partner.map { season.tradeStrategy(for: $0.id) } ?? "")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Theme.gold)
+                    if let partner {
+                        Text(season.tradeStrategy(for: partner.id))
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Theme.warm, in: Capsule())
+                    }
+                    if isBest {
+                        Text("最划算")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Theme.mint, in: Capsule())
+                    }
                 }
-                Text("方案 \(index)/\(total) · 耐心 \(season.tradePatience(for: proposal.partnerID))/5")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(Theme.muted)
+                if let partner {
+                    Text("\(partner.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: partner.id)) · 耐心 \(season.tradePatience(for: partner.id))/5")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
             }
-            Spacer(minLength: 2)
-            if isBest {
-                Text("最划算")
-                    .font(.system(size: 8, weight: .heavy))
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Theme.mint, in: Capsule())
-                    .fixedSize()
-            }
+            Spacer(minLength: 4)
+            Text("\(index) / \(total)")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.muted)
+                .fixedSize()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .background(Theme.tab)
     }
 
     private func assetSection(
         title: String,
+        salaryLabel: String,
         players: [Player],
         picks: [TradePick],
-        color: Color
+        accent: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        let totalAssets = players.count + picks.count
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
                 Text(title)
-                    .font(.system(size: 10, weight: .heavy))
-                    .foregroundStyle(Theme.ink)
-                Circle()
-                    .fill(color)
-                    .frame(width: 5, height: 5)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accent)
                 Spacer()
-                Text("\(players.count) 人 · \(picks.count) 签")
-                    .font(.system(size: 8, weight: .medium))
+                Text(salaryLabel)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.muted)
             }
-            if players.isEmpty && picks.isEmpty {
+            if totalAssets == 0 {
                 Text("无资产")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            } else if totalAssets == 1 {
+                if let player = players.first {
+                    singlePlayerRow(player)
+                } else if let pick = picks.first {
+                    singlePickRow(pick)
+                }
             } else {
-                LazyVGrid(columns: tileColumns, alignment: .leading, spacing: 5) {
+                LazyVGrid(columns: tileColumns, alignment: .leading, spacing: 10) {
                     ForEach(players) { player in
                         playerTile(player)
                     }
@@ -312,138 +361,188 @@ private struct TradeProposalCard: View {
                 }
             }
         }
-        .padding(7)
-        .background(Theme.background, in: RoundedRectangle(cornerRadius: 11))
     }
 
-    private func playerTile(_ player: Player) -> some View {
-        HStack(alignment: .top, spacing: 5) {
-            PlayerThumb(playerID: player.id, name: player.name, width: 28, height: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(player.name)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                Text("\(player.position.code) · \(player.age) 岁")
-                    .font(.system(size: 7, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                Text(playerSalaryText(player))
-                    .font(.system(size: 7, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                HStack(spacing: 3) {
-                    Text("\(player.rating)")
-                        .font(.system(size: 8, weight: .heavy, design: .rounded))
+    private func singlePlayerRow(_ player: Player) -> some View {
+        HStack(spacing: 12) {
+            PlayerThumb(playerID: player.id, name: player.name, width: 44, height: 54)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(player.name)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text("综评 \(player.rating)")
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
                         .foregroundStyle(Theme.mint)
-                    ForEach(Array(assetNotes(for: player).prefix(2).enumerated()), id: \.offset) { _, note in
-                        tinyTag(note, color: note.contains("伤病") || note.contains("看低") ? Theme.gold : Theme.mint)
-                    }
-                    if assetNotes(for: player).isEmpty && years(player) <= 1 {
-                        tinyTag("到期", color: Theme.muted)
+                }
+                Text("\(player.position.code) · \(player.age) 岁 · \(playerSalaryText(player))")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                let notes = assetNotes(for: player)
+                if !notes.isEmpty || years(player) <= 1 {
+                    HStack(spacing: 6) {
+                        ForEach(Array(notes.prefix(2).enumerated()), id: \.offset) { _, note in
+                            assetTag(note, color: note.contains("伤病") || note.contains("看低") ? Theme.gold : Theme.mint)
+                        }
+                        if notes.isEmpty && years(player) <= 1 {
+                            assetTag("到期", color: Theme.muted)
+                        }
                     }
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(5)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.4) { onPlayerDetail(player.id) }
+    }
+
+    private func singlePickRow(_ pick: TradePick) -> some View {
+        HStack(spacing: 12) {
+            pickBadge(pick, size: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(pickTitle(pick))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text("\(pickHolder(pick)) · 预计 \(pickRange(pick)) 顺位")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                if let note = assetNote(for: pick) {
+                    assetTag(note, color: note.contains("看低") ? Theme.gold : Theme.mint)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func playerTile(_ player: Player) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            PlayerThumb(playerID: player.id, name: player.name, width: 36, height: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(player.name)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text("\(player.position.code) · \(player.age) 岁")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                Text(playerSalaryText(player))
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text("综评 \(player.rating)")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Theme.mint)
+                if let note = assetNotes(for: player).first {
+                    assetTag(note, color: note.contains("伤病") || note.contains("看低") ? Theme.gold : Theme.mint)
+                } else if years(player) <= 1 {
+                    assetTag("到期", color: Theme.muted)
+                }
+            }
+            Spacer(minLength: 0)
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.4) { onPlayerDetail(player.id) }
     }
 
     private func pickTile(_ pick: TradePick) -> some View {
-        HStack(alignment: .top, spacing: 5) {
-            Image(systemName: "sportscourt")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(Theme.gold)
-                .frame(width: 27, height: 31)
-                .background(Theme.warm, in: RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 8) {
+            pickBadge(pick, size: 38)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(pickTitle(pick))
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.85)
                 Text("\(pickHolder(pick)) · \(pickRange(pick))")
-                    .font(.system(size: 7, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                 if let note = assetNote(for: pick) {
-                    tinyTag(note, color: note.contains("看低") ? Theme.gold : Theme.mint)
+                    assetTag(note, color: note.contains("看低") ? Theme.gold : Theme.mint)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var valuationBlock: some View {
-        HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("按你的估价")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-                Text("得到 \(format(receivedNeutralValue)) · 送出 \(format(sentNeutralValue))")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            Spacer(minLength: 2)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("净收益")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-                Text("\(proposal.userGain >= 0 ? "+" : "")\(format(proposal.userGain))")
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .foregroundStyle(proposal.userGain >= 0 ? Theme.mint : Theme.gold)
-            }
+    private func pickBadge(_ pick: TradePick, size: CGFloat) -> some View {
+        VStack(spacing: 1) {
+            Text(String(pick.draftYear))
+                .font(.system(size: size > 40 ? 11 : 10, weight: .heavy, design: .rounded))
+                .foregroundStyle(pick.round == 1 ? Theme.mint : Theme.gold)
+            Text(pick.round == 1 ? "首轮" : "次轮")
+                .font(.system(size: size > 40 ? 10 : 9, weight: .bold))
+                .foregroundStyle(pick.round == 1 ? Theme.mint : Theme.gold)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(Theme.background, in: RoundedRectangle(cornerRadius: 9))
+        .frame(width: size, height: size)
+        .background(pick.round == 1 ? Theme.active : Theme.warm, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private var ruleBlock: some View {
+    private var valuationAndRules: some View {
+        let total = max(1, receivedNeutralValue + sentNeutralValue)
+        let receivedRatio = min(0.88, max(0.12, receivedNeutralValue / total))
         let result = evaluation
-        let userAfter = season.roster(season.userTeamID).count - proposal.outgoingIDs.count + proposal.incomingIDs.count
-        let partnerAfter = season.roster(proposal.partnerID).count - proposal.incomingIDs.count + proposal.outgoingIDs.count
-        let rosterOK = rosterLimitPasses(before: season.roster(season.userTeamID).count, after: userAfter)
-            && rosterLimitPasses(before: season.roster(proposal.partnerID).count, after: partnerAfter)
-        let assetCountOK = proposal.outgoingIDs.count <= 5 && proposal.incomingIDs.count <= 5
-            && proposal.outgoingPicks.count <= 4 && proposal.incomingPicks.count <= 4
-        return VStack(spacing: 5) {
-            HStack(spacing: 5) {
-                ruleTag("薪金≤110%", result?.salaryRatioMatches)
-                ruleTag("硬工资帽", result?.hardCapPasses)
+        let userBefore = season.roster(season.userTeamID).count
+        let userAfter = userBefore - proposal.outgoingIDs.count + proposal.incomingIDs.count
+        let partnerBefore = season.roster(proposal.partnerID).count
+        let partnerAfter = partnerBefore - proposal.incomingIDs.count + proposal.outgoingIDs.count
+        let rosterOK = rosterLimitPasses(before: userBefore, after: userAfter)
+            && rosterLimitPasses(before: partnerBefore, after: partnerAfter)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("按你的估价 · 得到 \(format(receivedNeutralValue)) / 送出 \(format(sentNeutralValue))")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.dim2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 6)
+                Text("\(proposal.userGain >= 0 ? "+" : "")\(format(proposal.userGain))")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .foregroundStyle(proposal.userGain >= 0 ? Theme.mint : Theme.loss)
             }
-            HStack(spacing: 5) {
-                ruleTag("人数 \(userAfter)/\(partnerAfter)", rosterOK)
-                ruleTag("球员≤5 · 选秀权≤4", assetCountOK)
+
+            GeometryReader { bar in
+                HStack(spacing: 3) {
+                    Capsule()
+                        .fill(Theme.mint)
+                        .frame(width: max(8, (bar.size.width - 3) * receivedRatio))
+                    Capsule()
+                        .fill(Theme.loss.opacity(0.85))
+                }
+            }
+            .frame(height: 6)
+
+            HStack(spacing: 14) {
+                inlineCheck("超帽 ≤110%", result?.salaryRatioMatches == true)
+                inlineCheck("硬工资帽", result?.hardCapPasses == true)
+                inlineCheck("人数 \(userBefore)→\(userAfter)", rosterOK)
+                Spacer(minLength: 0)
             }
         }
     }
 
-    private func ruleTag(_ title: String, _ valid: Bool?) -> some View {
+    private func inlineCheck(_ title: String, _ valid: Bool) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: valid == true ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(valid == true ? Theme.mint : Theme.gold)
+            Image(systemName: valid ? "checkmark" : "xmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(valid ? Theme.mint : Theme.loss)
             Text(title)
-                .font(.system(size: 7, weight: .semibold))
-                .foregroundStyle(valid == true ? Theme.ink : Theme.gold)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(valid ? Theme.muted : Theme.loss)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
+                .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, minHeight: 22)
-        .background(Theme.background, in: RoundedRectangle(cornerRadius: 7))
     }
 
     private func cardButton(
@@ -455,24 +554,28 @@ private struct TradeProposalCard: View {
     ) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 37)
-                .background(primary ? Theme.mint : Theme.tab, in: RoundedRectangle(cornerRadius: 10))
-                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(primary ? Theme.accentBorder : Theme.line) }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(primary ? Theme.mint : Theme.chip, in: RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    if !primary {
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .disabled(disabled || !season.tradeWindowOpen)
     }
 
-    private func tinyTag(_ title: String, color: Color) -> some View {
+    private func assetTag(_ title: String, color: Color) -> some View {
         Text(title)
-            .font(.system(size: 6, weight: .bold))
+            .font(.system(size: 10, weight: .bold))
             .foregroundStyle(color)
             .lineLimit(1)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(color.opacity(0.12), in: Capsule())
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private func assetNotes(for player: Player) -> [String] {
