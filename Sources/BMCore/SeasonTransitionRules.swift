@@ -212,12 +212,14 @@ extension Season {
         var report = seasonTransitionReport ?? SeasonTransitionReport()
         let freeAgentCount = freeAgents.count
         if freeAgentCount > 80 {
-            let selected = freeAgents.sorted {
+            let selected = freeAgents.filter {
+                $0.age >= 33 && $0.yearsLeague > 2
+            }.sorted {
                 if $0.age != $1.age { return $0.age > $1.age }
                 if $0.rating != $1.rating { return $0.rating < $1.rating }
                 return $0.id < $1.id
             }.prefix(freeAgentCount - 80)
-            for player in selected where player.yearsLeague > 2 {
+            for player in selected {
                 guard let index = players.firstIndex(where: { $0.id == player.id }) else { continue }
                 retirePlayer(at: index, into: &report, allowCoachConversion: false)
             }

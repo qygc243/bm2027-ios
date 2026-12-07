@@ -313,7 +313,7 @@ final class SeasonTransitionTests: XCTestCase {
         }
     }
 
-    func testOctoberCleanupKeepsFreeAgentAndCoachPoolsWithinLimits() throws {
+    func testOctoberCleanupRetiresEligibleVeteranFreeAgents() throws {
         var season = try Season(roster: .bundled(), seed: 18)
         for index in season.players.indices {
             season.players[index].teamID = season.userTeamID
@@ -324,23 +324,16 @@ final class SeasonTransitionTests: XCTestCase {
             season.players[index].honors = honors
         }
         let freeAgentIndices = Array(season.players.indices.prefix(85))
-        let olderHigherRatedIndex = try XCTUnwrap(freeAgentIndices.max {
-            season.players[$0].rating < season.players[$1].rating
-        })
-        let youngLowerRatedIndex = try XCTUnwrap(freeAgentIndices.min {
-            season.players[$0].rating < season.players[$1].rating
-        })
-        XCTAssertGreaterThan(
-            season.players[olderHigherRatedIndex].rating,
-            season.players[youngLowerRatedIndex].rating
-        )
-        season.players[olderHigherRatedIndex].age = 50
-        season.players[youngLowerRatedIndex].age = 20
+        let youngStarIndex = freeAgentIndices[0]
+        let veteranIndex = freeAgentIndices[1]
+        season.players[youngStarIndex].age = 23
+        season.players[youngStarIndex].rating = 93
+        season.players[veteranIndex].age = 34
         for index in freeAgentIndices {
             season.players[index].teamID = 0
         }
-        let olderPlayerID = season.players[olderHigherRatedIndex].id
-        let youngPlayerID = season.players[youngLowerRatedIndex].id
+        let youngStarID = season.players[youngStarIndex].id
+        let veteranID = season.players[veteranIndex].id
         for index in season.coaches.indices {
             season.coaches[index].teamID = 0
             season.coaches[index].retired = false
@@ -348,11 +341,12 @@ final class SeasonTransitionTests: XCTestCase {
 
         season.processOctoberTransitionCleanup()
         let report = try XCTUnwrap(season.seasonTransitionReport)
-        XCTAssertEqual(season.freeAgents.count, 80)
-        XCTAssertEqual(report.retirees.count, 5)
-        XCTAssertEqual(report.hallOfFame.count, 5)
-        XCTAssertTrue(season.players.first { $0.id == olderPlayerID }?.retired == true)
-        XCTAssertTrue(season.freeAgents.contains { $0.id == youngPlayerID })
+        XCTAssertEqual(season.freeAgents.count, 84)
+        XCTAssertEqual(report.retirees.count, 1)
+        XCTAssertEqual(report.hallOfFame.count, 1)
+        XCTAssertTrue(season.players.first { $0.id == veteranID }?.retired == true)
+        XCTAssertTrue(season.freeAgents.contains { $0.id == youngStarID })
+        XCTAssertEqual(season.players.first { $0.id == youngStarID }?.rating, 93)
         XCTAssertEqual(season.coaches.filter { $0.teamID == 0 && !$0.retired }.count, 20)
     }
 
@@ -501,16 +495,39 @@ final class SeasonTransitionTests: XCTestCase {
             let startedAt = Date()
             let startRoster = league.season.players.filter { $0.teamID != 0 && !$0.retired }
             let startMean = meanRating(startRoster)
+            var previousTeamIDByPlayerID: [Int: Int] = [:]
+            var unrenewedAIPlayerIDs = Set<Int>()
             while league.season.phase != .complete {
+                for player in league.season.players where player.teamID != 0 && !player.retired {
+                    previousTeamIDByPlayerID[player.id] = player.teamID
+                }
+                if league.season.day == league.season.leagueCalendar.freeAgencyDay - 1 {
+                    unrenewedAIPlayerIDs = Set(league.season.players.compactMap { player in
+                        guard !player.retired,
+                              player.teamID != 0,
+                              player.teamID != league.season.userTeamID,
+                              player.rating >= 80,
+                              player.contractYears <= 1,
+                              player.pendingContract == nil else { return nil }
+                        return player.id
+                    })
+                }
                 if league.season.awaitingUserDraftPick {
                     XCTAssertTrue(league.season.autoResolveUserDraftPick())
                     continue
                 }
                 _ = try league.season.simulateNextDay()
             }
+            for player in league.season.players where player.teamID != 0 && !player.retired {
+                previousTeamIDByPlayerID[player.id] = player.teamID
+            }
+            let freeAgentsBeforeCleanup = league.season.freeAgents
+            let freeAgents80BeforeCleanup = freeAgentsBeforeCleanup.filter { $0.rating >= 80 }.count
+            let freeAgents85BeforeCleanup = freeAgentsBeforeCleanup.filter { $0.rating >= 85 }.count
             league.season.processOctoberTransitionCleanup()
             let endingSeason = league.season
             let report = try XCTUnwrap(endingSeason.seasonTransitionReport)
+            let endingPlayersByID = Dictionary(uniqueKeysWithValues: endingSeason.players.map { ($0.id, $0) })
             let endRoster = endingSeason.players.filter { $0.teamID != 0 && !$0.retired }
             let endMean = meanRating(endRoster)
             let potentialElevenBefore = try XCTUnwrap(report.potentialElevenBeforePlayoffReward)
@@ -525,6 +542,17 @@ final class SeasonTransitionTests: XCTestCase {
                 return "\(entry.name)(\(entry.age),\(entry.rating),\(teamName))"
             }.joined(separator: "; ")
             let rostered90 = endRoster.filter { $0.rating >= 90 }.count
+            let topFreeAgents = endingSeason.freeAgents.sorted {
+                if $0.rating != $1.rating { return $0.rating > $1.rating }
+                return $0.id < $1.id
+            }.prefix(10).map { player in
+                let previousTeam = previousTeamIDByPlayerID[player.id].map { String($0) } ?? "FA"
+                return "\(player.name)(\(player.age),\(player.rating),\(previousTeam))"
+            }.joined(separator: "; ")
+            let signedByOctober = unrenewedAIPlayerIDs.filter {
+                guard let player = endingPlayersByID[$0] else { return false }
+                return player.teamID != 0 && !player.retired
+            }.count
             print(
                 "M36 season \(seasonNumber) year=\(endingSeason.leagueCalendar.startYear) "
                     + "retirees=\(report.retirees.count) rostered=\(rosteredRetirees) FA=\(freeAgentRetirees) "
@@ -533,7 +561,11 @@ final class SeasonTransitionTests: XCTestCase {
                     + "fromPlayers=\(report.newCoachesFromPlayers.count) "
                     + "leagueRosteredMean=\(String(format: "%.2f→%.2f", startMean, endMean)) "
                     + "potential11=\(potentialElevenBefore)→\(potentialElevenAfter) "
-                    + "FAsAtRollover=\(endingSeason.freeAgents.count) rostered90+=\(rostered90) "
+                    + "FAsBeforeCleanup=\(freeAgentsBeforeCleanup.count) "
+                    + "FAs80+=\(freeAgents80BeforeCleanup) FAs85+=\(freeAgents85BeforeCleanup) "
+                    + "FAsAtRollover=\(endingSeason.freeAgents.count) top10FAsAfterCleanup=[\(topFreeAgents)] "
+                    + "aiExpiring80NotRenewed=\(unrenewedAIPlayerIDs.count) "
+                    + "aiExpiring80SignedByOctober=\(signedByOctober) rostered90+=\(rostered90) "
                     + "wall=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s"
             )
             try league.startNextSeason()
