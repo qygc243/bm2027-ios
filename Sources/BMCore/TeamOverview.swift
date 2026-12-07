@@ -159,6 +159,15 @@ public extension Season {
                 kind: .story("自由市场完成。\(details.joined(separator: "；"))")
             ))
         }
+        for (index, text) in freeAgencyNews.enumerated() {
+            let eventDay = text.contains("保障签约")
+                ? leagueCalendar.freeAgencyLastDay : leagueCalendar.freeAgencyDay
+            items.append(NewsItem(
+                id: "free-agency-news-\(leagueCalendar.startYear)-\(index)",
+                date: leagueCalendar.date(of: eventDay),
+                kind: .story(text)
+            ))
+        }
         for (index, text) in draftNews.enumerated() {
             let eventDay = text.contains("第 2 轮") || text.contains("次轮")
                 ? leagueCalendar.draftRound2Day : leagueCalendar.draftRound1Day

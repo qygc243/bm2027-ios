@@ -120,6 +120,8 @@ public struct Season: Codable, Sendable {
     public internal(set) var freeAgencyReport: FreeAgencyReport?
     public internal(set) var freeAgencyResolved = false
     public internal(set) var freeAgencyReportPresented = false
+    public internal(set) var freeAgencyNews: [String] = []
+    public internal(set) var midLevelExceptionUsedTeamIDs: Set<Int> = []
     public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
     public internal(set) var draftNews: [String] = []
@@ -177,7 +179,19 @@ public struct Season: Codable, Sendable {
         let nextSalaryIndex = previous.salaryIndex * (1 + growthRate)
 
         var nextPlayers = previous.players
+        let skippedOffseasonDays = max(
+            0,
+            previous.leagueCalendar.nextOpeningDay - previous.leagueCalendar.offseasonEndDay
+        )
         for index in nextPlayers.indices {
+            if previous.injuriesEnabled,
+               nextPlayers[index].teamID > 0,
+               !nextPlayers[index].retired {
+                nextPlayers[index].injuryState = max(
+                    0,
+                    nextPlayers[index].injuryState - skippedOffseasonDays
+                )
+            }
             nextPlayers[index].age += 1
             nextPlayers[index].yearsLeague += 1
             if let pending = nextPlayers[index].pendingContract {
@@ -247,6 +261,8 @@ public struct Season: Codable, Sendable {
         random = GameRandom(state: scheduleSeed)
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
         draftNews = []
+        freeAgencyNews = []
+        midLevelExceptionUsedTeamIDs = []
         openingRatings = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.rating) })
         seasonEndProcessed = false
         seasonTransitionReport = nil
@@ -322,10 +338,10 @@ public struct Season: Codable, Sendable {
     }
     public var currentDate: Date { leagueCalendar.date(of: min(day, yearLastDay)) }
     public var lastDay: Int { calendar.count - 1 }
-    public var yearLastDay: Int { leagueCalendar.nextOpeningDay }
+    public var yearLastDay: Int { leagueCalendar.offseasonEndDay }
     public var phase: SeasonPhase {
         let calendar = leagueCalendar
-        if day > calendar.nextOpeningDay { return .complete }
+        if day > calendar.offseasonEndDay { return .complete }
         if day >= calendar.freeAgencyDay { return .freeAgency }
         if day >= calendar.draftRound1Day { return .draft }
         if day >= calendar.renewalsDay { return .renewals }
@@ -358,7 +374,7 @@ public struct Season: Codable, Sendable {
             SeasonKeyDate(kind: .draftRound1, day: leagueCalendar.draftRound1Day, title: "选秀首轮"),
             SeasonKeyDate(kind: .draftRound2, day: leagueCalendar.draftRound2Day, title: "选秀次轮"),
             SeasonKeyDate(kind: .freeAgency, day: leagueCalendar.freeAgencyDay, title: "自由市场"),
-            SeasonKeyDate(kind: .newSeason, day: leagueCalendar.nextOpeningDay, title: "新赛季")
+            SeasonKeyDate(kind: .newSeason, day: leagueCalendar.offseasonEndDay, title: "新赛季")
         ]
         if postseason?.isAliveInPlayoffs(userTeamID, day: day, calendar: leagueCalendar) == true {
             dates.append(contentsOf: [
@@ -382,6 +398,8 @@ public struct Season: Codable, Sendable {
         return dates.sorted { $0.day < $1.day }
     }
     public var salaryCap: Int { SalaryRules.scaled(SalaryRules.baseCap, index: salaryIndex) }
+    public var hardCap: Int { SalaryRules.hardCap(for: salaryCap) }
+    public var midLevelExceptionAmount: Int { SalaryRules.midLevelException(for: salaryCap) }
     public var milestones: [SeasonMilestone] {
         [
             SeasonMilestone(kind: .tradeDeadline, day: leagueCalendar.tradeDeadlineDay, title: "交易截止日"),
@@ -519,8 +537,18 @@ public struct Season: Codable, Sendable {
 
     public var renewalCap: Int { salaryCap }
     public var renewalCeiling: Int { SalaryRules.renewalCeiling(cap: renewalCap) }
+    public func hasBirdRights(_ asset: RenewalAsset) -> Bool {
+        guard asset.kind == .player,
+              let player = players.first(where: {
+                  $0.id == asset.assetID && !$0.retired && $0.teamID == userTeamID && $0.contractYears <= 1
+              }) else { return false }
+        return PlayerRatings.overall(position: player.position, skills: player.skills) >= 83
+    }
+
     public func renewalOfferWithinCeiling(_ asset: RenewalAsset, salary: Int) -> Bool {
-        renewalPayrollAfterSigning(asset, salary: salary) <= renewalCeiling
+        let payroll = renewalPayrollAfterSigning(asset, salary: salary)
+        guard payroll <= hardCap else { return false }
+        return hasBirdRights(asset) || payroll <= renewalCeiling
     }
 
     public func renewalCommittedPayroll(teamID: Int, replacing asset: RenewalAsset? = nil) -> Int {
@@ -722,6 +750,11 @@ public struct Season: Codable, Sendable {
                 .prefix(10)
                 .filter { players[$0].contractYears <= 1 && players[$0].pendingContract == nil }
             var keepSet = Set(keepIndices)
+            for index in expiringIndices
+            where PlayerRatings.overall(position: players[index].position, skills: players[index].skills) >= 83 {
+                guard keepSet.insert(index).inserted else { continue }
+                keepIndices.append(index)
+            }
             for index in expiringIndices where committedCount + keepIndices.count < SalaryRules.rosterMin {
                 guard keepSet.insert(index).inserted else { continue }
                 keepIndices.append(index)
@@ -749,9 +782,12 @@ public struct Season: Codable, Sendable {
                     let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex)
                     let stepZeroOffer = RenewalRules.salary(base: base, step: 0)
                     let minSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
-                    let salary = projectedPayrolls[team.id, default: 0] + stepZeroOffer <= renewalCeiling
+                    let payroll = projectedPayrolls[team.id, default: 0]
+                    let salary = payroll + stepZeroOffer <= renewalCeiling
                         ? stepZeroOffer
                         : minSalary
+                    guard payroll + salary <= hardCap
+                        || (salary == minSalary && retainedCount < SalaryRules.rosterMin) else { continue }
                     players[index].pendingContract = PendingContract(
                         salary: salary,
                         years: RenewalRules.yearsContract(for: player, random: &random)
@@ -788,12 +824,16 @@ public struct Season: Codable, Sendable {
         let offers = stride(from: -20, through: 20, by: 5).map {
             RenewalRules.salary(base: base, step: $0)
         }
-        let baseIndex = RenewalRules.gaussianIndex(2...(offers.count - 3), random: &random)
-        for attempt in 0..<3 {
+        let birdRights = PlayerRatings.overall(position: player.position, skills: player.skills) >= 83
+        let gaussianIndex = RenewalRules.gaussianIndex(2...(offers.count - 3), random: &random)
+        let baseIndex = birdRights ? max(gaussianIndex, 4) : gaussianIndex
+        let attempts = birdRights ? 5 : 3
+        for attempt in 0..<attempts {
             let offerIndex = min(baseIndex + attempt, offers.count - 1)
             let years = RenewalRules.yearsContract(for: player, random: &random)
             let roll = Self.randomInt(0...100, random: &random)
-            guard payroll + offers[offerIndex] <= renewalCeiling else { continue }
+            let payrollLimit = birdRights ? hardCap : renewalCeiling
+            guard payroll + offers[offerIndex] <= payrollLimit else { continue }
             let step = -20 + offerIndex * 5
             if roll < RenewalRules.probability(
                 years: years,
@@ -1391,6 +1431,10 @@ public struct Season: Codable, Sendable {
             userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
             conferenceRank: reportConferenceRank()
         )
+        if simulatedDay > leagueCalendar.freeAgencyDay,
+           simulatedDay <= leagueCalendar.freeAgencyLastDay {
+            processDailyFreeAgencyMarket()
+        }
         day += 1
         if day >= leagueCalendar.renewalsDay && day < leagueCalendar.freeAgencyDay {
             beginRenewalsIfNeeded()
@@ -1404,7 +1448,7 @@ public struct Season: Codable, Sendable {
         }
         if day == leagueCalendar.freeAgencyDay { prepareFreeAgency() }
         createPostseasonIfNeeded()
-        if day == leagueCalendar.nextOpeningDay {
+        if day == leagueCalendar.offseasonEndDay {
             if var postseason {
                 postseason.prepareAvailableSeries(
                     calendar: leagueCalendar,
@@ -1649,7 +1693,8 @@ public struct Season: Codable, Sendable {
         case foundingYear, openingRatings, seasonEndProcessed, seasonTransitionReport
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
-        case freeAgencyResolved, freeAgencyReportPresented, releasedPlayerIDs
+        case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
+        case releasedPlayerIDs
         case draftState, draftNews, lotteryResult
     }
 
@@ -1696,6 +1741,11 @@ public struct Season: Codable, Sendable {
         freeAgencyReport = try container.decodeIfPresent(FreeAgencyReport.self, forKey: .freeAgencyReport)
         freeAgencyResolved = try container.decodeIfPresent(Bool.self, forKey: .freeAgencyResolved) ?? false
         freeAgencyReportPresented = try container.decodeIfPresent(Bool.self, forKey: .freeAgencyReportPresented) ?? false
+        freeAgencyNews = try container.decodeIfPresent([String].self, forKey: .freeAgencyNews) ?? []
+        midLevelExceptionUsedTeamIDs = try container.decodeIfPresent(
+            Set<Int>.self,
+            forKey: .midLevelExceptionUsedTeamIDs
+        ) ?? []
         releasedPlayerIDs = try container.decodeIfPresent([Int].self, forKey: .releasedPlayerIDs) ?? []
         draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
@@ -1911,13 +1961,18 @@ public struct Season: Codable, Sendable {
 
         let outgoingSalary = outgoing.reduce(0) { $0 + $1.salary }
         let incomingSalary = incoming.reduce(0) { $0 + $1.salary }
-        let userPayrollAfter = payroll(userTeamID) - outgoingSalary + incomingSalary
-        let partnerPayrollAfter = payroll(offer.partnerID) - incomingSalary + outgoingSalary
+        let userPayrollBefore = payroll(userTeamID)
+        let partnerPayrollBefore = payroll(offer.partnerID)
+        let userPayrollAfter = userPayrollBefore - outgoingSalary + incomingSalary
+        let partnerPayrollAfter = partnerPayrollBefore - incomingSalary + outgoingSalary
         let userSalaryMatches = userPayrollAfter <= salaryCap
             || Double(incomingSalary) <= Double(outgoingSalary) * SalaryRules.tradeOverCapRatio
         let partnerSalaryMatches = partnerPayrollAfter <= salaryCap
             || Double(outgoingSalary) <= Double(incomingSalary) * SalaryRules.tradeOverCapRatio
+        let userHardCapViolation = userPayrollAfter > hardCap && userPayrollAfter > userPayrollBefore
+        let partnerHardCapViolation = partnerPayrollAfter > hardCap && partnerPayrollAfter > partnerPayrollBefore
         let salaryMatches = userSalaryMatches && partnerSalaryMatches
+            && !userHardCapViolation && !partnerHardCapViolation
 
         let userName = team(userTeamID)?.name ?? "\(userTeamID)"
         let partnerName = team(offer.partnerID)?.name ?? "\(offer.partnerID)"
@@ -1942,7 +1997,13 @@ public struct Season: Codable, Sendable {
 
         let problem: String?
         let failure: GameError?
-        if !userSalaryMatches {
+        if userHardCapViolation {
+            problem = "\(userName) 交易后超过硬工资帽"
+            failure = .salaryMismatch
+        } else if partnerHardCapViolation {
+            problem = "\(partnerName) 交易后超过硬工资帽"
+            failure = .salaryMismatch
+        } else if !userSalaryMatches {
             problem = "\(userName) 交易后超帽，收进薪金不能超过送出的 110%"
             failure = .salaryMismatch
         } else if !partnerSalaryMatches {

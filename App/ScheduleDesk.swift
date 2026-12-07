@@ -237,7 +237,7 @@ struct ScheduleDesk: View {
                 renewalStep("续约", day: season.leagueCalendar.renewalsDay)
                 renewalStep("选秀", day: season.leagueCalendar.draftRound1Day)
                 renewalStep("自由市场", day: season.leagueCalendar.freeAgencyDay)
-                renewalStep("新赛季", day: season.leagueCalendar.nextOpeningDay)
+                renewalStep("新赛季", day: season.leagueCalendar.offseasonEndDay)
             }
             Button {
                 Task { await game.openDraft() }
@@ -282,7 +282,7 @@ struct ScheduleDesk: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 0) {
                 renewalStep("竞价日", day: season.leagueCalendar.freeAgencyDay)
-                renewalStep("新赛季", day: season.leagueCalendar.nextOpeningDay)
+                renewalStep("新赛季", day: season.leagueCalendar.offseasonEndDay)
             }
             Button {
                 Task { await game.openFreeAgency() }
@@ -433,7 +433,7 @@ struct ScheduleDesk: View {
                 renewalStep("续约", day: season.leagueCalendar.renewalsDay)
                 renewalStep("选秀", day: season.leagueCalendar.draftRound1Day)
                 renewalStep("自由市场", day: season.leagueCalendar.freeAgencyDay)
-                renewalStep("新赛季", day: season.leagueCalendar.nextOpeningDay)
+                renewalStep("新赛季", day: season.leagueCalendar.offseasonEndDay)
             }
             Button {
                 game.showRenewals = true
@@ -459,8 +459,8 @@ struct ScheduleDesk: View {
         let nextDate = [
             season.leagueCalendar.draftRound1Day,
             season.leagueCalendar.freeAgencyDay,
-            season.leagueCalendar.nextOpeningDay
-        ].first(where: { $0 > day }) ?? season.leagueCalendar.nextOpeningDay
+            season.leagueCalendar.offseasonEndDay
+        ].first(where: { $0 > day }) ?? season.leagueCalendar.offseasonEndDay
         let current = season.day >= day && season.day < nextDate
         let completed = season.day >= nextDate
         return HStack(spacing: 0) {

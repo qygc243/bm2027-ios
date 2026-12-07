@@ -552,6 +552,7 @@ final class SeasonTransitionTests: XCTestCase {
             let startMean = meanRating(startRoster)
             var previousTeamIDByPlayerID: [Int: Int] = [:]
             var unrenewedAIPlayerIDs = Set<Int>()
+            var bird83RenewedPlayerIDs = Set<Int>()
             while league.season.phase != .complete {
                 for player in league.season.players where player.teamID != 0 && !player.retired {
                     previousTeamIDByPlayerID[player.id] = player.teamID
@@ -564,6 +565,17 @@ final class SeasonTransitionTests: XCTestCase {
                               player.rating >= 80,
                               player.contractYears <= 1,
                               player.pendingContract == nil else { return nil }
+                        return player.id
+                    })
+                }
+                if league.season.day == league.season.leagueCalendar.freeAgencyDay {
+                    bird83RenewedPlayerIDs = Set(league.season.players.compactMap { player in
+                        guard !player.retired,
+                              player.teamID != 0,
+                              player.teamID != league.season.userTeamID,
+                              player.rating >= 83,
+                              player.contractYears <= 1,
+                              player.pendingContract != nil else { return nil }
                         return player.id
                     })
                 }
@@ -608,6 +620,28 @@ final class SeasonTransitionTests: XCTestCase {
                 guard let player = endingPlayersByID[$0] else { return false }
                 return player.teamID != 0 && !player.retired
             }.count
+            let freeAgents83 = endingSeason.freeAgents
+                .filter { $0.rating >= 83 }
+                .sorted {
+                    if $0.rating != $1.rating { return $0.rating > $1.rating }
+                    return $0.id < $1.id
+                }
+                .map { "\($0.name)(\($0.age),\($0.rating))" }
+                .joined(separator: "; ")
+            let mleSignings = endingSeason.midLevelExceptionUsedTeamIDs.count
+            let guaranteeSignings = endingSeason.freeAgencyNews.filter { $0.contains("保障签约") }.count
+            let aiReleases = endingSeason.freeAgencyNews.filter { $0.contains("裁掉") }.count
+            let aiPenaltyTotal = endingSeason.nextSeasonSalaryPenalties.reduce(0) { total, entry in
+                total + (entry.key == endingSeason.userTeamID ? 0 : entry.value)
+            }
+            let teamsOverHardCap = endingSeason.teams.filter {
+                endingSeason.renewalCommittedPayroll(teamID: $0.id) > endingSeason.hardCap
+            }.count
+            let aiRosterCounts = endingSeason.teams
+                .filter { $0.id != endingSeason.userTeamID }
+                .map { endingSeason.roster($0.id).count }
+            let aiRosterMinimum = aiRosterCounts.min() ?? 0
+            let aiRosterMaximum = aiRosterCounts.max() ?? 0
             print(
                 "M36 season \(seasonNumber) year=\(endingSeason.leagueCalendar.startYear) "
                     + "retirees=\(report.retirees.count) rostered=\(rosteredRetirees) FA=\(freeAgentRetirees) "
@@ -621,6 +655,11 @@ final class SeasonTransitionTests: XCTestCase {
                     + "FAsAtRollover=\(endingSeason.freeAgents.count) top10FAsAfterCleanup=[\(topFreeAgents)] "
                     + "aiExpiring80NotRenewed=\(unrenewedAIPlayerIDs.count) "
                     + "aiExpiring80SignedByOctober=\(signedByOctober) rostered90+=\(rostered90) "
+                    + "FA83=[\(freeAgents83)] bird83Renewed=\(bird83RenewedPlayerIDs.count) "
+                    + "mleSignings=\(mleSignings) guaranteeSignings=\(guaranteeSignings) "
+                    + "aiReleases=\(aiReleases) aiPenaltyTotal=\(aiPenaltyTotal) "
+                    + "teamsOverHardCap=\(teamsOverHardCap) "
+                    + "aiRosterMin/Max=\(aiRosterMinimum)/\(aiRosterMaximum) "
                     + "wall=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s"
             )
             try league.startNextSeason()

@@ -197,6 +197,10 @@ struct RenewalDesk: View {
                             .minimumScaleFactor(0.8)
                         HStack {
                             Text("现薪 \(salaryMoney(player.salary))")
+                            if season.hasBirdRights(asset) {
+                                Text("伯德条款")
+                                    .foregroundStyle(Theme.gold)
+                            }
                             Spacer()
                             if let pending = player.pendingContract {
                                 Text("已续 \(salaryMoney(pending.salary)) × \(pending.years) 年")

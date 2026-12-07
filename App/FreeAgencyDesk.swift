@@ -31,7 +31,9 @@ struct FreeAgencyDesk: View {
     private var season: Season { game.season ?? initialSeason }
     private var isBidDay: Bool { season.day == season.leagueCalendar.freeAgencyDay && !season.freeAgencyResolved }
     private var signingOpen: Bool {
-        (season.phase == .freeAgency && season.day > season.leagueCalendar.freeAgencyDay)
+        (season.phase == .freeAgency
+            && season.day > season.leagueCalendar.freeAgencyDay
+            && season.day <= season.leagueCalendar.freeAgencyLastDay)
             || (season.phase == .regularSeason && season.day <= season.lastDay)
     }
 
@@ -136,6 +138,12 @@ struct FreeAgencyDesk: View {
     }
 
     private var marketSubtitle: String {
+        if season.phase == .freeAgency,
+           season.day >= season.leagueCalendar.freeAgencyDay,
+           season.day <= season.leagueCalendar.freeAgencyLastDay {
+            let marketDay = season.day - season.leagueCalendar.freeAgencyDay + 1
+            return "第 \(marketDay)/7 天 · 7 月 8 日进入新赛季"
+        }
         if isBidDay { return "\(seasonYearLabel(season)) · 7 月 1 日竞价日 · 每名球员限报一次" }
         if signingOpen { return "\(seasonYearLabel(season)) · 直接谈判 · 最多 18 人" }
         return "\(seasonYearLabel(season)) · 自由球员名单"
@@ -176,6 +184,7 @@ struct FreeAgencyDesk: View {
         let cap = offseason ? season.renewalCap : season.salaryCap
         let rosterCount = season.roster(team.id).count
         let exception = SalaryRules.scaled(SalaryRules.minContractExceptionLimit, index: season.salaryIndex)
+        let midLevelUsed = season.midLevelExceptionUsedTeamIDs.contains(team.id)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -212,6 +221,13 @@ struct FreeAgencyDesk: View {
                 capMetric("帽下空间", salaryMoney(cap - committed), accent: committed <= cap)
                 Spacer()
                 capMetric("底薪特例", "≤ \(salaryMoney(exception))")
+            }
+            HStack(spacing: 0) {
+                capMetric("硬工资帽", salaryMoney(season.hardCap))
+                Spacer()
+                capMetric("中产例外", midLevelUsed ? "已用" : "本休赛期 1 次")
+                Spacer()
+                capMetric("中产金额", salaryMoney(season.midLevelExceptionAmount))
             }
         }
         .padding(12)
@@ -349,6 +365,7 @@ struct FreeAgencyDesk: View {
         let count = offerCount(asset)
         let bid = season.freeAgencyBid(for: asset)
         let used = season.freeAgencyBidAssetIDs.contains(asset)
+        let discount = Int(((1 - FreeAgencyRules.askingMultiplier(in: season)) * 100).rounded())
         return HStack(spacing: 9) {
             PlayerThumb(playerID: player.id, name: player.name, width: 40, height: 46)
             VStack(alignment: .leading, spacing: 4) {
@@ -368,9 +385,16 @@ struct FreeAgencyDesk: View {
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    Text("要价 \(salaryMoney(asking))")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("要价 \(salaryMoney(asking))")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        if discount > 0 {
+                            Text("已降 \(discount)%")
+                                .font(.system(size: 8, weight: .medium))
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
                     Spacer(minLength: 2)
                     if bid != nil {
                         Text("已报价 · \(count) 家竞价")
@@ -815,24 +839,37 @@ private struct FreeAgencyBidSheet: View {
     private var probability: Int { FreeAgencyRules.probability(for: offer, in: season) }
     private var bid: FreeAgencyBid? { season.freeAgencyBid(for: asset) }
     private var used: Bool { season.freeAgencyBidAssetIDs.contains(asset) }
-    private var offseasonPayroll: Int {
-        season.renewalCommittedPayroll(teamID: team.id)
+    private var signingDecision: FreeAgencySigningDecision {
+        season.freeAgencySigningDecision(
+            for: asset,
+            salary: salary,
+            years: years,
+            teamID: team.id
+        )
     }
-    private var payrollAfter: Int {
-        guard asset.kind == .coach,
-              let currentCoach = season.coaches.first(where: { $0.teamID == team.id }) else {
-            return offseasonPayroll + salary
-        }
-        let replacedSalary = currentCoach.pendingContract?.salary ?? currentCoach.salary
-        let penalty = currentCoach.pendingContract.map { $0.salary * $0.years }
-            ?? currentCoach.salary * max(0, currentCoach.contractYears - 1)
-        return offseasonPayroll - replacedSalary + penalty + salary
+    private var midLevelNeeded: Bool {
+        season.freeAgencySigningDecision(
+            for: asset,
+            salary: salary,
+            years: 1,
+            teamID: team.id
+        ) == .midLevelException
+    }
+    private var maximumOfferYears: Int {
+        let playerMaximum = player.map {
+            FreeAgencyRules.maximumYears(for: $0, salary: salary, in: season)
+        } ?? 5
+        return midLevelNeeded ? min(3, playerMaximum) : playerMaximum
+    }
+    private var midLevelCaption: String? {
+        if season.midLevelExceptionUsedTeamIDs.contains(team.id) { return "中产例外已用" }
+        return midLevelNeeded ? "中产例外（本休赛期 1 次）" : nil
     }
     private var canSubmit: Bool {
-        let rosterOK = asset.kind != .player || season.roster(team.id).count < SalaryRules.rosterMax
-        let capOK = salary <= SalaryRules.scaled(SalaryRules.minContractExceptionLimit, index: season.salaryIndex)
-            || payrollAfter <= season.renewalCap
-        return rosterOK && capOK && bid == nil && !used
+        signingDecision != .rejected
+            && years <= maximumOfferYears
+            && bid == nil
+            && !used
     }
 
     private var detents: Set<PresentationDetent> {
@@ -878,6 +915,9 @@ private struct FreeAgencyBidSheet: View {
                 years = bid.years
                 step = Double(bid.step)
             }
+        }
+        .onChange(of: maximumOfferYears) { value in
+            years = min(years, value)
         }
         .fullScreenCover(item: $playerDetailRequest) { request in
             PlayerDetailSheet(
@@ -944,13 +984,28 @@ private struct FreeAgencyBidSheet: View {
                     Button { years = value } label: {
                         Text("\(value) 年")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(years == value ? Theme.onAccent : Theme.ink)
+                            .foregroundStyle(
+                                value > maximumOfferYears
+                                    ? Theme.muted
+                                    : (years == value ? Theme.onAccent : Theme.ink)
+                            )
                             .frame(maxWidth: .infinity, minHeight: 31)
                             .background(years == value ? Theme.mint : Theme.sub, in: RoundedRectangle(cornerRadius: 8))
+                            .opacity(value > maximumOfferYears ? 0.45 : 1)
                     }
                     .buttonStyle(.plain)
-                    .disabled(bid != nil || used)
+                    .disabled(bid != nil || used || value > maximumOfferYears)
                 }
+            }
+            if player != nil {
+                Text("这个价格最多接受 \(maximumOfferYears) 年")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            if let midLevelCaption {
+                Text(midLevelCaption)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.gold)
             }
             HStack {
                 Text("年薪报价")
@@ -1004,6 +1059,13 @@ private struct FreeAgencyBidSheet: View {
                 }
             }
             .frame(height: 6)
+            HStack {
+                Text("硬工资帽 \(salaryMoney(season.hardCap))")
+                Spacer()
+                Text(midLevelCaption ?? "中产金额 \(salaryMoney(season.midLevelExceptionAmount))")
+            }
+            .font(.system(size: 8, weight: .medium))
+            .foregroundStyle(midLevelCaption == nil ? Theme.muted : Theme.gold)
             Text("按球员兴趣、忠诚度、年限和同位置阵容匹配计算。")
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(Theme.muted)
@@ -1033,7 +1095,7 @@ private struct FreeAgencyBidSheet: View {
                         let result = await game.submitFreeAgencyBid(asset, years: years, step: bidStep)
                         switch result {
                         case .accepted?: dismiss()
-                        case .capExceeded?: game.message = "工资总额超出工资帽，且报价高于底薪特例上限。"
+                        case .capExceeded?: game.message = "报价不符合工资帽、硬帽或特例条件。"
                         case .rosterLimit?: game.message = "阵容已达 18 人上限。"
                         default: game.message = "当前无法提交这份报价。"
                         }
@@ -1083,13 +1145,44 @@ private struct FreeAgencyNegotiationSheet: View {
     private var loyalty: Int? { player?.loyalty ?? coach?.loyalty }
     private var offerStep: Int { min(20, max(-20, Int(step.rounded()))) }
     private var salary: Int { FreeAgencyRules.salary(for: asset, step: offerStep, in: season) ?? 0 }
-    private var probability: Int {
-        RenewalRules.probability(
+    private var offer: FreeAgencyOffer {
+        FreeAgencyOffer(
+            asset: asset,
+            teamID: team.id,
             years: years,
             step: offerStep,
-            loyalty: loyalty,
-            askYears: negotiation.askYears
+            salary: salary,
+            probability: 0
         )
+    }
+    private var probability: Int {
+        FreeAgencyRules.probability(for: offer, in: season)
+    }
+    private var signingDecision: FreeAgencySigningDecision {
+        season.freeAgencySigningDecision(
+            for: asset,
+            salary: salary,
+            years: years,
+            teamID: team.id
+        )
+    }
+    private var midLevelNeeded: Bool {
+        season.freeAgencySigningDecision(
+            for: asset,
+            salary: salary,
+            years: 1,
+            teamID: team.id
+        ) == .midLevelException
+    }
+    private var maximumOfferYears: Int {
+        let playerMaximum = player.map {
+            FreeAgencyRules.maximumYears(for: $0, salary: salary, in: season)
+        } ?? 5
+        return midLevelNeeded ? min(3, playerMaximum) : playerMaximum
+    }
+    private var midLevelCaption: String? {
+        if season.midLevelExceptionUsedTeamIDs.contains(team.id) { return "中产例外已用" }
+        return midLevelNeeded ? "中产例外（本休赛期 1 次）" : nil
     }
     private var counterSalary: Int? {
         negotiation.counterStep.flatMap { FreeAgencyRules.salary(for: asset, step: $0, in: season) }
@@ -1119,8 +1212,7 @@ private struct FreeAgencyNegotiationSheet: View {
     }
     private var cap: Int { season.phase == .freeAgency ? season.renewalCap : season.salaryCap }
     private var canOffer: Bool {
-        (salary <= SalaryRules.scaled(SalaryRules.minContractExceptionLimit, index: season.salaryIndex)
-         || payrollAfter <= cap)
+        signingDecision != .rejected && years <= maximumOfferYears
             && (asset.kind != .player || season.roster(team.id).count < SalaryRules.rosterMax)
     }
     private var detents: Set<PresentationDetent> {
@@ -1184,6 +1276,9 @@ private struct FreeAgencyNegotiationSheet: View {
             guard let value else { return }
             step = Double(value)
             years = negotiation.counterYears ?? years
+        }
+        .onChange(of: maximumOfferYears) { value in
+            years = min(years, value)
         }
         .fullScreenCover(item: $playerDetailRequest) { request in
             PlayerDetailSheet(
@@ -1265,12 +1360,28 @@ private struct FreeAgencyNegotiationSheet: View {
                     Button { years = value } label: {
                         Text("\(value) 年")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(years == value ? Theme.onAccent : Theme.ink)
+                            .foregroundStyle(
+                                value > maximumOfferYears
+                                    ? Theme.muted
+                                    : (years == value ? Theme.onAccent : Theme.ink)
+                            )
                             .frame(maxWidth: .infinity, minHeight: 30)
                             .background(years == value ? Theme.mint : Theme.sub, in: RoundedRectangle(cornerRadius: 8))
+                            .opacity(value > maximumOfferYears ? 0.45 : 1)
                     }
                     .buttonStyle(.plain)
+                    .disabled(value > maximumOfferYears)
                 }
+            }
+            if player != nil {
+                Text("这个价格最多接受 \(maximumOfferYears) 年")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            if let midLevelCaption {
+                Text(midLevelCaption)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.gold)
             }
             HStack {
                 Text("年薪报价")
@@ -1330,6 +1441,13 @@ private struct FreeAgencyNegotiationSheet: View {
             }
             .font(.system(size: 8, weight: .medium))
             .foregroundStyle(canOffer ? Theme.muted : Theme.loss)
+            HStack {
+                Text("硬工资帽 \(salaryMoney(season.hardCap))")
+                Spacer()
+                Text(midLevelCaption ?? "中产金额 \(salaryMoney(season.midLevelExceptionAmount))")
+            }
+            .font(.system(size: 8, weight: .medium))
+            .foregroundStyle(midLevelCaption == nil ? Theme.muted : Theme.gold)
         }
         .padding(10)
         .deskCard()
@@ -1353,7 +1471,7 @@ private struct FreeAgencyNegotiationSheet: View {
                 Button("提出报价") {
                     Task {
                         let outcome = await game.submitFreeAgencyOffer(asset, years: years, step: offerStep)
-                        if outcome?.result == .capExceeded { game.message = "工资总额超出工资帽，且报价高于底薪特例上限。" }
+                        if outcome?.result == .capExceeded { game.message = "报价不符合工资帽、硬帽或特例条件。" }
                     }
                 }
                 .buttonStyle(FreeAgencyActionStyle(primary: true))

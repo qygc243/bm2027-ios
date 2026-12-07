@@ -415,8 +415,8 @@ final class GameController: ObservableObject {
             guard renewalGate == nil && secondRoundGate == nil && draftGate == nil else { return }
         }
         guard let current = season else { return }
-        if current.day <= current.leagueCalendar.nextOpeningDay && current.phase != .complete {
-            await advance(through: current.leagueCalendar.nextOpeningDay, label: "新赛季")
+        if current.day <= current.leagueCalendar.offseasonEndDay && current.phase != .complete {
+            await advance(through: current.leagueCalendar.offseasonEndDay, label: "新赛季")
             guard renewalGate == nil && secondRoundGate == nil && draftGate == nil else { return }
         }
         guard let current = season, current.phase == .complete else { return }

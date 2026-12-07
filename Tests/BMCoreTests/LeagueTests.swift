@@ -7,7 +7,7 @@ final class LeagueTests: XCTestCase {
         var season = try Season(roster: .bundled(), seed: 2027)
         XCTAssertEqual(season.phase, .regularSeason)
         XCTAssertEqual(season.lastDay, season.calendar.count - 1)
-        XCTAssertEqual(season.yearLastDay, season.leagueCalendar.nextOpeningDay)
+        XCTAssertEqual(season.yearLastDay, season.leagueCalendar.offseasonEndDay)
         XCTAssertEqual(season.keyDates.map(\.kind), [
             .playIn, .playoffs, .lottery, .renewals, .draftRound1, .draftRound2, .freeAgency, .newSeason
         ])
@@ -19,7 +19,7 @@ final class LeagueTests: XCTestCase {
             season.leagueCalendar.draftRound1Day,
             season.leagueCalendar.draftRound2Day,
             season.leagueCalendar.freeAgencyDay,
-            season.leagueCalendar.nextOpeningDay
+            season.leagueCalendar.offseasonEndDay
         ])
         XCTAssertEqual(season.keyDates.map(\.title), [
             "附加赛", "季后赛", "选秀抽签", "续约", "选秀首轮", "选秀次轮", "自由市场", "新赛季"
@@ -141,6 +141,10 @@ final class LeagueTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(next.salaryIndex, 1.03)
         XCTAssertLessThanOrEqual(next.salaryIndex, 1.08)
 
+        let skippedOffseasonDays = max(
+            0,
+            previous.leagueCalendar.nextOpeningDay - previous.leagueCalendar.offseasonEndDay
+        )
         for oldPlayer in previous.players {
             let player = try XCTUnwrap(next.players.first { $0.id == oldPlayer.id })
             XCTAssertEqual(player.teamID, oldPlayer.teamID)
@@ -150,7 +154,12 @@ final class LeagueTests: XCTestCase {
             XCTAssertEqual(player.salary, oldPlayer.pendingContract?.salary ?? oldPlayer.salary)
             XCTAssertNil(player.pendingContract)
             XCTAssertEqual(player.energy, 99)
-            XCTAssertEqual(player.injuryState, oldPlayer.injuryState)
+            let expectedInjury = previous.injuriesEnabled
+                && oldPlayer.teamID > 0
+                && !oldPlayer.retired
+                ? max(0, oldPlayer.injuryState - skippedOffseasonDays)
+                : oldPlayer.injuryState
+            XCTAssertEqual(player.injuryState, expectedInjury)
         }
         for oldCoach in previous.coaches {
             let coach = try XCTUnwrap(next.coaches.first { $0.id == oldCoach.id })
