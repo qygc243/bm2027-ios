@@ -213,8 +213,8 @@ extension Season {
         let freeAgentCount = freeAgents.count
         if freeAgentCount > 80 {
             let selected = freeAgents.sorted {
-                if $0.rating != $1.rating { return $0.rating < $1.rating }
                 if $0.age != $1.age { return $0.age > $1.age }
+                if $0.rating != $1.rating { return $0.rating < $1.rating }
                 return $0.id < $1.id
             }.prefix(freeAgentCount - 80)
             for player in selected where player.yearsLeague > 2 {

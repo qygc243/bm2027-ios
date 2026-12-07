@@ -224,15 +224,10 @@ struct PlayerDetailSheet: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .padding(.top, 4)
-                HStack(spacing: 5) {
-                    if player.retired {
-                        statusTag("已退役", accent: Theme.muted, background: Theme.sub)
-                    }
-                    if player.hallOfFameYear != nil {
-                        statusTag("名人堂", accent: Theme.gold, background: Theme.warm)
-                    }
+                if player.hallOfFameYear != nil {
+                    statusTag("名人堂", accent: Theme.gold, background: Theme.warm)
+                        .padding(.top, 3)
                 }
-                .padding(.top, 3)
                 Text(player.englishName)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
@@ -283,13 +278,23 @@ struct PlayerDetailSheet: View {
     private func informationGrid(_ player: Player) -> some View {
         let salary = Int((Double(player.salary) / 10_000).rounded())
             .formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
+        let contract: String
+        if player.retired {
+            if let retiredYear = player.retiredYear {
+                contract = "\(retiredYear)–\(String(format: "%02d", (retiredYear + 1) % 100)) 退役"
+            } else {
+                contract = "已退役"
+            }
+        } else {
+            contract = "\(salary) 万 · \(player.contractYears) 年"
+        }
         let items = [
             ("年龄", "\(player.age) 岁"),
             ("身高 / 体重", "\(player.height) cm · \(player.weight) kg"),
             ("国籍", player.nationality),
             ("选秀", PlayerDraft.label(for: player.draft)),
             ("球龄", "\(player.yearsLeague) 年"),
-            ("合同", player.retired ? "已退役" : "\(salary) 万 · \(player.contractYears) 年")
+            ("合同", contract)
         ]
 
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
@@ -316,7 +321,7 @@ struct PlayerDetailSheet: View {
 
     @ViewBuilder
     private func staminaStrip(_ player: Player) -> some View {
-        if season.staminaEnabled {
+        if season.staminaEnabled && !player.retired {
             HStack(spacing: 9) {
                 Text("体能")
                     .foregroundStyle(Theme.muted)

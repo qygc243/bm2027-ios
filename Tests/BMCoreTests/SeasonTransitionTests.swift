@@ -317,14 +317,30 @@ final class SeasonTransitionTests: XCTestCase {
         var season = try Season(roster: .bundled(), seed: 18)
         for index in season.players.indices {
             season.players[index].teamID = season.userTeamID
+            season.players[index].age = 30
             season.players[index].yearsLeague = 3
             var honors = season.players[index].honors
             honors.mvps = 10
             season.players[index].honors = honors
         }
-        for index in season.players.indices.prefix(85) {
+        let freeAgentIndices = Array(season.players.indices.prefix(85))
+        let olderHigherRatedIndex = try XCTUnwrap(freeAgentIndices.max {
+            season.players[$0].rating < season.players[$1].rating
+        })
+        let youngLowerRatedIndex = try XCTUnwrap(freeAgentIndices.min {
+            season.players[$0].rating < season.players[$1].rating
+        })
+        XCTAssertGreaterThan(
+            season.players[olderHigherRatedIndex].rating,
+            season.players[youngLowerRatedIndex].rating
+        )
+        season.players[olderHigherRatedIndex].age = 50
+        season.players[youngLowerRatedIndex].age = 20
+        for index in freeAgentIndices {
             season.players[index].teamID = 0
         }
+        let olderPlayerID = season.players[olderHigherRatedIndex].id
+        let youngPlayerID = season.players[youngLowerRatedIndex].id
         for index in season.coaches.indices {
             season.coaches[index].teamID = 0
             season.coaches[index].retired = false
@@ -335,6 +351,8 @@ final class SeasonTransitionTests: XCTestCase {
         XCTAssertEqual(season.freeAgents.count, 80)
         XCTAssertEqual(report.retirees.count, 5)
         XCTAssertEqual(report.hallOfFame.count, 5)
+        XCTAssertTrue(season.players.first { $0.id == olderPlayerID }?.retired == true)
+        XCTAssertTrue(season.freeAgents.contains { $0.id == youngPlayerID })
         XCTAssertEqual(season.coaches.filter { $0.teamID == 0 && !$0.retired }.count, 20)
     }
 

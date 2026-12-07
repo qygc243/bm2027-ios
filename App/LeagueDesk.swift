@@ -289,9 +289,11 @@ struct LeagueDesk: View {
                 .padding(.horizontal, 11)
                 .deskCard()
             }
-            Text("点一季打开该赛季的总结；各项奖项记录也会累加到球员荣誉。")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.muted)
+            if historyScope != .hallOfFame {
+                Text("点一季打开该赛季的总结；各项奖项记录也会累加到球员荣誉。")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
         }
         .navigationDestination(isPresented: $showSummaryFromHistory) {
             if let selectedHistorySummary {

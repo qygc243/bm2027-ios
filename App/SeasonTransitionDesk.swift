@@ -122,7 +122,6 @@ struct SeasonTransitionDesk: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line) }
     }
 
     private func leagueReport(_ report: SeasonTransitionReport) -> some View {
@@ -149,7 +148,6 @@ struct SeasonTransitionDesk: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ), in: RoundedRectangle(cornerRadius: 15))
-            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(Theme.gold.opacity(0.55)) }
 
             if !report.hallOfFame.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -201,7 +199,7 @@ struct SeasonTransitionDesk: View {
                 }
             }
             .padding(10)
-            .deskCard()
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 19))
         }
     }
 
@@ -232,7 +230,7 @@ struct SeasonTransitionDesk: View {
                                 .background(Theme.active, in: Capsule())
                         }
                     }
-                    Text("\(entry.position.code) · \(entry.age) 岁 · 综评 \(entry.rating) · 球龄 \(entry.yearsLeague) 季")
+                    Text("\(entry.position.code) · \(entry.age) 岁 · 球龄 \(entry.yearsLeague) 季")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
