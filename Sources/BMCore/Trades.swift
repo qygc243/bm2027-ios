@@ -1618,7 +1618,7 @@ private extension Season {
         guard aiTeams.count > 1 else { return }
         let validation = validationContext()
         let valuation = valuationContext()
-        for _ in 0..<5 {
+        for _ in 0..<10 {
             let teamA = aiTeams[Self.randomInt(0...(aiTeams.count - 1), random: &random)].id
             let strategyA = TradeValuation.strategy(for: teamA, in: self)
             let otherTeams = aiTeams.filter { $0.id != teamA }

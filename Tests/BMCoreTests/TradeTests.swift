@@ -1020,7 +1020,7 @@ final class TradeTests: XCTestCase {
             $0.day >= offseasonWindowFirstDay && $0.day <= season.leagueCalendar.freeAgencyLastDay
         }.count
         XCTAssertGreaterThan(userOffersInFirstSixtyDays, 0)
-        XCTAssertTrue((10...30).contains(aiTrades.count), "Expected 10–30 AI trades, got \(aiTrades.count)")
+        XCTAssertTrue((15...30).contains(aiTrades.count), "Expected 15–30 AI trades, got \(aiTrades.count)")
         XCTAssertTrue(regularRosterBoundsValid, "Regular-season rosters must remain within 13–18.")
         XCTAssertTrue(tradeRosterBoundsValid, "Every executed trade must keep or move both rosters toward 13–18.")
         XCTAssertTrue(season.tradeRosterAudits.allSatisfy { $0.kind == .ai })
