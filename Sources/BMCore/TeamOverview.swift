@@ -159,6 +159,51 @@ public extension Season {
                 kind: .story("自由市场完成。\(details.joined(separator: "；"))")
             ))
         }
+        let userTeamName = team(userTeamID)?.name ?? "球队"
+        var freeAgencyDailyCounts: [Int: (signings: Int, releases: Int)] = [:]
+        for (index, entry) in freeAgencyNews.enumerated() {
+            let text = entry.text
+            let isSigning = text.contains("签下")
+            let isRelease = text.contains("裁掉")
+            let isUserAction = text.hasPrefix("\(userTeamName)签下")
+                || text.hasPrefix("\(userTeamName)裁掉")
+            let overall = freeAgencyNewsOverall(in: text)
+            let individual = (isSigning
+                && ((overall ?? 0) >= 75
+                    || text.contains("中产例外")
+                    || text.contains("保障签约")
+                    || isUserAction))
+                || (isRelease && (isUserAction || (overall ?? 0) >= 75))
+                || (!isSigning && !isRelease)
+            if individual {
+                items.append(NewsItem(
+                    id: "free-agency-news-\(leagueCalendar.startYear)-\(index)",
+                    date: leagueCalendar.date(of: entry.day),
+                    kind: .story(text)
+                ))
+            } else {
+                var counts = freeAgencyDailyCounts[entry.day, default: (0, 0)]
+                if isSigning { counts.signings += 1 }
+                if isRelease { counts.releases += 1 }
+                freeAgencyDailyCounts[entry.day] = counts
+            }
+        }
+        for day in freeAgencyDailyCounts.keys.sorted() {
+            guard let counts = freeAgencyDailyCounts[day],
+                  counts.signings > 0 || counts.releases > 0 else { continue }
+            let signingSummary = counts.signings > 0
+                ? "完成 \(counts.signings) 笔底薪签约"
+                : ""
+            let releaseSummary = counts.releases > 0
+                ? "裁掉 \(counts.releases) 人"
+                : ""
+            let separator = counts.signings > 0 && counts.releases > 0 ? "、" : ""
+            items.append(NewsItem(
+                id: "free-agency-summary-\(leagueCalendar.startYear)-\(day)",
+                date: leagueCalendar.date(of: day),
+                kind: .story("其他球队\(signingSummary)\(separator)\(releaseSummary)")
+            ))
+        }
         for (index, text) in draftNews.enumerated() {
             let eventDay = text.contains("第 2 轮") || text.contains("次轮")
                 ? leagueCalendar.draftRound2Day : leagueCalendar.draftRound1Day
@@ -258,6 +303,12 @@ public extension Season {
 
     private func userResultsForTeam(_ teamID: Int) -> [GameResult] {
         results.filter { $0.fixture.includes(teamID) }
+    }
+
+    private func freeAgencyNewsOverall(in text: String) -> Int? {
+        guard let opening = text.range(of: "（"),
+              let closing = text[opening.upperBound...].firstIndex(of: "）") else { return nil }
+        return Int(text[opening.upperBound..<closing])
     }
 
     private func newsPriority(_ kind: NewsItem.Kind) -> Int {

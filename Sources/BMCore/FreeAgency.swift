@@ -1,5 +1,15 @@
 import Foundation
 
+public struct FreeAgencyNewsEntry: Codable, Equatable, Sendable {
+    public let day: Int
+    public let text: String
+
+    public init(day: Int, text: String) {
+        self.day = day
+        self.text = text
+    }
+}
+
 public struct FreeAgencyBid: Codable, Equatable, Identifiable, Sendable {
     public let asset: RenewalAsset
     public let years: Int
@@ -125,15 +135,50 @@ public enum FreeAgencyBidSubmission: Equatable, Sendable {
     case unavailable
 }
 
+public enum FreeAgencySigningDecision: Equatable, Sendable {
+    case capSpace
+    case minimumException
+    case midLevelException
+    case rejected
+}
+
 public enum FreeAgencyRules {
     public static let bidSteps = Array(stride(from: -20, through: 20, by: 5))
+
+    public static func askingMultiplier(in season: Season) -> Double {
+        let firstDay = season.leagueCalendar.freeAgencyDay
+        let lastDay = season.leagueCalendar.freeAgencyLastDay
+        if season.day < firstDay { return 0.5 }
+        if season.day == firstDay { return 1.0 }
+        if season.day >= lastDay { return 0.5 }
+        let day = season.day - firstDay
+        return 1.0 - 0.5 * Double(day) / 6.0
+    }
+
+    public static func marketSalaryBase(for player: Player, in season: Season) -> Int {
+        let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
+        let asking = Int((Double(base) * askingMultiplier(in: season)).rounded())
+        let minimum = SalaryRules.scaled(SalaryRules.minSalary, index: season.salaryIndex)
+        return max(minimum, asking)
+    }
+
+    public static func maximumYears(for player: Player, salary: Int, in season: Season) -> Int {
+        guard player.rating >= 80 else { return 5 }
+        let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
+        let ratio = Double(salary) / Double(max(1, base))
+        if ratio >= 0.90 { return 5 }
+        if ratio >= 0.75 { return 3 }
+        if ratio >= 0.60 { return 2 }
+        return 1
+    }
 
     public static func salary(for asset: RenewalAsset, step: Int, in season: Season) -> Int? {
         switch asset.kind {
         case .player:
             guard let player = season.players.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
-            let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
-            return RenewalRules.salary(base: base, step: step)
+            let base = marketSalaryBase(for: player, in: season)
+            let minimum = SalaryRules.scaled(SalaryRules.minSalary, index: season.salaryIndex)
+            return max(minimum, RenewalRules.salary(base: base, step: step))
         case .coach:
             guard let coach = season.coaches.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             let base = RenewalRules.scaledSalaryBase(for: coach, salaryIndex: season.salaryIndex)
@@ -146,6 +191,7 @@ public enum FreeAgencyRules {
         switch offer.asset.kind {
         case .player:
             guard let player = season.players.first(where: { $0.id == offer.asset.assetID && !$0.retired }) else { return 0 }
+            guard offer.years <= maximumYears(for: player, salary: offer.salary, in: season) else { return 0 }
             loyalty = player.loyalty
         case .coach:
             guard let coach = season.coaches.first(where: { $0.id == offer.asset.assetID && !$0.retired }) else { return 0 }
@@ -178,7 +224,9 @@ public enum FreeAgencyRules {
 
 public extension Season {
     var isFreeAgencySigningWindow: Bool {
-        (phase == .freeAgency && day > leagueCalendar.freeAgencyDay)
+        (phase == .freeAgency
+            && day > leagueCalendar.freeAgencyDay
+            && day <= leagueCalendar.freeAgencyLastDay)
             || (phase == .regularSeason && day <= leagueCalendar.regularSeasonLastDay)
     }
 
@@ -224,18 +272,15 @@ public extension Season {
               (1...5).contains(years) else {
             return .unavailable
         }
-        let rosterCount = roster(userTeamID).count
-        if asset.kind == .player && rosterCount >= SalaryRules.rosterMax {
+        if asset.kind == .player,
+           let player = players.first(where: { $0.id == asset.assetID && !$0.retired }),
+           years > FreeAgencyRules.maximumYears(for: player, salary: salary, in: self) {
+            return .unavailable
+        }
+        if asset.kind == .player && roster(userTeamID).count >= SalaryRules.rosterMax {
             return .rosterLimit
         }
-        let replacingCoach = asset.kind == .coach
-            ? coaches.first(where: { $0.teamID == userTeamID && !$0.retired })
-            : nil
-        let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
-        let payroll = renewalCommittedPayroll(teamID: userTeamID)
-            - (replacingCoach.map(coachNextSeasonSalary) ?? 0)
-            + penalty
-        guard canSign(salary: salary, payroll: payroll, cap: renewalCap) else {
+        guard freeAgencySigningDecision(for: asset, salary: salary, years: years) != .rejected else {
             return .capExceeded
         }
         let offer = FreeAgencyOffer(
@@ -272,22 +317,27 @@ public extension Season {
               Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else { return nil }
         if let existing = freeAgencyNegotiation(for: asset) { return existing }
         let years: Int
+        let maximumYears: Int
         let loyalty: Int?
         switch asset.kind {
         case .player:
             guard let player = players.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             years = RenewalRules.yearsContract(for: player, random: &random)
+            let salary = FreeAgencyRules.salary(for: asset, step: 0, in: self) ?? 0
+            maximumYears = FreeAgencyRules.maximumYears(for: player, salary: salary, in: self)
             loyalty = player.loyalty
         case .coach:
             guard let coach = coaches.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             years = RenewalRules.yearsContract(for: coach, random: &random)
+            maximumYears = 5
             loyalty = coach.loyalty
         }
+        let askYears = min(5, years, maximumYears)
         let negotiation = RenewalNegotiation(
             startYear: leagueCalendar.startYear,
             asset: asset,
-            askYears: min(5, years),
-            askStep: RenewalRules.askingStep(years: min(5, years), loyalty: loyalty, maximumYears: min(5, years))
+            askYears: askYears,
+            askStep: RenewalRules.askingStep(years: askYears, loyalty: loyalty, maximumYears: askYears)
         )
         freeAgencyNegotiations.append(negotiation)
         return negotiation
@@ -305,30 +355,13 @@ public extension Season {
         if inSeason && roster(userTeamID).count <= SalaryRules.rosterMin {
             throw GameError.rosterMinimum
         }
-        let player = players[index]
-        let offseason = phase == .freeAgency
-        let penalty = player.pendingContract?.salary
-            ?? (offseason && player.contractYears < 2 ? 0 : player.salary)
-        if offseason {
-            nextSeasonSalaryPenalties[userTeamID, default: 0] += penalty
-        } else {
-            salaryPenalties[userTeamID, default: 0] += penalty
-        }
-        players[index].teamID = 0
-        players[index].salary = 0
-        players[index].contractYears = 0
-        players[index].pendingContract = nil
-        rotations[userTeamID] = rotation(userTeamID).filter { $0.playerID != playerID }
-        releasedPlayerIDs.append(playerID)
-        if let report = freeAgencyReport {
-            freeAgencyReport = FreeAgencyReport(
-                userBidResults: report.userBidResults,
-                signings: report.signings,
-                passes: report.passes,
-                fallbackGenerated: report.fallbackGenerated,
-                releasedPlayers: report.releasedPlayers + [playerID],
-                coachChanges: report.coachChanges
-            )
+        guard let penalty = releasePlayerFromTeam(
+            playerID,
+            teamID: userTeamID,
+            offseason: phase == .freeAgency,
+            recordsReleaseNews: true
+        ) else {
+            throw GameError.playerNotOnUserTeam
         }
         return penalty
     }
@@ -353,10 +386,15 @@ public extension Season {
                 || freeAgencyNegotiations[index].status == .negotiating else {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiations[index])
         }
+        if asset.kind == .player,
+           let player = players.first(where: { $0.id == asset.assetID && !$0.retired }),
+           offeredYears > FreeAgencyRules.maximumYears(for: player, salary: salary, in: self) {
+            return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiations[index])
+        }
         if asset.kind == .player && roster(userTeamID).count >= SalaryRules.rosterMax {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiations[index])
         }
-        guard freeAgencyPayrollAllows(asset: asset, salary: salary) else {
+        guard freeAgencyPayrollAllows(asset: asset, salary: salary, years: offeredYears) else {
             return RenewalOfferOutcome(result: .capExceeded, negotiation: freeAgencyNegotiations[index])
         }
         var current = freeAgencyNegotiations[index]
@@ -404,7 +442,12 @@ public extension Season {
               Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else {
             return RenewalOfferOutcome(result: .unavailable, negotiation: negotiation)
         }
-        guard freeAgencyPayrollAllows(asset: asset, salary: salary) else {
+        if asset.kind == .player,
+           let player = players.first(where: { $0.id == asset.assetID && !$0.retired }),
+           years > FreeAgencyRules.maximumYears(for: player, salary: salary, in: self) {
+            return RenewalOfferOutcome(result: .unavailable, negotiation: negotiation)
+        }
+        guard freeAgencyPayrollAllows(asset: asset, salary: salary, years: years) else {
             return RenewalOfferOutcome(result: .capExceeded, negotiation: negotiation)
         }
         negotiation.status = .signed
@@ -462,6 +505,17 @@ public extension Season {
                 break
             }
         }
+        var upgradePasses = 0
+        while upgradePasses < 40 {
+            let signedPlayerIDs = freeAgencySignedPlayerIDs(in: signings)
+            let offers = prepareAIUpgradeOffers(signedPlayerIDs: signedPlayerIDs)
+            guard !offers.isEmpty else { break }
+            upgradePasses += 1
+            passes += 1
+            let oldCount = signings.count
+            resolveOffers(offers, signings: &signings, coachChanges: &coachChanges)
+            if signings.count == oldCount { break }
+        }
         let bidResults = freeAgencyBids.map { bid -> FreeAgencyBidResult in
             let signing = signings.first { $0.asset == bid.asset }
             return FreeAgencyBidResult(
@@ -488,6 +542,196 @@ public extension Season {
         freeAgencyReportPresented = true
     }
 
+    mutating func processDailyFreeAgencyMarket() {
+        guard phase == .freeAgency,
+              day > leagueCalendar.freeAgencyDay,
+              day <= leagueCalendar.freeAgencyLastDay,
+              let report = freeAgencyReport else { return }
+        var signings = report.signings
+        var coachChanges = report.coachChanges
+        let offers = prepareAIPlayerOffers()
+            + prepareAIUpgradeOffers(signedPlayerIDs: freeAgencySignedPlayerIDs(in: signings))
+        resolveOffers(offers, signings: &signings, coachChanges: &coachChanges)
+        freeAgencyReport = FreeAgencyReport(
+            userBidResults: report.userBidResults,
+            signings: signings,
+            passes: report.passes + 1,
+            fallbackGenerated: report.fallbackGenerated,
+            releasedPlayers: releasedPlayerIDs,
+            coachChanges: coachChanges
+        )
+        if day == leagueCalendar.freeAgencyLastDay {
+            processAI83Guarantees()
+        }
+    }
+
+    private mutating func processAI83Guarantees() {
+        guard let report = freeAgencyReport else { return }
+        var signings = report.signings
+        var processedPlayerIDs = Set<Int>()
+        while let player = self.freeAgents
+            .filter({
+                !processedPlayerIDs.contains($0.id)
+                    && PlayerRatings.overall(position: $0.position, skills: $0.skills) >= 83
+            })
+            .sorted(by: {
+                let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
+                let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
+                if left != right { return left > right }
+                return $0.id < $1.id
+            })
+            .first {
+            processedPlayerIDs.insert(player.id)
+            let asset = RenewalAsset(kind: .player, assetID: player.id)
+            let asking = FreeAgencyRules.salary(for: asset, step: 0, in: self) ?? 0
+            var choices: [(
+                teamID: Int,
+                releaseCandidate: Player?,
+                salary: Int,
+                years: Int,
+                decision: FreeAgencySigningDecision,
+                payroll: Int,
+                positionMatch: Bool
+            )] = []
+            for teamID in teams.map(\.id).filter({ $0 != userTeamID }) {
+                let squad = roster(teamID)
+                let releaseCandidate = squad.count >= SalaryRules.rosterMax
+                    ? aiUpgradeReleaseCandidate(
+                        for: teamID,
+                        signedPlayerIDs: freeAgencySignedPlayerIDs(in: signings)
+                    )
+                    : nil
+                guard squad.count < SalaryRules.rosterMax || releaseCandidate != nil else { continue }
+                let payroll = renewalCommittedPayroll(teamID: teamID)
+                let capRoom = renewalCap - payroll
+                let hasCapRoom = asking <= capRoom
+                guard hasCapRoom || !midLevelExceptionUsedTeamIDs.contains(teamID) else { continue }
+                let salary = hasCapRoom ? asking : min(asking, midLevelExceptionAmount)
+                var years = FreeAgencyRules.maximumYears(for: player, salary: salary, in: self)
+                let replacementPayroll = payroll + (releaseCandidate.map {
+                    ($0.pendingContract?.salary
+                        ?? ($0.contractYears < 2 ? 0 : $0.salary))
+                        - ($0.pendingContract?.salary
+                            ?? ($0.contractYears >= 2 ? $0.salary : 0))
+                } ?? 0)
+                let replacementRosterCount = squad.count - (releaseCandidate == nil ? 0 : 1)
+                let decisionWithOneYear = canSign(
+                    salary: salary,
+                    payroll: replacementPayroll,
+                    cap: renewalCap,
+                    teamID: teamID,
+                    years: 1,
+                    isPlayer: true,
+                    rosterCount: replacementRosterCount
+                )
+                if decisionWithOneYear == .midLevelException {
+                    years = min(years, 3)
+                }
+                let decision = canSign(
+                    salary: salary,
+                    payroll: replacementPayroll,
+                    cap: renewalCap,
+                    teamID: teamID,
+                    years: years,
+                    isPlayer: true,
+                    rosterCount: replacementRosterCount
+                )
+                guard decision != .rejected else { continue }
+                let position = weakestPosition(in: squad)
+                choices.append((
+                    teamID: teamID,
+                    releaseCandidate: releaseCandidate,
+                    salary: salary,
+                    years: years,
+                    decision: decision,
+                    payroll: payroll,
+                    positionMatch: position == player.position || position == player.secondaryPosition
+                ))
+            }
+            choices.sort {
+                if $0.positionMatch != $1.positionMatch { return $0.positionMatch }
+                if $0.payroll != $1.payroll { return $0.payroll < $1.payroll }
+                return $0.teamID < $1.teamID
+            }
+            guard let choice = choices.first else { continue }
+            if let releaseCandidate = choice.releaseCandidate {
+                guard releasePlayerFromTeam(
+                    releaseCandidate.id,
+                    teamID: choice.teamID,
+                    offseason: true,
+                    recordsReleaseNews: true
+                ) != nil else { continue }
+            }
+            let offer = FreeAgencyOffer(
+                asset: asset,
+                teamID: choice.teamID,
+                years: choice.years,
+                step: 0,
+                salary: choice.salary,
+                probability: 100
+            )
+            applyMarketPlayerContract(
+                offer,
+                contract: PendingContract(salary: choice.salary, years: choice.years)
+            )
+            guard players.first(where: { $0.id == player.id })?.teamID == choice.teamID else { continue }
+            signings.append(FreeAgencySigning(
+                asset: asset,
+                teamID: choice.teamID,
+                salary: choice.salary,
+                years: choice.years
+            ))
+            if let news = freeAgencySigningNews(
+                asset: asset,
+                teamID: choice.teamID,
+                salary: choice.salary,
+                years: choice.years,
+                decision: choice.decision,
+                guaranteed: true
+            ) {
+                freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
+            }
+        }
+        freeAgencyReport = FreeAgencyReport(
+            userBidResults: report.userBidResults,
+            signings: signings,
+            passes: report.passes,
+            fallbackGenerated: report.fallbackGenerated,
+            releasedPlayers: releasedPlayerIDs,
+            coachChanges: report.coachChanges
+        )
+    }
+
+    private func offseasonSalaryLabel(_ salary: Int) -> String {
+        let whole = salary / 10_000
+        let tenth = salary % 10_000 / 1_000
+        return tenth == 0 ? "\(whole) 万" : "\(whole).\(tenth) 万"
+    }
+
+    private func freeAgencySigningNews(
+        asset: RenewalAsset,
+        teamID: Int,
+        salary: Int,
+        years: Int,
+        decision: FreeAgencySigningDecision,
+        guaranteed: Bool = false
+    ) -> String? {
+        guard asset.kind == .player,
+              let player = players.first(where: { $0.id == asset.assetID && !$0.retired }) else {
+            return nil
+        }
+        let method: String
+        switch decision {
+        case .capSpace: method = "帽下签约"
+        case .minimumException: method = "底薪特例"
+        case .midLevelException: method = "中产例外"
+        case .rejected: return nil
+        }
+        let guaranteeLabel = guaranteed ? " · 保障签约" : ""
+        let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
+        return "\(team(teamID)?.name ?? "球队")签下 \(player.name)（\(overall)）· \(offseasonSalaryLabel(salary)) × \(years) 年 · \(method)\(guaranteeLabel)"
+    }
+
     private static func isFreeAgencyAssetAvailable(
         _ asset: RenewalAsset,
         players: [Player],
@@ -507,9 +751,218 @@ public extension Season {
 
     private var aiTeamsNeedingPlayersExist: Bool { !aiTeamsNeedingPlayers.isEmpty }
 
-    private func canSign(salary: Int, payroll: Int, cap: Int) -> Bool {
-        salary <= SalaryRules.scaled(SalaryRules.minContractExceptionLimit, index: salaryIndex)
-            || payroll + salary <= cap
+    private func freeAgencySignedPlayerIDs(in signings: [FreeAgencySigning]) -> Set<Int> {
+        let reported = freeAgencyReport?.signings ?? []
+        return Set((reported + signings).compactMap {
+            $0.asset.kind == .player ? $0.asset.assetID : nil
+        })
+    }
+
+    private mutating func prepareAIUpgradeOffers(signedPlayerIDs: Set<Int>) -> [FreeAgencyOffer] {
+        let freeAgents = self.freeAgents.sorted {
+            let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
+            let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
+            if left != right { return left > right }
+            return $0.id < $1.id
+        }
+        let salarySteps = Array(stride(from: -20, through: 20, by: 5))
+        let minimumSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+        var offers: [FreeAgencyOffer] = []
+        for teamID in teams.map(\.id).filter({ $0 != userTeamID }).sorted() {
+            let squad = roster(teamID)
+            guard squad.count >= 16,
+                  let releaseCandidate = aiUpgradeReleaseCandidate(
+                      for: teamID,
+                      signedPlayerIDs: signedPlayerIDs
+                  ) else { continue }
+            let weakestOverall = squad.map {
+                PlayerRatings.overall(position: $0.position, skills: $0.skills)
+            }.min() ?? 100
+            let weakestPosition = weakestPosition(in: squad)
+            let payroll = renewalCommittedPayroll(teamID: teamID)
+            for player in freeAgents {
+                let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
+                guard overall >= weakestOverall + 5 else { continue }
+                let asset = RenewalAsset(kind: .player, assetID: player.id)
+                let base = FreeAgencyRules.marketSalaryBase(for: player, in: self)
+                let startIndex = RenewalRules.gaussianIndex(0...(salarySteps.count - 1), random: &random)
+                let positionMatch = player.position == weakestPosition
+                    || player.secondaryPosition == weakestPosition
+                let preferredIndex = min(
+                    salarySteps.count - 1,
+                    startIndex + (positionMatch ? 1 : 0) + (overall >= 90 ? 1 : 0)
+                )
+                let requestedYears = RenewalRules.yearsContract(for: player, random: &random)
+                var selectedOffer: FreeAgencyOffer?
+                for offerIndex in stride(from: preferredIndex, through: 0, by: -1) {
+                    let step = salarySteps[offerIndex]
+                    let salary = max(minimumSalary, RenewalRules.salary(base: base, step: step))
+                    var years = min(
+                        requestedYears,
+                        FreeAgencyRules.maximumYears(for: player, salary: salary, in: self)
+                    )
+                    let replacementPayroll = payroll
+                        + (releaseCandidate.pendingContract?.salary
+                            ?? (releaseCandidate.contractYears < 2 ? 0 : releaseCandidate.salary))
+                        - (releaseCandidate.pendingContract?.salary
+                            ?? (releaseCandidate.contractYears >= 2 ? releaseCandidate.salary : 0))
+                    var decision = canSign(
+                        salary: salary,
+                        payroll: replacementPayroll,
+                        cap: renewalCap,
+                        teamID: teamID,
+                        years: years,
+                        isPlayer: true,
+                        rosterCount: squad.count - 1,
+                        allowsMidLevelException: overall >= 83
+                    )
+                    let oneYearDecision = canSign(
+                        salary: salary,
+                        payroll: replacementPayroll,
+                        cap: renewalCap,
+                        teamID: teamID,
+                        years: 1,
+                        isPlayer: true,
+                        rosterCount: squad.count - 1,
+                        allowsMidLevelException: overall >= 83
+                    )
+                    if decision == .rejected && oneYearDecision == .midLevelException {
+                        years = min(years, 3)
+                        decision = canSign(
+                            salary: salary,
+                            payroll: replacementPayroll,
+                            cap: renewalCap,
+                            teamID: teamID,
+                            years: years,
+                            isPlayer: true,
+                            rosterCount: squad.count - 1,
+                            allowsMidLevelException: overall >= 83
+                        )
+                    }
+                    guard decision != .rejected else { continue }
+                    let offer = FreeAgencyOffer(
+                        asset: asset,
+                        teamID: teamID,
+                        years: years,
+                        step: step,
+                        salary: salary,
+                        probability: 0
+                    )
+                    selectedOffer = FreeAgencyOffer(
+                        asset: offer.asset,
+                        teamID: offer.teamID,
+                        years: offer.years,
+                        step: offer.step,
+                        salary: offer.salary,
+                        probability: FreeAgencyRules.probability(for: offer, in: self)
+                    )
+                    break
+                }
+                if let selectedOffer {
+                    offers.append(selectedOffer)
+                    break
+                }
+            }
+        }
+        return offers
+    }
+
+    public func freeAgencySigningDecision(
+        for asset: RenewalAsset,
+        salary: Int,
+        years: Int,
+        teamID requestedTeamID: Int? = nil,
+        replacingPlayerID: Int? = nil
+    ) -> FreeAgencySigningDecision {
+        let teamID = requestedTeamID ?? userTeamID
+        guard team(teamID) != nil, (1...5).contains(years) else { return .rejected }
+        let replacement = replacingPlayerID.flatMap { playerID in
+            players.first { $0.id == playerID && !$0.retired && $0.teamID == teamID }
+        }
+        if replacingPlayerID != nil && replacement == nil { return .rejected }
+        let rosterCount = roster(teamID).count - (replacement == nil ? 0 : 1)
+        if asset.kind == .player && rosterCount >= SalaryRules.rosterMax {
+            return .rejected
+        }
+        let replacingCoach = asset.kind == .coach
+            ? coaches.first(where: { $0.teamID == teamID && !$0.retired })
+            : nil
+        let cap: Int
+        let payroll: Int
+        if isNextSeasonContract {
+            cap = renewalCap
+            let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
+            var committed = renewalCommittedPayroll(teamID: teamID)
+                - (replacingCoach.map(coachNextSeasonSalary) ?? 0)
+                + penalty
+            if let replacement {
+                let oldSalary = replacement.pendingContract?.salary
+                    ?? (replacement.contractYears >= 2 ? replacement.salary : 0)
+                let replacementPenalty = replacement.pendingContract?.salary
+                    ?? (replacement.contractYears < 2 ? 0 : replacement.salary)
+                committed += replacementPenalty - oldSalary
+            }
+            payroll = committed
+        } else {
+            cap = salaryCap
+            let penalty = replacingCoach.map { coachPenalty($0, offseason: false) } ?? 0
+            var committed = self.payroll(teamID) - (replacingCoach?.salary ?? 0) + penalty
+            if let replacement {
+                committed += replacement.salary * replacement.contractYears - replacement.salary
+            }
+            payroll = committed
+        }
+        let playerOverall = asset.kind == .player
+            ? players.first(where: { $0.id == asset.assetID && !$0.retired })
+                .map { PlayerRatings.overall(position: $0.position, skills: $0.skills) } ?? 0
+            : 0
+        return canSign(
+            salary: salary,
+            payroll: payroll,
+            cap: cap,
+            teamID: teamID,
+            years: years,
+            isPlayer: asset.kind == .player,
+            rosterCount: rosterCount,
+            allowsMidLevelException: teamID == userTeamID || playerOverall >= 83
+        )
+    }
+
+    private func canSign(
+        salary: Int,
+        payroll: Int,
+        cap: Int,
+        teamID: Int,
+        years: Int,
+        isPlayer: Bool,
+        rosterCount: Int,
+        allowsMidLevelException: Bool = true
+    ) -> FreeAgencySigningDecision {
+        guard salary > 0 else { return .rejected }
+        let projectedPayroll = payroll + salary
+        let minimumSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+        let belowRosterMinimum = isPlayer
+            && rosterCount < SalaryRules.rosterMin
+            && salary <= minimumSalary
+        guard projectedPayroll <= hardCap || belowRosterMinimum else { return .rejected }
+        if projectedPayroll <= cap { return .capSpace }
+        let minimumException = SalaryRules.scaled(
+            SalaryRules.minContractExceptionLimit,
+            index: salaryIndex
+        )
+        if salary <= minimumException { return .minimumException }
+        let marketOpen = phase == .freeAgency
+            && day >= leagueCalendar.freeAgencyDay
+            && day <= leagueCalendar.freeAgencyLastDay
+        if isPlayer,
+           allowsMidLevelException,
+           salary <= midLevelExceptionAmount,
+           years <= 3,
+           marketOpen,
+           !midLevelExceptionUsedTeamIDs.contains(teamID) {
+            return .midLevelException
+        }
+        return .rejected
     }
 
     private func coachNextSeasonSalary(_ coach: Coach) -> Int {
@@ -531,25 +984,20 @@ public extension Season {
         }
     }
 
-    private func freeAgencyPayrollAllows(asset: RenewalAsset, salary: Int) -> Bool {
-        let teamID = userTeamID
-        if asset.kind == .player && roster(teamID).count >= SalaryRules.rosterMax { return false }
-        let replacingCoach = asset.kind == .coach
-            ? coaches.first(where: { $0.teamID == teamID && !$0.retired })
-            : nil
-        if isNextSeasonContract {
-            let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
-            let payroll = renewalCommittedPayroll(teamID: teamID)
-                - (replacingCoach.map(coachNextSeasonSalary) ?? 0)
-                + penalty
-            return canSign(salary: salary, payroll: payroll, cap: renewalCap)
-        }
-        let penalty = replacingCoach.map { coachPenalty($0, offseason: false) } ?? 0
-        let payroll = self.payroll(teamID) - (replacingCoach?.salary ?? 0) + penalty
-        return canSign(salary: salary, payroll: payroll, cap: salaryCap)
+    private func freeAgencyPayrollAllows(asset: RenewalAsset, salary: Int, years: Int) -> Bool {
+        freeAgencySigningDecision(for: asset, salary: salary, years: years) != .rejected
     }
 
     private mutating func applyFreeAgencyContract(asset: RenewalAsset, contract: PendingContract) {
+        let decision = freeAgencySigningDecision(
+            for: asset,
+            salary: contract.salary,
+            years: contract.years
+        )
+        guard decision != .rejected else { return }
+        if decision == .midLevelException {
+            midLevelExceptionUsedTeamIDs.insert(userTeamID)
+        }
         if asset.kind == .player,
            let index = players.firstIndex(where: { $0.id == asset.assetID && !$0.retired }) {
             players[index].teamID = userTeamID
@@ -561,6 +1009,16 @@ public extension Season {
                 players[index].salary = contract.salary
                 players[index].contractYears = contract.years
                 players[index].pendingContract = nil
+            }
+            if phase == .freeAgency,
+               let news = freeAgencySigningNews(
+                   asset: asset,
+                   teamID: userTeamID,
+                   salary: contract.salary,
+                   years: contract.years,
+                   decision: decision
+               ) {
+                freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
             }
         } else if asset.kind == .coach {
             if let oldCoachID = signCoach(assetID: asset.assetID, teamID: userTeamID, contract: contract),
@@ -646,12 +1104,48 @@ public extension Season {
             guard Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else { continue }
             let rankedOffers = groups[asset, default: []].sorted(by: preferredOffer)
             for offer in rankedOffers {
+                let requiresUpgradeRelease = offer.teamID != userTeamID
+                    && offer.asset.kind == .player
+                    && roster(offer.teamID).count >= 16
+                let releaseCandidate = requiresUpgradeRelease
+                    ? aiUpgradeReleaseCandidate(
+                        for: offer.teamID,
+                        signedPlayerIDs: freeAgencySignedPlayerIDs(in: signings)
+                    )
+                    : nil
                 guard offer.teamID != 0,
-                      offer.asset.kind != .player || roster(offer.teamID).count < SalaryRules.rosterMax,
-                      freeAgencyPayrollAllows(offer: offer) else { continue }
+                      !requiresUpgradeRelease || releaseCandidate != nil,
+                      freeAgencyPayrollAllows(
+                          offer: offer,
+                          replacingPlayerID: releaseCandidate?.id
+                      ) else { continue }
+                if let releaseCandidate {
+                    guard releasePlayerFromTeam(
+                        releaseCandidate.id,
+                        teamID: offer.teamID,
+                        offseason: isNextSeasonContract,
+                        recordsReleaseNews: true
+                    ) != nil else { continue }
+                }
                 let contract = PendingContract(salary: offer.salary, years: offer.years)
                 if offer.asset.kind == .player {
+                    let decision = freeAgencySigningDecision(
+                        for: offer.asset,
+                        salary: offer.salary,
+                        years: offer.years,
+                        teamID: offer.teamID
+                    )
                     applyMarketPlayerContract(offer, contract: contract)
+                    if players.first(where: { $0.id == offer.asset.assetID })?.teamID == offer.teamID,
+                       let news = freeAgencySigningNews(
+                           asset: offer.asset,
+                           teamID: offer.teamID,
+                           salary: offer.salary,
+                           years: offer.years,
+                           decision: decision
+                       ) {
+                        freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
+                    }
                 } else {
                     if let oldCoachID = signCoach(
                         assetID: offer.asset.assetID,
@@ -689,27 +1183,106 @@ public extension Season {
         return lhs.teamID < rhs.teamID
     }
 
-    private func freeAgencyPayrollAllows(offer: FreeAgencyOffer) -> Bool {
-        let teamID = offer.teamID
-        let replacingCoach = offer.asset.kind == .coach
-            ? coaches.first(where: { $0.teamID == teamID && !$0.retired })
-            : nil
-        if isNextSeasonContract {
-            let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
-            let payroll = renewalCommittedPayroll(teamID: teamID)
-                - (replacingCoach.map(coachNextSeasonSalary) ?? 0)
-                + penalty
-            return canSign(salary: offer.salary, payroll: payroll, cap: renewalCap)
+    private func freeAgencyPayrollAllows(
+        offer: FreeAgencyOffer,
+        replacingPlayerID: Int? = nil
+    ) -> Bool {
+        freeAgencySigningDecision(
+            for: offer.asset,
+            salary: offer.salary,
+            years: offer.years,
+            teamID: offer.teamID,
+            replacingPlayerID: replacingPlayerID
+        ) != .rejected
+    }
+
+    private mutating func releasePlayerFromTeam(
+        _ playerID: Int,
+        teamID: Int,
+        offseason: Bool,
+        recordsReleaseNews: Bool
+    ) -> Int? {
+        guard let index = players.firstIndex(where: { $0.id == playerID && !$0.retired && $0.teamID == teamID }) else {
+            return nil
         }
-        let penalty = replacingCoach.map { coachPenalty($0, offseason: false) } ?? 0
-        let payroll = self.payroll(teamID) - (replacingCoach?.salary ?? 0) + penalty
-        return canSign(salary: offer.salary, payroll: payroll, cap: salaryCap)
+        let player = players[index]
+        let penalty = player.pendingContract?.salary
+            ?? (offseason && player.contractYears < 2 ? 0 : player.salary)
+        if offseason {
+            nextSeasonSalaryPenalties[teamID, default: 0] += penalty
+        } else {
+            salaryPenalties[teamID, default: 0] += penalty
+        }
+        players[index].teamID = 0
+        players[index].salary = 0
+        players[index].contractYears = 0
+        players[index].pendingContract = nil
+        rotations[teamID] = rotation(teamID).filter { $0.playerID != playerID }
+        releasedPlayerIDs.append(playerID)
+        if let report = freeAgencyReport {
+            freeAgencyReport = FreeAgencyReport(
+                userBidResults: report.userBidResults,
+                signings: report.signings,
+                passes: report.passes,
+                fallbackGenerated: report.fallbackGenerated,
+                releasedPlayers: report.releasedPlayers + [playerID],
+                coachChanges: report.coachChanges
+            )
+        }
+        if recordsReleaseNews && phase == .freeAgency {
+            let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
+            freeAgencyNews.append(FreeAgencyNewsEntry(
+                day: day,
+                text: "\(team(teamID)?.name ?? "球队")裁掉 \(player.name)（\(overall)）"
+            ))
+        }
+        return penalty
+    }
+
+    private func nextSeasonSalary(for player: Player) -> Int {
+        player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
+    }
+
+    private func aiUpgradeReleaseCandidate(
+        for teamID: Int,
+        signedPlayerIDs: Set<Int>
+    ) -> Player? {
+        let minimumException = SalaryRules.scaled(
+            SalaryRules.minContractExceptionLimit,
+            index: salaryIndex
+        )
+        return roster(teamID)
+            .filter { player in
+                !signedPlayerIDs.contains(player.id)
+                    && player.draft / 100 != leagueCalendar.startYear
+                    && nextSeasonSalary(for: player) <= minimumException
+            }
+            .sorted { lhs, rhs in
+                let leftOverall = PlayerRatings.overall(position: lhs.position, skills: lhs.skills)
+                let rightOverall = PlayerRatings.overall(position: rhs.position, skills: rhs.skills)
+                if leftOverall != rightOverall { return leftOverall < rightOverall }
+                let leftSalary = nextSeasonSalary(for: lhs)
+                let rightSalary = nextSeasonSalary(for: rhs)
+                if leftSalary != rightSalary { return leftSalary < rightSalary }
+                return lhs.id < rhs.id
+            }
+            .first
     }
 
     private mutating func applyMarketPlayerContract(_ offer: FreeAgencyOffer, contract: PendingContract) {
+        let decision = freeAgencySigningDecision(
+            for: offer.asset,
+            salary: contract.salary,
+            years: contract.years,
+            teamID: offer.teamID
+        )
+        guard decision != .rejected else { return }
         guard let index = players.firstIndex(where: {
             $0.id == offer.asset.assetID && !$0.retired && $0.teamID == 0
         }) else { return }
+        if decision == .midLevelException {
+            midLevelExceptionUsedTeamIDs.insert(offer.teamID)
+        }
         players[index].teamID = offer.teamID
         if isNextSeasonContract {
             players[index].salary = 0
@@ -784,7 +1357,18 @@ public extension Season {
             let squad = roster(teamID)
             guard squad.count < 16, squad.count < SalaryRules.rosterMax else { continue }
             let payroll = renewalCommittedPayroll(teamID: teamID)
-            let available = max(floor, renewalCap - payroll)
+            let minimumException = SalaryRules.scaled(
+                SalaryRules.minContractExceptionLimit,
+                index: salaryIndex
+            )
+            let exceptionRoom = midLevelExceptionUsedTeamIDs.contains(teamID)
+                ? minimumException
+                : max(minimumException, midLevelExceptionAmount)
+            let hardCapRoom = hardCap - payroll
+            let available = max(
+                floor,
+                min(hardCapRoom, max(renewalCap - payroll, exceptionRoom))
+            )
             let weakPosition = weakestPosition(in: squad)
             for player in freeAgents {
                 let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
@@ -806,13 +1390,50 @@ public extension Season {
                     offerIndex = adjustOfferIndex(offerIndex, by: -1, offers: salarySteps, player: player, available: available, floor: floor)
                 }
                 guard Self.randomInt(0...10, random: &random) < score else { continue }
-                let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex)
-                let salary = RenewalRules.salary(base: base, step: salarySteps[offerIndex])
+                let base = FreeAgencyRules.marketSalaryBase(for: player, in: self)
+                let minimum = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+                let salary = max(minimum, RenewalRules.salary(base: base, step: salarySteps[offerIndex]))
                 guard salary <= floor || salary <= available else { continue }
                 var years = RenewalRules.yearsContract(for: player, random: &random)
+                years = min(years, FreeAgencyRules.maximumYears(for: player, salary: salary, in: self))
                 if squad.count >= SalaryRules.rosterMin && overall < 75 { years = 1 }
+                let asset = RenewalAsset(kind: .player, assetID: player.id)
+                var decision = canSign(
+                    salary: salary,
+                    payroll: payroll,
+                    cap: renewalCap,
+                    teamID: teamID,
+                    years: years,
+                    isPlayer: true,
+                    rosterCount: squad.count,
+                    allowsMidLevelException: overall >= 83
+                )
+                let oneYearDecision = canSign(
+                    salary: salary,
+                    payroll: payroll,
+                    cap: renewalCap,
+                    teamID: teamID,
+                    years: 1,
+                    isPlayer: true,
+                    rosterCount: squad.count,
+                    allowsMidLevelException: overall >= 83
+                )
+                if decision == .rejected && oneYearDecision == .midLevelException {
+                    years = min(years, 3)
+                    decision = canSign(
+                        salary: salary,
+                        payroll: payroll,
+                        cap: renewalCap,
+                        teamID: teamID,
+                        years: years,
+                        isPlayer: true,
+                        rosterCount: squad.count,
+                        allowsMidLevelException: overall >= 83
+                    )
+                }
+                guard decision != .rejected else { continue }
                 let offer = FreeAgencyOffer(
-                    asset: RenewalAsset(kind: .player, assetID: player.id),
+                    asset: asset,
                     teamID: teamID,
                     years: years,
                     step: salarySteps[offerIndex],
@@ -852,8 +1473,9 @@ public extension Season {
     ) -> Int {
         let candidate = startingIndex + delta
         guard offers.indices.contains(candidate) else { return startingIndex }
-        let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex)
-        let salary = RenewalRules.salary(base: base, step: offers[candidate])
+        let base = FreeAgencyRules.marketSalaryBase(for: player, in: self)
+        let minimum = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+        let salary = max(minimum, RenewalRules.salary(base: base, step: offers[candidate]))
         return salary <= floor || salary <= available ? candidate : startingIndex
     }
 
@@ -885,12 +1507,57 @@ public extension Season {
             )
             let payroll = renewalCommittedPayroll(teamID: teamID)
             let cap = renewalCap
-            let affordableSalary = canSign(salary: salary, payroll: payroll, cap: cap)
-                ? salary : SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
-            guard canSign(salary: affordableSalary, payroll: payroll, cap: cap) else { continue }
-            players.append(player)
+            let minSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+            let rosterCount = roster(teamID).count
+            let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
             var years = RenewalRules.yearsContract(for: player, random: &random)
-            if roster(teamID).count >= SalaryRules.rosterMin { years = 1 }
+            if rosterCount >= SalaryRules.rosterMin { years = 1 }
+            let baseDecision = canSign(
+                salary: salary,
+                payroll: payroll,
+                cap: cap,
+                teamID: teamID,
+                years: years,
+                isPlayer: true,
+                rosterCount: rosterCount,
+                allowsMidLevelException: overall >= 83
+            )
+            let affordableSalary = baseDecision == .rejected ? minSalary : salary
+            var decision = canSign(
+                salary: affordableSalary,
+                payroll: payroll,
+                cap: cap,
+                teamID: teamID,
+                years: years,
+                isPlayer: true,
+                rosterCount: rosterCount,
+                allowsMidLevelException: overall >= 83
+            )
+            let oneYearDecision = canSign(
+                salary: affordableSalary,
+                payroll: payroll,
+                cap: cap,
+                teamID: teamID,
+                years: 1,
+                isPlayer: true,
+                rosterCount: rosterCount,
+                allowsMidLevelException: overall >= 83
+            )
+            if decision == .rejected && oneYearDecision == .midLevelException {
+                years = min(years, 3)
+                decision = canSign(
+                    salary: affordableSalary,
+                    payroll: payroll,
+                    cap: cap,
+                    teamID: teamID,
+                    years: years,
+                    isPlayer: true,
+                    rosterCount: rosterCount,
+                    allowsMidLevelException: overall >= 83
+                )
+            }
+            guard decision != .rejected else { continue }
+            players.append(player)
             applyMarketPlayerContract(
                 FreeAgencyOffer(
                     asset: RenewalAsset(kind: .player, assetID: player.id),
@@ -902,6 +1569,15 @@ public extension Season {
                 ),
                 contract: PendingContract(salary: affordableSalary, years: years)
             )
+            if let news = freeAgencySigningNews(
+                asset: RenewalAsset(kind: .player, assetID: player.id),
+                teamID: teamID,
+                salary: affordableSalary,
+                years: years,
+                decision: decision
+            ) {
+                freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
+            }
             signings.append(FreeAgencySigning(
                 asset: RenewalAsset(kind: .player, assetID: player.id),
                 teamID: teamID,

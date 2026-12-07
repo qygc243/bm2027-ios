@@ -94,7 +94,10 @@ struct NewsItemRow: View {
     }
 
     private func storyRow(_ text: String) -> some View {
-        HStack(spacing: 9) {
+        let category = item.id.hasPrefix("free-agency")
+            ? "自由市场"
+            : (text.contains("选秀") ? "选秀" : "季后赛")
+        return HStack(spacing: 9) {
             Image(systemName: text.contains("总冠军") ? "trophy.fill" : "basketball.fill")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Theme.gold)
@@ -106,7 +109,7 @@ struct NewsItemRow: View {
                     .lineLimit(2)
                 Text(
                     seasonDateLabel(item.date, includeWeekday: false) + " · "
-                        + (text.contains("选秀") ? "选秀" : "季后赛")
+                        + category
                 )
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)

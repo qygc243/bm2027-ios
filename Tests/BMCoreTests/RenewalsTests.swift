@@ -146,7 +146,10 @@ final class RenewalsTests: XCTestCase {
 
         XCTAssertEqual(season.renewalPayrollAfterSigning(asset, salary: offerAtCeiling), season.renewalCeiling)
         XCTAssertTrue(season.renewalOfferWithinCeiling(asset, salary: offerAtCeiling))
-        XCTAssertFalse(season.renewalOfferWithinCeiling(asset, salary: offerAtCeiling + 1_000))
+        XCTAssertTrue(season.renewalOfferWithinCeiling(asset, salary: offerAtCeiling + 1_000))
+        let offerAtHardCap = season.hardCap - committed
+        XCTAssertTrue(season.renewalOfferWithinCeiling(asset, salary: offerAtHardCap))
+        XCTAssertFalse(season.renewalOfferWithinCeiling(asset, salary: offerAtHardCap + 1_000))
         XCTAssertTrue(season.requiresRenewalGate(whenAdvancingTo: season.leagueCalendar.freeAgencyDay - 1))
         XCTAssertFalse(season.requiresRenewalGate(whenAdvancingTo: season.leagueCalendar.freeAgencyDay - 2))
 
@@ -228,8 +231,10 @@ final class RenewalsTests: XCTestCase {
         let teamID = try XCTUnwrap(season.teams.first { $0.id != season.userTeamID }?.id)
         let teamIndices = season.players.indices.filter { season.players[$0].teamID == teamID }
         XCTAssertGreaterThanOrEqual(teamIndices.count, 2)
-        let expiringIndex = teamIndices[0]
-        let committedIndex = teamIndices[1]
+        let expiringIndex = try XCTUnwrap(teamIndices.first {
+            PlayerRatings.overall(position: season.players[$0].position, skills: season.players[$0].skills) < 83
+        })
+        let committedIndex = try XCTUnwrap(teamIndices.first { $0 != expiringIndex })
         let expiringID = season.players[expiringIndex].id
         let committedSalary = season.renewalCeiling + 1_000_000
 

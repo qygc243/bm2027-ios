@@ -38,10 +38,18 @@ final class FreeAgencyTests: XCTestCase {
         var season = try seasonAtFreeAgencyDay(seed: 404)
         _ = season.resolveFreeAgency()
 
-        let counts = season.teams
-            .filter { $0.id != season.userTeamID }
-            .map { season.roster($0.id).count }
-        XCTAssertTrue(counts.allSatisfy { (16...18).contains($0) })
+        let minimumSalary = SalaryRules.scaled(SalaryRules.minSalary, index: season.salaryIndex)
+        for team in season.teams where team.id != season.userTeamID {
+            let rosterCount = season.roster(team.id).count
+            XCTAssertLessThanOrEqual(rosterCount, SalaryRules.rosterMax)
+            if rosterCount < 16 {
+                XCTAssertGreaterThanOrEqual(rosterCount, SalaryRules.rosterMin)
+                XCTAssertGreaterThan(
+                    season.renewalCommittedPayroll(teamID: team.id) + minimumSalary,
+                    season.hardCap
+                )
+            }
+        }
     }
 
     func testOffseasonReleaseChargesNextSeasonPenaltyAndRemovesRotationSlot() throws {

@@ -23,6 +23,8 @@ final class LeagueCalendarTests: XCTestCase {
         XCTAssertEqual(dateString(calendar.date(of: calendar.draftRound1Day)), "2027-06-24")
         XCTAssertEqual(dateString(calendar.date(of: calendar.draftRound2Day)), "2027-06-25")
         XCTAssertEqual(dateString(calendar.date(of: calendar.freeAgencyDay)), "2027-07-01")
+        XCTAssertEqual(dateString(calendar.date(of: calendar.freeAgencyLastDay)), "2027-07-07")
+        XCTAssertEqual(dateString(calendar.date(of: calendar.offseasonEndDay)), "2027-07-08")
         XCTAssertEqual(dateString(calendar.date(of: calendar.summerLeagueDay)), "2027-07-10")
         XCTAssertEqual(dateString(calendar.date(of: calendar.nextOpeningDay)), "2027-10-19")
         XCTAssertEqual(calendar.regularSeasonDays, 0...173)
