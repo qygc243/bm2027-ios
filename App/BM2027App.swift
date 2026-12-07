@@ -57,6 +57,7 @@ struct AdvanceSummary: Identifiable {
     let endDate: Date
     let days: Int
     let stopInjury: InjuryRecord?
+    let stopTradeOffer: IncomingTradeOffer?
     let cancelled: Bool
     let wins: Int
     let losses: Int
@@ -571,7 +572,9 @@ final class GameController: ObservableObject {
         status = "正在模拟并保存…"
         var reports: [DayReport] = []
         var stopInjury: InjuryRecord?
+        var stopTradeOffer: IncomingTradeOffer?
         var cancelled = false
+        let stopOnTradeOffer = UserDefaults.standard.object(forKey: "stopOnTradeOffer") as? Bool ?? true
         defer { busy = false }
 
         do {
@@ -594,6 +597,11 @@ final class GameController: ObservableObject {
                 progress?.rank = report.conferenceRank
                 if stopOnInjury, let injury = report.userInjuries.first {
                     stopInjury = injury
+                }
+                if stopOnTradeOffer, let offer = report.newTradeOffers.first {
+                    stopTradeOffer = offer
+                }
+                if stopInjury != nil || stopTradeOffer != nil {
                     break
                 }
                 var current = try await store.load()
@@ -624,10 +632,11 @@ final class GameController: ObservableObject {
             }
             let updatedSeason = try await store.save()
             season = updatedSeason
-            desk = .home
+            desk = stopTradeOffer == nil ? .home : .trade
             let presentMarketReport = updatedSeason.freeAgencyReport != nil
                 && !updatedSeason.freeAgencyReportPresented
                 && updatedSeason.day > updatedSeason.leagueCalendar.freeAgencyDay
+                && stopTradeOffer == nil
             if presentMarketReport {
                 showFreeAgencyReport = true
                 summary = nil
@@ -643,6 +652,7 @@ final class GameController: ObservableObject {
                 endDate: endingDate,
                 days: reports.count,
                 stopInjury: stopInjury,
+                stopTradeOffer: stopTradeOffer,
                 cancelled: cancelled,
                 wins: reports.compactMap(\.userResult).filter { $0.winnerID == startingSeason.userTeamID }.count,
                 losses: reports.compactMap(\.userResult).filter { $0.winnerID != startingSeason.userTeamID }.count,
@@ -721,11 +731,79 @@ final class GameController: ObservableObject {
         }
     }
 
-    func submit(_ offer: TradeOffer) async {
-        await perform("正在评估报价…") {
-            let result = try await store.submit(offer)
+    func seekTradeOffers(outgoingIDs: Set<Int>, outgoingPicks: Set<TradePick>) async -> [TradeProposal] {
+        guard !busy else { return [] }
+        status = "各队正在出价…"
+        busy = true
+        defer { busy = false }
+        do {
+            return try await store.seekTradeOffers(outgoingIDs: outgoingIDs, outgoingPicks: outgoingPicks)
+        } catch {
+            handle(error)
+            return []
+        }
+    }
+
+    func askPartnerForTrade(
+        partnerID: Int,
+        outgoingIDs: Set<Int>,
+        outgoingPicks: Set<TradePick>,
+        incomingIDs: Set<Int>,
+        incomingPicks: Set<TradePick>
+    ) async -> [TradeProposal] {
+        guard !busy else { return [] }
+        status = "各队正在出价…"
+        busy = true
+        defer { busy = false }
+        do {
+            return try await store.askPartnerForTrade(
+                partnerID: partnerID,
+                outgoingIDs: outgoingIDs,
+                outgoingPicks: outgoingPicks,
+                incomingIDs: incomingIDs,
+                incomingPicks: incomingPicks
+            )
+        } catch {
+            handle(error)
+            return []
+        }
+    }
+
+    func submit(_ offer: TradeOffer, force: Bool = false) async -> TradeEvaluation? {
+        guard !busy else { return nil }
+        status = force ? "正在强制执行交易…" : "正在评估报价…"
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await store.submit(offer, force: force)
             season = result.season
-            message = result.accepted ? "交易完成，双方名单已更新。" : "对方拒绝了这份报价，请调整筹码后再试。"
+            message = result.accepted
+                ? "交易完成，双方名单已更新。"
+                : (result.evaluation.verdict == .counter ? "对方提出了还价。" : "对方拒绝了这份报价。")
+            return result.evaluation
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func acceptTradeProposal(_ proposal: TradeProposal) async {
+        await perform("正在确认方案…") {
+            season = try await store.acceptTradeProposal(proposal)
+            message = "交易完成，双方名单已更新。"
+        }
+    }
+
+    func acceptIncomingTradeOffer(id: Int) async {
+        await perform("正在接受报价…") {
+            season = try await store.acceptIncomingTradeOffer(id: id)
+            message = "交易完成，双方名单已更新。"
+        }
+    }
+
+    func rejectIncomingTradeOffer(id: Int) async {
+        await perform("正在撤回报价…") {
+            season = try await store.rejectIncomingTradeOffer(id: id)
         }
     }
 
@@ -1126,7 +1204,7 @@ struct Dashboard: View {
                 case .home: ScheduleDesk(season: season, team: team, game: game)
                 case .team: TeamDesk(season: season, team: team, game: game)
                 case .league: LeagueDesk(season: season, team: team, archives: game.archives, game: game)
-                case .trade: TradeDesk(season: season, team: team, game: game)
+                case .trade: TradeDesk(initialSeason: season, team: team, game: game)
                 case .more: MoreDesk(team: team, teams: season.teams, season: season, archives: game.archives, game: game)
                 }
             }

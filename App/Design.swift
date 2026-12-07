@@ -354,3 +354,8 @@ func salaryMoney(_ dollars: Int) -> String {
     }
     return String(format: "%.0f 万", Double(dollars) / 10_000)
 }
+
+func tradeSalaryMoney(_ dollars: Int) -> String {
+    let amount = Int((Double(dollars) / 10_000).rounded())
+    return "$\(amount.formatted(.number)) 万"
+}

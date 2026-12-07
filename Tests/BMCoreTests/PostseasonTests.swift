@@ -192,11 +192,13 @@ final class PostseasonTests: XCTestCase {
 
     func testRoundStartKeyDatesOnlyRemainWhileUserIsAlive() throws {
         var rankingSeason = try makeSeason(seed: 2027)
+        rankingSeason.aiTradingEnabled = false
         rankingSeason.setInjuriesEnabled(false)
         rankingSeason.setStaminaEnabled(false)
         _ = try rankingSeason.simulate(through: rankingSeason.lastDay)
         let userTeamID = try XCTUnwrap(rankingSeason.standings(.east).first?.teamID)
         var season = try Season(roster: .bundled(), userTeamID: userTeamID, seed: 2027)
+        season.aiTradingEnabled = false
         season.setInjuriesEnabled(false)
         season.setStaminaEnabled(false)
         _ = try season.simulate(through: season.lastDay)

@@ -390,6 +390,11 @@ struct DraftDesk: View {
     @ViewBuilder
     private func resultRow(_ pick: DraftPick) -> some View {
         let team = season.team(pick.teamID)
+        let originalTeamID = pick.originalTeamID ?? pick.teamID
+        let originalTeam = season.team(originalTeamID)
+        let originalLabel = originalTeamID != pick.teamID
+            ? "（原属 \(originalTeam?.name ?? "球队")）"
+            : ""
         let player = pick.playerID.flatMap { id in season.players.first { $0.id == id } }
         let isUserPick = pick.teamID == season.userTeamID
         let row = HStack(spacing: 9) {
@@ -410,7 +415,7 @@ struct DraftDesk: View {
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
-                Text(team.map { "\($0.city) \($0.name)" } ?? "球队")
+                Text((team.map { "\($0.city) \($0.name)" } ?? "球队") + originalLabel)
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }

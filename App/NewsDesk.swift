@@ -94,9 +94,16 @@ struct NewsItemRow: View {
     }
 
     private func storyRow(_ text: String) -> some View {
-        let category = item.id.hasPrefix("free-agency")
-            ? "自由市场"
-            : (text.contains("选秀") ? "选秀" : "季后赛")
+        let category: String
+        if item.id.hasPrefix("free-agency") {
+            category = "自由市场"
+        } else if item.id.hasPrefix("trade") {
+            category = "交易"
+        } else if text.contains("选秀") {
+            category = "选秀"
+        } else {
+            category = "季后赛"
+        }
         return HStack(spacing: 9) {
             Image(systemName: text.contains("总冠军") ? "trophy.fill" : "basketball.fill")
                 .font(.system(size: 14, weight: .bold))

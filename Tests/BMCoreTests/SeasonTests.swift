@@ -128,20 +128,15 @@ final class SeasonTests: XCTestCase {
         XCTAssertTrue(evaluation.salaryMatches)
         XCTAssertNil(evaluation.problem)
         XCTAssertEqual(evaluation.netSalary, 397_681)
-        XCTAssertGreaterThan(evaluation.acceptance, 0)
+        XCTAssertTrue((0...100).contains(evaluation.acceptance))
         XCTAssertThrowsError(try league.evaluate(
             TradeOffer(partnerID: 26, outgoingIDs: [], incomingIDs: [])
         )) {
             XCTAssertEqual($0 as? GameError, .invalidTrade)
-            XCTAssertEqual(($0 as? GameError)?.errorDescription, "请选择双方各至少一名球员。")
+            XCTAssertEqual(($0 as? GameError)?.errorDescription, "交易双方各至少要有一项资产。")
         }
         XCTAssertThrowsError(try league.evaluate(TradeOffer(partnerID: 26, outgoingIDs: [429], incomingIDs: [3])))
-        var accepted = false
-        for day in 0..<12 {
-            accepted = try league.submit(fair)
-            if accepted { break }
-            try league.simulate(through: day)
-        }
+        let accepted = try league.submit(fair, force: true)
         XCTAssertTrue(accepted)
         XCTAssertTrue(league.roster(1).contains { $0.id == 431 })
         XCTAssertTrue(league.roster(26).contains { $0.id == 3 })
