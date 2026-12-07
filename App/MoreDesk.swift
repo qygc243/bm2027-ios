@@ -133,6 +133,19 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+        } else if item.title == "自由市场" {
+            Button {
+                if let season = game.season,
+                   season.freeAgencyReport != nil,
+                   season.day > season.leagueCalendar.freeAgencyDay {
+                    game.openFreeAgencyReport()
+                } else {
+                    Task { await game.openFreeAgency() }
+                }
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
         } else {
             rowContent(item)
         }

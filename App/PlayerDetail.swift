@@ -87,6 +87,7 @@ struct PlayerDetailSheet: View {
     @State private var shownResult: GameResult?
     @State private var editing = false
     @State private var showPostseasonStats = false
+    @State private var showingReleaseConfirmation = false
 
     init(playerID: Int, season: Season, team: Team, initialTab: Int = 0) {
         self.playerID = playerID
@@ -112,6 +113,9 @@ struct PlayerDetailSheet: View {
                             staminaStrip(profile.player)
                             tabPicker
                             selectedContent(profile)
+                            if canRelease(profile.player) {
+                                releaseControl(profile.player)
+                            }
                         }
                         .padding(.horizontal, 14)
                         .padding(.top, 5)
@@ -145,6 +149,21 @@ struct PlayerDetailSheet: View {
                     .environmentObject(assets)
                     .environmentObject(themeStore)
             }
+        }
+        .confirmationDialog(
+            "裁掉 \(currentPlayerName)",
+            isPresented: $showingReleaseConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("确认裁掉", role: .destructive) {
+                Task {
+                    await game.releasePlayer(playerID)
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("球员将进入自由市场。本次一次性薪资罚款：\(money(releasePenalty))。")
         }
     }
 
@@ -746,6 +765,54 @@ struct PlayerDetailSheet: View {
             .padding(.vertical, 4)
             .deskCard()
         }
+    }
+
+    private var currentPlayerName: String {
+        (game.season ?? season).players.first(where: { $0.id == playerID })?.name ?? "球员"
+    }
+
+    private var releasePenalty: Int {
+        guard let player = (game.season ?? season).players.first(where: { $0.id == playerID }) else { return 0 }
+        if let pending = player.pendingContract { return pending.salary }
+        if (game.season ?? season).phase == .freeAgency && player.contractYears < 2 { return 0 }
+        return player.salary
+    }
+
+    private func canRelease(_ player: Player) -> Bool {
+        let current = game.season ?? season
+        return player.teamID == current.userTeamID
+            && (current.phase == .freeAgency || current.phase == .regularSeason)
+    }
+
+    private func releaseControl(_ player: Player) -> some View {
+        let current = game.season ?? season
+        let blocked = current.phase == .regularSeason && current.roster(team.id).count <= SalaryRules.rosterMin
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                showingReleaseConfirmation = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "person.crop.circle.badge.minus")
+                    Text("裁掉球员")
+                    Spacer()
+                    Text("罚款 \(money(releasePenalty))")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.loss)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.lossBackground, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(blocked || game.busy)
+            if blocked {
+                Text("常规赛期间至少保留 13 名球员。")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(.top, 4)
     }
 
     private func average(_ total: Int, games: Int) -> String {

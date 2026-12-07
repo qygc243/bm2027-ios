@@ -57,7 +57,8 @@ struct MonthGrid: View {
     var targetDay: Int?
 
     private var lastSelectableDay: Int {
-        mode == .picker ? season.leagueCalendar.freeAgencyDay : season.lastDay
+        if mode != .picker { return season.lastDay }
+        return season.phase == .freeAgency ? season.yearLastDay : season.leagueCalendar.freeAgencyDay
     }
 
     private var months: [Date] {
@@ -399,13 +400,18 @@ struct AdvancePickerSheet: View {
         self.season = season
         self.teamID = teamID
         self.onStart = onStart
+        let maximumSelectableDay = season.phase == .freeAgency ? season.yearLastDay : season.leagueCalendar.freeAgencyDay
         let initialDay = season.nextMilestone?.day
             ?? season.keyDates.first(where: {
-                $0.day >= season.day && $0.day <= season.leagueCalendar.freeAgencyDay
+                $0.day >= season.day && $0.day <= maximumSelectableDay
             })?.day
-            ?? min(season.day, season.leagueCalendar.freeAgencyDay)
+            ?? min(season.day, maximumSelectableDay)
         _selectedDay = State(initialValue: initialDay)
         _displayedMonth = State(initialValue: monthStart(day: initialDay, in: season))
+    }
+
+    private var maximumSelectableDay: Int {
+        season.phase == .freeAgency ? season.yearLastDay : season.leagueCalendar.freeAgencyDay
     }
 
     var body: some View {
@@ -479,7 +485,7 @@ struct AdvancePickerSheet: View {
 
     private var postseasonDateChips: some View {
         let dates = season.keyDates.filter {
-            $0.day >= season.day && $0.day <= season.leagueCalendar.freeAgencyDay
+            $0.day >= season.day && $0.day <= maximumSelectableDay
         }
         return ScrollView(.horizontal) {
             HStack(spacing: 6) {
@@ -542,8 +548,8 @@ struct AdvancePickerSheet: View {
                     .background(Theme.mint, in: RoundedRectangle(cornerRadius: 13))
             }
             .buttonStyle(.plain)
-            .disabled(selectedDay > season.leagueCalendar.freeAgencyDay || season.day >= season.leagueCalendar.freeAgencyDay)
-            .opacity(selectedDay > season.leagueCalendar.freeAgencyDay || season.day >= season.leagueCalendar.freeAgencyDay ? 0.45 : 1)
+            .disabled(selectedDay > maximumSelectableDay || season.phase == .complete)
+            .opacity(selectedDay > maximumSelectableDay || season.phase == .complete ? 0.45 : 1)
         }
         .padding(.horizontal, 16)
         .padding(.top, 11)
@@ -555,7 +561,7 @@ struct AdvancePickerSheet: View {
     private var selectionDetails: String {
         guard selectedDay >= season.day else { return "共 0 天 · 我方 0 场" }
         let days = selectedDay - season.day + 1
-        let endDay = min(selectedDay, season.leagueCalendar.freeAgencyDay - 1)
+        let endDay = min(selectedDay, maximumSelectableDay)
         let fixtures = (season.day...endDay).flatMap { day in
             day <= season.lastDay
                 ? season.calendar[day]

@@ -131,6 +131,34 @@ public extension Season {
                 kind: .story(renewalNews)
             ))
         }
+        if let freeAgencyReport {
+            let topSignings = freeAgencyReport.signings
+                .sorted { $0.salary > $1.salary }
+                .prefix(3)
+                .map { signing in
+                    let name = signing.asset.kind == .player
+                        ? players.first(where: { $0.id == signing.asset.assetID })?.name
+                        : coaches.first(where: { $0.id == signing.asset.assetID })?.name
+                    let salary = String(format: "%.0f 万", Double(signing.salary) / 10_000)
+                    return "\(name ?? "自由球员") \(salary)"
+                }
+                .joined(separator: "、")
+            let userWins = freeAgencyReport.userBidResults.filter(\.won).count
+            let userLosses = freeAgencyReport.userBidResults.count - userWins
+            let userReleaseCount = freeAgencyReport.releasedPlayers.count
+            let coachChangeCount = freeAgencyReport.coachChanges.count
+            let details = [
+                topSignings.isEmpty ? nil : "高薪签约：\(topSignings)",
+                userWins + userLosses == 0 ? nil : "你的报价 \(userWins) 中、\(userLosses) 落选",
+                userReleaseCount == 0 ? nil : "裁掉 \(userReleaseCount) 名球员",
+                coachChangeCount == 0 ? nil : "更换 \(coachChangeCount) 名教练"
+            ].compactMap { $0 }
+            items.append(NewsItem(
+                id: "free-agency-\(leagueCalendar.startYear)",
+                date: leagueCalendar.date(of: leagueCalendar.freeAgencyDay),
+                kind: .story("自由市场完成。\(details.joined(separator: "；"))")
+            ))
+        }
         for (index, text) in draftNews.enumerated() {
             let eventDay = text.contains("第 2 轮") || text.contains("次轮")
                 ? leagueCalendar.draftRound2Day : leagueCalendar.draftRound1Day

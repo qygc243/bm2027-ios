@@ -1,11 +1,11 @@
 import Foundation
 
-public enum RenewalAssetKind: String, Codable, Equatable, Sendable {
+public enum RenewalAssetKind: String, Codable, Equatable, Hashable, Sendable {
     case player
     case coach
 }
 
-public struct RenewalAsset: Codable, Equatable, Identifiable, Sendable {
+public struct RenewalAsset: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let kind: RenewalAssetKind
     public let assetID: Int
 
@@ -174,6 +174,67 @@ public enum RenewalRules {
             return step
         }
         return 20
+    }
+
+    static func respond(
+        negotiation: inout RenewalNegotiation,
+        offeredYears: Int,
+        offeredStep: Int,
+        salary: Int,
+        accepted: Bool,
+        counterSalary: (Int) -> Int?
+    ) -> RenewalOfferOutcome.Result {
+        negotiation.attempts += 1
+        negotiation.history.append(RenewalMessage(
+            id: negotiation.attempts * 2,
+            speaker: .manager,
+            text: "报价：\(offeredYears) 年，年薪 \(salary.formatted())."
+        ))
+        if accepted {
+            negotiation.status = .signed
+            negotiation.history.append(RenewalMessage(
+                id: negotiation.attempts * 2 + 1,
+                speaker: .player,
+                text: "好，我接受这份合同。"
+            ))
+            return .accepted
+        }
+
+        negotiation.patience = max(0, negotiation.patience - 1)
+        if negotiation.patience == 0 {
+            negotiation.status = .broken
+            negotiation.history.append(RenewalMessage(
+                id: negotiation.attempts * 2 + 1,
+                speaker: .player,
+                text: "谈崩了，本赛季不会再与你续约。"
+            ))
+            return .broken
+        }
+
+        let progress = min(0.6, 0.15 * Double(negotiation.attempts))
+        let proposedCounter = offeredStep < negotiation.askStep
+            ? negotiation.askStep - Int((Double(negotiation.askStep - offeredStep) * progress).rounded())
+            : offeredStep
+        negotiation.counterStep = min(proposedCounter, negotiation.counterStep ?? 20)
+        negotiation.counterYears = negotiation.askYears
+        negotiation.status = .negotiating
+        let counter = negotiation.counterStep.flatMap(counterSalary) ?? salary
+        let response: String
+        if offeredStep >= negotiation.askStep && offeredYears != negotiation.askYears {
+            response = "钱没问题，但我想要 \(negotiation.askYears) 年：\(counter.formatted())，就这么定。"
+        } else if offeredStep >= negotiation.askStep {
+            response = "让我再想想……这样吧：\(counter.formatted())，马上签。"
+        } else if negotiation.attempts == 1 {
+            response = "太低了，至少 \(counter.formatted())。"
+        } else {
+            response = "可以再近一点：\(counter.formatted())，就这么定。"
+        }
+        negotiation.history.append(RenewalMessage(
+            id: negotiation.attempts * 2 + 1,
+            speaker: .player,
+            text: response
+        ))
+        return .countered
     }
 
     static func yearsContract(for player: Player, random: inout GameRandom) -> Int {

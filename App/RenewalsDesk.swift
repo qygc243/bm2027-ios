@@ -99,11 +99,11 @@ struct RenewalDesk: View {
                     .foregroundStyle(Theme.muted)
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(money(committed))
+                Text(salaryMoney(committed))
                     .font(.system(size: 23, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Theme.ink)
-                Text("/ \(money(season.renewalCap))")
+                Text("/ \(salaryMoney(season.renewalCap))")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.muted)
                 Spacer()
@@ -117,11 +117,11 @@ struct RenewalDesk: View {
             }
             .frame(height: 6)
             HStack {
-                capMetric("工资帽", money(season.renewalCap))
+                capMetric("工资帽", salaryMoney(season.renewalCap))
                 Spacer()
-                capMetric("续约上限", money(ceiling))
+                capMetric("续约上限", salaryMoney(ceiling))
                 Spacer()
-                capMetric("剩余空间", money(ceiling - committed), accent: ceiling >= committed)
+                capMetric("剩余空间", salaryMoney(ceiling - committed), accent: ceiling >= committed)
             }
         }
         .padding(13)
@@ -196,13 +196,13 @@ struct RenewalDesk: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         HStack {
-                            Text("现薪 \(money(player.salary))")
+                            Text("现薪 \(salaryMoney(player.salary))")
                             Spacer()
                             if let pending = player.pendingContract {
-                                Text("已续 \(money(pending.salary)) × \(pending.years) 年")
+                                Text("已续 \(salaryMoney(pending.salary)) × \(pending.years) 年")
                                     .foregroundStyle(Theme.mint)
                             } else if let negotiation, let ask = season.renewalSalary(for: asset, step: negotiation.askStep) {
-                                Text("要价 \(money(ask)) × \(negotiation.askYears) 年")
+                                Text("要价 \(salaryMoney(ask)) × \(negotiation.askYears) 年")
                                     .foregroundStyle(Theme.ink)
                             }
                         }
@@ -237,13 +237,13 @@ struct RenewalDesk: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         HStack {
-                            Text("现薪 \(money(coach.salary))")
+                            Text("现薪 \(salaryMoney(coach.salary))")
                             Spacer()
                             if let pending = coach.pendingContract {
-                                Text("已续 \(money(pending.salary)) × \(pending.years) 年")
+                                Text("已续 \(salaryMoney(pending.salary)) × \(pending.years) 年")
                                     .foregroundStyle(Theme.mint)
                             } else if let negotiation, let ask = season.renewalSalary(for: asset, step: negotiation.askStep) {
-                                Text("要价 \(money(ask)) × \(negotiation.askYears) 年")
+                                Text("要价 \(salaryMoney(ask)) × \(negotiation.askYears) 年")
                                     .foregroundStyle(Theme.ink)
                             }
                         }
@@ -304,12 +304,6 @@ struct RenewalDesk: View {
         ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
     }
 
-    private func money(_ amount: Int) -> String {
-        if amount >= 100_000_000 {
-            return String(format: "%.2f 亿", Double(amount) / 100_000_000)
-        }
-        return String(format: "%.0f 万", Double(amount) / 10_000)
-    }
 }
 
 private extension View {
@@ -551,9 +545,9 @@ private struct RenewalNegotiationSheet: View {
 
     private var summaryCard: some View {
         HStack(spacing: 0) {
-            negotiationMetric("身价", money(base), emphasized: true)
-            negotiationMetric("他的要价", "\(money(season.renewalSalary(for: asset, step: negotiation.askStep) ?? 0)) / \(negotiation.askYears) 年")
-            negotiationMetric("现薪", money(currentSalary))
+            negotiationMetric("身价", salaryMoney(base), emphasized: true)
+            negotiationMetric("他的要价", "\(salaryMoney(season.renewalSalary(for: asset, step: negotiation.askStep) ?? 0)) / \(negotiation.askYears) 年")
+            negotiationMetric("现薪", salaryMoney(currentSalary))
         }
         .padding(11)
         .deskCard()
@@ -629,7 +623,7 @@ private struct RenewalNegotiationSheet: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
-                Text(money(offerSalary))
+                Text(salaryMoney(offerSalary))
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Theme.mint)
@@ -638,12 +632,12 @@ private struct RenewalNegotiationSheet: View {
                 .tint(Theme.mint)
                 .disabled(isFinished)
             HStack {
-                Text(money(RenewalRules.salary(base: base, step: -20)))
+                Text(salaryMoney(RenewalRules.salary(base: base, step: -20)))
                 Spacer()
                 Label("身价", systemImage: "diamond.fill")
                     .foregroundStyle(Theme.gold)
                 Spacer()
-                Text(money(RenewalRules.salary(base: base, step: 20)))
+                Text(salaryMoney(RenewalRules.salary(base: base, step: 20)))
             }
             .font(.system(size: 8, weight: .medium, design: .rounded))
             .monospacedDigit()
@@ -673,9 +667,9 @@ private struct RenewalNegotiationSheet: View {
             }
             .frame(height: 6)
             HStack {
-                Text("续约后工资 \(money(payrollAfter))")
+                Text("续约后工资 \(salaryMoney(payrollAfter))")
                 Spacer()
-                Text("上限 \(money(season.renewalCeiling))")
+                Text("上限 \(salaryMoney(season.renewalCeiling))")
             }
             .font(.system(size: 9, weight: .medium))
             .foregroundStyle(isOverCap ? Theme.loss : Theme.muted)
@@ -704,7 +698,7 @@ private struct RenewalNegotiationSheet: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(signed ? Theme.mint : Theme.loss)
                 if let contract {
-                    Text("\(money(contract.salary)) × \(contract.years) 年")
+                    Text("\(salaryMoney(contract.salary)) × \(contract.years) 年")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.ink)
                 } else if signed {
@@ -738,7 +732,7 @@ private struct RenewalNegotiationSheet: View {
                                 }
                             }
                         } label: {
-                            Text("接受还价 $\(money(counterSalary)) × \(negotiation.counterYears ?? 1)")
+                            Text("接受还价 $\(salaryMoney(counterSalary)) × \(negotiation.counterYears ?? 1)")
                         }
                         .buttonStyle(RenewalActionStyle(primary: false))
                         .disabled(game.busy || counterOverCap)
@@ -762,12 +756,6 @@ private struct RenewalNegotiationSheet: View {
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
     }
 
-    private func money(_ amount: Int) -> String {
-        if amount >= 100_000_000 {
-            return String(format: "%.2f 亿", Double(amount) / 100_000_000)
-        }
-        return String(format: "%.0f 万", Double(amount) / 10_000)
-    }
 }
 
 private struct RenewalNegotiationLayout: Equatable {

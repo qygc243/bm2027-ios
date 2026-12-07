@@ -104,15 +104,24 @@ public struct Season: Codable, Sendable {
     public private(set) var preseasonStrength: [Int: Double]
     public internal(set) var salaryIndex: Double
     public internal(set) var salaryPenalties: [Int: Int]
+    public internal(set) var nextSeasonSalaryPenalties: [Int: Int] = [:]
     public internal(set) var renewalNegotiations: [RenewalNegotiation] = []
     public internal(set) var renewalNews: String?
     public internal(set) var renewalsProcessed = false
     public internal(set) var renewalsFinished = false
+    public internal(set) var freeAgencyNegotiations: [RenewalNegotiation] = []
+    public internal(set) var freeAgencyBids: [FreeAgencyBid] = []
+    public internal(set) var freeAgencyBidAssetIDs: [RenewalAsset] = []
+    public internal(set) var freeAgencyMarket: FreeAgencyMarket?
+    public internal(set) var freeAgencyReport: FreeAgencyReport?
+    public internal(set) var freeAgencyResolved = false
+    public internal(set) var freeAgencyReportPresented = false
+    public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
     public internal(set) var draftNews: [String] = []
     public internal(set) var lotteryResult: LotteryResult? = nil
-    private var rotations: [Int: [RotationSlot]]
-    private var random: GameRandom
+    var rotations: [Int: [RotationSlot]]
+    var random: GameRandom
     private var cachedReportResultsCount = -1
     private var cachedReportConferenceRank = 0
 
@@ -221,7 +230,8 @@ public struct Season: Codable, Sendable {
         staminaEnabled = previous.staminaEnabled
         injuryLog = []
         salaryIndex = nextSalaryIndex
-        salaryPenalties = previous.salaryPenalties
+        salaryPenalties = previous.nextSeasonSalaryPenalties
+        nextSeasonSalaryPenalties = [:]
         rotations = nextRotations
         random = GameRandom(state: scheduleSeed)
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
@@ -298,10 +308,10 @@ public struct Season: Codable, Sendable {
     }
     public var currentDate: Date { leagueCalendar.date(of: min(day, yearLastDay)) }
     public var lastDay: Int { calendar.count - 1 }
-    public var yearLastDay: Int { leagueCalendar.nextOpeningDay - 1 }
+    public var yearLastDay: Int { leagueCalendar.nextOpeningDay }
     public var phase: SeasonPhase {
         let calendar = leagueCalendar
-        if day >= calendar.nextOpeningDay { return .complete }
+        if day > calendar.nextOpeningDay { return .complete }
         if day >= calendar.freeAgencyDay { return .freeAgency }
         if day >= calendar.draftRound1Day { return .draft }
         if day >= calendar.renewalsDay { return .renewals }
@@ -424,14 +434,14 @@ public struct Season: Codable, Sendable {
     }
 
     public func targetDay(for span: AdvanceSpan) -> Int? {
-        guard day < leagueCalendar.freeAgencyDay else { return nil }
+        guard day <= yearLastDay, phase != .complete else { return nil }
         let target: Int
         switch span {
         case .day:
             target = day
         case .week:
-            guard day <= lastDay else { return nil }
-            target = min(lastDay, day + 6)
+            guard day <= yearLastDay else { return nil }
+            target = min(day <= lastDay ? lastDay : yearLastDay, day + 6)
         case .month:
             guard day <= lastDay else { return nil }
             var utc = Calendar(identifier: .gregorian)
@@ -441,6 +451,7 @@ public struct Season: Codable, Sendable {
             let monthEnd = utc.date(byAdding: .day, value: -1, to: nextMonth) ?? currentDate
             target = min(lastDay, leagueCalendar.day(of: monthEnd))
         case .playoffRound:
+            guard day < leagueCalendar.freeAgencyDay else { return nil }
             let nextStart = [
                 leagueCalendar.playoffsStartDay + PostseasonRound.firstRound.dayOffset,
                 leagueCalendar.playoffsStartDay + PostseasonRound.secondRound.dayOffset,
@@ -450,11 +461,14 @@ public struct Season: Codable, Sendable {
             ].first { $0 > day } ?? leagueCalendar.renewalsDay
             target = nextStart - 1
         case .postseason:
+            guard day < leagueCalendar.freeAgencyDay else { return nil }
             target = leagueCalendar.renewalsDay - 1
         case .draft:
+            guard day < leagueCalendar.freeAgencyDay else { return nil }
             target = leagueCalendar.draftRound1Day
         case .freeAgency:
-            target = leagueCalendar.freeAgencyDay - 1
+            guard day < leagueCalendar.freeAgencyDay else { return nil }
+            target = leagueCalendar.freeAgencyDay
         }
         return max(day, target)
     }
@@ -507,7 +521,7 @@ public struct Season: Codable, Sendable {
         if let asset, asset.kind == .coach, coach?.id == asset.assetID, coach?.pendingContract == nil {
             coachPayroll = 0
         }
-        return playerPayroll + coachPayroll + salaryPenalties[teamID, default: 0]
+        return playerPayroll + coachPayroll + nextSeasonSalaryPenalties[teamID, default: 0]
     }
 
     public func renewalPayrollAfterSigning(_ asset: RenewalAsset, salary: Int) -> Int {
@@ -553,66 +567,21 @@ public struct Season: Codable, Sendable {
             askYears: negotiation.askYears
         )
         let accepted = matchesCounter || Self.randomInt(0...100, random: &random) < probability
-        negotiation.attempts += 1
-        negotiation.history.append(RenewalMessage(
-            id: negotiation.attempts * 2,
-            speaker: .manager,
-            text: "报价：\(offeredYears) 年，年薪 \(salary.formatted())."
-        ))
-        if accepted {
+        let result = RenewalRules.respond(
+            negotiation: &negotiation,
+            offeredYears: offeredYears,
+            offeredStep: offeredStep,
+            salary: salary,
+            accepted: accepted,
+            counterSalary: { renewalSalary(for: asset, step: $0) }
+        )
+        if result == .accepted {
             setPendingContract(PendingContract(salary: salary, years: offeredYears), for: asset)
-            negotiation.status = .signed
-            negotiation.history.append(RenewalMessage(
-                id: negotiation.attempts * 2 + 1,
-                speaker: .player,
-                text: "好，我接受这份合同。"
-            ))
             renewalNegotiations[index] = negotiation
-            return RenewalOfferOutcome(result: .accepted, negotiation: negotiation)
+            return RenewalOfferOutcome(result: result, negotiation: negotiation)
         }
-
-        negotiation.patience = max(0, negotiation.patience - 1)
-        if negotiation.patience == 0 {
-            negotiation.status = .broken
-            negotiation.history.append(RenewalMessage(
-                id: negotiation.attempts * 2 + 1,
-                speaker: .player,
-                text: "谈崩了，本赛季不会再与你续约。"
-            ))
-            renewalNegotiations[index] = negotiation
-            return RenewalOfferOutcome(result: .broken, negotiation: negotiation)
-        }
-
-        let n = negotiation.attempts
-        let proposedCounter: Int
-        if offeredStep < negotiation.askStep {
-            let progress = min(0.6, 0.15 * Double(n))
-            let reduction = Int((Double(negotiation.askStep - offeredStep) * progress).rounded())
-            proposedCounter = negotiation.askStep - reduction
-        } else {
-            proposedCounter = offeredStep
-        }
-        negotiation.counterStep = min(proposedCounter, negotiation.counterStep ?? 20)
-        negotiation.counterYears = negotiation.askYears
-        negotiation.status = .negotiating
-        let counter = negotiation.counterStep.flatMap { renewalSalary(for: asset, step: $0) } ?? salary
-        let response: String
-        if offeredStep >= negotiation.askStep && offeredYears != negotiation.askYears {
-            response = "钱没问题，但我想要 \(negotiation.askYears) 年：\(counter.formatted())，就这么定。"
-        } else if offeredStep >= negotiation.askStep {
-            response = "让我再想想……这样吧：\(counter.formatted())，马上签。"
-        } else if n == 1 {
-            response = "太低了，至少 \(counter.formatted())。"
-        } else {
-            response = "可以再近一点：\(counter.formatted())，就这么定。"
-        }
-        negotiation.history.append(RenewalMessage(
-            id: negotiation.attempts * 2 + 1,
-            speaker: .player,
-            text: response
-        ))
         renewalNegotiations[index] = negotiation
-        return RenewalOfferOutcome(result: .countered, negotiation: negotiation)
+        return RenewalOfferOutcome(result: result, negotiation: negotiation)
     }
 
     @discardableResult
@@ -708,7 +677,7 @@ public struct Season: Codable, Sendable {
             } else {
                 coachPayroll = 0
             }
-            return (team.id, playerPayroll + coachPayroll + salaryPenalties[team.id, default: 0])
+            return (team.id, playerPayroll + coachPayroll + nextSeasonSalaryPenalties[team.id, default: 0])
         })
         var renewedCount = 0
         var unsignedCount = 0
@@ -848,7 +817,7 @@ public struct Season: Codable, Sendable {
         return nil
     }
 
-    private mutating func finishRenewalsIfNeeded() {
+    mutating func finishRenewalsIfNeeded() {
         guard !renewalsFinished else { return }
         renewalsFinished = true
         let freeCoachPoolExists = coaches.contains { $0.teamID == 0 }
@@ -1272,7 +1241,7 @@ public struct Season: Codable, Sendable {
 
     @discardableResult
     public mutating func simulate(through targetDay: Int) throws -> GameResult? {
-        guard day <= yearLastDay, targetDay >= day, targetDay <= yearLastDay else {
+        guard phase != .complete, day <= yearLastDay, targetDay >= day, targetDay <= yearLastDay else {
             throw GameError.seasonFinished
         }
         createPostseasonIfNeeded()
@@ -1288,7 +1257,29 @@ public struct Season: Codable, Sendable {
     }
 
     public mutating func simulateNextDay() throws -> DayReport {
-        guard day <= yearLastDay else { throw GameError.seasonFinished }
+        if phase == .complete, summary == nil {
+            if var postseason {
+                postseason.prepareAvailableSeries(
+                    calendar: leagueCalendar,
+                    records: records,
+                    outcomes: regularSeasonOutcomes
+                )
+                self.postseason = postseason
+            }
+            finalizeAwardsIfNeeded()
+            if summary != nil {
+                return DayReport(
+                    day: day,
+                    date: leagueCalendar.date(of: day),
+                    results: [],
+                    userResult: nil,
+                    userInjuries: [],
+                    userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
+                    conferenceRank: reportConferenceRank()
+                )
+            }
+        }
+        guard phase != .complete, day <= yearLastDay else { throw GameError.seasonFinished }
         if day >= leagueCalendar.lotteryDay && day < leagueCalendar.renewalsDay {
             _ = drawLottery()
         }
@@ -1301,6 +1292,10 @@ public struct Season: Codable, Sendable {
             draftState.finished = true
             self.draftState = draftState
             draftNews.append("选秀大会结束：未被选中的新秀进入自由球员市场。")
+        }
+        if day >= leagueCalendar.freeAgencyDay && !freeAgencyResolved {
+            prepareFreeAgency()
+            _ = resolveFreeAgency()
         }
         if day == leagueCalendar.draftRound1Day || day == leagueCalendar.draftRound2Day {
             if continueDraftToUserPick() {
@@ -1383,7 +1378,24 @@ public struct Season: Codable, Sendable {
         }
         if day >= leagueCalendar.freeAgencyDay { finishRenewalsIfNeeded() }
         if day >= leagueCalendar.freeAgencyDay { _ = releaseUndecidedSecondRoundPicks() }
+        if day >= leagueCalendar.freeAgencyDay, var draftState, !draftState.finished {
+            draftState.finished = true
+            self.draftState = draftState
+            draftNews.append("选秀大会结束：未被选中的新秀进入自由球员市场。")
+        }
+        if day == leagueCalendar.freeAgencyDay { prepareFreeAgency() }
         createPostseasonIfNeeded()
+        if day == leagueCalendar.nextOpeningDay {
+            if var postseason {
+                postseason.prepareAvailableSeries(
+                    calendar: leagueCalendar,
+                    records: records,
+                    outcomes: regularSeasonOutcomes
+                )
+                self.postseason = postseason
+            }
+            finalizeAwardsIfNeeded()
+        }
         return report
     }
 
@@ -1588,8 +1600,11 @@ public struct Season: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
-        case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, rotations, random
+        case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
+        case rotations, random
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
+        case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
+        case freeAgencyResolved, freeAgencyReportPresented, releasedPlayerIDs
         case draftState, draftNews, lotteryResult
     }
 
@@ -1617,10 +1632,19 @@ public struct Season: Codable, Sendable {
             ?? AwardCalculations.preseasonStrength(teams: teams, players: players)
         salaryIndex = try container.decodeIfPresent(Double.self, forKey: .salaryIndex) ?? 1.0
         salaryPenalties = try container.decodeIfPresent([Int: Int].self, forKey: .salaryPenalties) ?? [:]
+        nextSeasonSalaryPenalties = try container.decodeIfPresent([Int: Int].self, forKey: .nextSeasonSalaryPenalties) ?? [:]
         renewalNegotiations = try container.decodeIfPresent([RenewalNegotiation].self, forKey: .renewalNegotiations) ?? []
         renewalNews = try container.decodeIfPresent(String.self, forKey: .renewalNews)
         renewalsProcessed = try container.decodeIfPresent(Bool.self, forKey: .renewalsProcessed) ?? false
         renewalsFinished = try container.decodeIfPresent(Bool.self, forKey: .renewalsFinished) ?? false
+        freeAgencyNegotiations = try container.decodeIfPresent([RenewalNegotiation].self, forKey: .freeAgencyNegotiations) ?? []
+        freeAgencyBids = try container.decodeIfPresent([FreeAgencyBid].self, forKey: .freeAgencyBids) ?? []
+        freeAgencyBidAssetIDs = try container.decodeIfPresent([RenewalAsset].self, forKey: .freeAgencyBidAssetIDs) ?? []
+        freeAgencyMarket = try container.decodeIfPresent(FreeAgencyMarket.self, forKey: .freeAgencyMarket)
+        freeAgencyReport = try container.decodeIfPresent(FreeAgencyReport.self, forKey: .freeAgencyReport)
+        freeAgencyResolved = try container.decodeIfPresent(Bool.self, forKey: .freeAgencyResolved) ?? false
+        freeAgencyReportPresented = try container.decodeIfPresent(Bool.self, forKey: .freeAgencyReportPresented) ?? false
+        releasedPlayerIDs = try container.decodeIfPresent([Int].self, forKey: .releasedPlayerIDs) ?? []
         draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         lotteryResult = try container.decodeIfPresent(LotteryResult.self, forKey: .lotteryResult)

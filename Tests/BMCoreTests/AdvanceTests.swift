@@ -24,7 +24,7 @@ final class AdvanceTests: XCTestCase {
 
         _ = try season.simulate(through: season.lastDay)
         XCTAssertEqual(season.targetDay(for: .day), season.day)
-        XCTAssertNil(season.targetDay(for: .week))
+        XCTAssertEqual(season.targetDay(for: .week), min(season.day + 6, season.yearLastDay))
         XCTAssertNil(season.targetDay(for: .month))
         XCTAssertEqual(
             season.targetDay(for: .playoffRound),

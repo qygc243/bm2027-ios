@@ -151,6 +151,88 @@ public actor GameStore {
         return (season, outcome)
     }
 
+    public func prepareFreeAgency() throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.prepareFreeAgency()
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func submitFreeAgencyBid(
+        _ asset: RenewalAsset,
+        years: Int,
+        step: Int
+    ) throws -> (season: Season, result: FreeAgencyBidSubmission) {
+        var league = try loadLeague()
+        var season = league.season
+        let result = season.submitFreeAgencyBid(asset, years: years, step: step)
+        league.season = season
+        try persist(league)
+        return (season, result)
+    }
+
+    public func withdrawFreeAgencyBid(_ asset: RenewalAsset) throws -> (season: Season, withdrawn: Bool) {
+        var league = try loadLeague()
+        var season = league.season
+        let withdrawn = season.withdrawFreeAgencyBid(asset)
+        league.season = season
+        try persist(league)
+        return (season, withdrawn)
+    }
+
+    public func prepareFreeAgencyNegotiation(for asset: RenewalAsset) throws -> (season: Season, negotiation: RenewalNegotiation?) {
+        var league = try loadLeague()
+        var season = league.season
+        let negotiation = season.prepareFreeAgencyNegotiation(for: asset)
+        league.season = season
+        try persist(league)
+        return (season, negotiation)
+    }
+
+    public func submitFreeAgencyOffer(
+        _ asset: RenewalAsset,
+        years: Int,
+        step: Int
+    ) throws -> (season: Season, outcome: RenewalOfferOutcome) {
+        var league = try loadLeague()
+        var season = league.season
+        let outcome = season.submitFreeAgencyOffer(asset, years: years, step: step)
+        league.season = season
+        try persist(league)
+        return (season, outcome)
+    }
+
+    public func acceptFreeAgencyCounter(
+        _ asset: RenewalAsset
+    ) throws -> (season: Season, outcome: RenewalOfferOutcome) {
+        var league = try loadLeague()
+        var season = league.season
+        let outcome = season.acceptFreeAgencyCounter(asset)
+        league.season = season
+        try persist(league)
+        return (season, outcome)
+    }
+
+    public func releasePlayer(_ playerID: Int) throws -> (season: Season, penalty: Int) {
+        var league = try loadLeague()
+        var season = league.season
+        let penalty = try season.releasePlayer(playerID)
+        league.season = season
+        try persist(league)
+        return (season, penalty)
+    }
+
+    public func markFreeAgencyReportPresented() throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.markFreeAgencyReportPresented()
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     public func selectDraftProspect(_ playerID: Int) throws -> Season {
         var league = try loadLeague()
         var season = league.season

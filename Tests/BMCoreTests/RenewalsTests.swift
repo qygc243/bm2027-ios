@@ -303,7 +303,7 @@ final class RenewalsTests: XCTestCase {
         let releasedCoachID = releaseSeason.coaches[releasedCoachIndex].id
         releaseSeason.coaches[releasedCoachIndex].contractYears = 0
         releaseSeason = try settingDay(releaseSeason, day: releaseSeason.leagueCalendar.freeAgencyDay)
-        _ = try releaseSeason.simulateNextDay()
+        releaseSeason.finishRenewalsIfNeeded()
         XCTAssertEqual(releaseSeason.players.first { $0.id == releasedPlayerID }?.teamID, 0)
         XCTAssertEqual(releaseSeason.players.first { $0.id == releasedPlayerID }?.salary, 0)
         XCTAssertTrue(releaseSeason.freeAgents.contains { $0.id == releasedPlayerID })

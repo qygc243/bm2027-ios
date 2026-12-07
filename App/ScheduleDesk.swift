@@ -24,6 +24,8 @@ struct ScheduleDesk: View {
                 draftStopCard
             } else if isRenewalWindow {
                 renewalStopCard
+            } else if isFreeAgencyWindow {
+                freeAgencyStopCard
             }
             if season.phase == .playIn, case .directlyQualified(let seed) = season.userPostseasonStatus {
                 postseasonStatusCard(title: "附加赛", detail: "你的球队\(team.conference == .east ? "东部" : "西部")第 \(seed)，直接进季后赛",
@@ -45,7 +47,7 @@ struct ScheduleDesk: View {
                     postseasonMilestoneCard(keyDate)
                 }
             } else {
-                if isRenewalWindow {
+                if isRenewalWindow || isFreeAgencyWindow {
                     advanceControls
                 } else {
                     noGameStatus
@@ -125,6 +127,15 @@ struct ScheduleDesk: View {
                     quickAdvanceButton(title: "一天", span: .day)
                     quickAdvanceButton(title: "选秀", span: .draft)
                     quickAdvanceButton(title: "自由市场", span: .freeAgency)
+                } else if isFreeAgencyWindow {
+                    quickAdvanceButton(title: "一天", span: .day)
+                    quickAdvanceButton(title: "一周", span: .week)
+                    Button {
+                        Task { await game.startNextSeason() }
+                    } label: {
+                        quickAdvanceTile(title: "新赛季", subtitle: "完成休赛期", highlighted: true)
+                    }
+                    .buttonStyle(.plain)
                 } else if postseason {
                     quickAdvanceButton(title: "一天", span: .day)
                     quickAdvanceButton(title: "本轮", span: .playoffRound)
@@ -140,7 +151,7 @@ struct ScheduleDesk: View {
                     quickAdvanceTile(title: "模拟到…", subtitle: "在日历上选", highlighted: true)
                 }
                 .buttonStyle(.plain)
-                .disabled(game.busy || season.day >= season.leagueCalendar.freeAgencyDay)
+                .disabled(game.busy || season.day >= season.yearLastDay || season.phase == .complete)
             }
         }
         .disabled(game.busy)
@@ -149,6 +160,10 @@ struct ScheduleDesk: View {
     private var isRenewalWindow: Bool {
         season.day >= season.leagueCalendar.renewalsDay
             && season.day < season.leagueCalendar.freeAgencyDay
+    }
+
+    private var isFreeAgencyWindow: Bool {
+        season.phase == .freeAgency || season.phase == .complete
     }
 
     private var isLotteryStopWindow: Bool {
@@ -201,6 +216,64 @@ struct ScheduleDesk: View {
             }
             .buttonStyle(.plain)
             .disabled(game.busy)
+        }
+        .padding(14)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line) }
+    }
+
+    private var freeAgencyStopCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("OFFSEASON / 7 月 1 日 · 竞价日")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .tracking(1)
+                    .foregroundStyle(Theme.gold)
+                Spacer()
+                Text(seasonDateLabel(season.currentDate))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+            }
+            Text(season.day == season.leagueCalendar.freeAgencyDay ? "自由市场竞价日" : "自由市场")
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(Theme.ink)
+            Text(season.day == season.leagueCalendar.freeAgencyDay
+                 ? "今天可提交一次球员或教练报价。推进到明天后，联盟将按接受概率完成签约。"
+                 : "竞价结果已结算；你仍可与未签约球员或教练直接谈判，并管理阵容。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 0) {
+                renewalStep("竞价日", day: season.leagueCalendar.freeAgencyDay)
+                renewalStep("新赛季", day: season.leagueCalendar.nextOpeningDay)
+            }
+            Button {
+                Task { await game.openFreeAgency() }
+            } label: {
+                HStack(spacing: 7) {
+                    Text("前往自由市场")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Theme.mint, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(game.busy)
+            if season.freeAgencyReport != nil {
+                Button {
+                    game.openFreeAgencyReport()
+                } label: {
+                    offseasonRow(
+                        title: "自由市场结果",
+                        detail: "\(season.freeAgencyReport?.signings.count ?? 0) 笔联盟签约 · 查看竞价结果",
+                        symbol: "chart.bar.fill",
+                        accent: Theme.gold
+                    )
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(14)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
@@ -498,9 +571,15 @@ struct ScheduleDesk: View {
             guard let target else { return }
             Task { await game.advance(through: target, label: title) }
         } label: {
+            let destinationDay = target.map { target -> Int in
+                switch span {
+                case .day, .week, .month: return target + 1
+                case .playoffRound, .postseason, .draft, .freeAgency: return target
+                }
+            }
             let destination = span == .freeAgency
                 ? seasonShortDateLabel(day: season.leagueCalendar.freeAgencyDay, in: season)
-                : target.map { seasonShortDateLabel(day: $0, in: season) }
+                : destinationDay.map { seasonShortDateLabel(day: $0, in: season) }
             quickAdvanceTile(title: title, subtitle: destination.map { "到 " + $0 } ?? "已结束")
         }
         .buttonStyle(.plain)

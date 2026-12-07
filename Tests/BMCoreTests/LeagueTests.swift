@@ -7,7 +7,7 @@ final class LeagueTests: XCTestCase {
         var season = try Season(roster: .bundled(), seed: 2027)
         XCTAssertEqual(season.phase, .regularSeason)
         XCTAssertEqual(season.lastDay, season.calendar.count - 1)
-        XCTAssertEqual(season.yearLastDay, season.leagueCalendar.nextOpeningDay - 1)
+        XCTAssertEqual(season.yearLastDay, season.leagueCalendar.nextOpeningDay)
         XCTAssertEqual(season.keyDates.map(\.kind), [
             .playIn, .playoffs, .lottery, .renewals, .draftRound1, .draftRound2, .freeAgency, .newSeason
         ])
@@ -60,6 +60,11 @@ final class LeagueTests: XCTestCase {
                     _ = try season.simulate(through: season.yearLastDay)
                 }
             }
+            if nextKeyDate.kind == .newSeason {
+                XCTAssertEqual(season.day, nextKeyDate.day)
+                XCTAssertEqual(season.phase, .freeAgency)
+                _ = try season.simulateNextDay()
+            }
             if startingDay > season.lastDay {
                 XCTAssertEqual(season.results.count, resultsBefore)
             }
@@ -83,6 +88,9 @@ final class LeagueTests: XCTestCase {
             if conditionalRoundStart && !season.userAliveInPlayoffs {
                 XCTAssertGreaterThan(season.day, nextKeyDate.day)
                 XCTAssertTrue([SeasonPhase.lottery, .renewals].contains(season.phase))
+            } else if nextKeyDate.kind == .newSeason {
+                XCTAssertEqual(season.day, nextKeyDate.day + 1)
+                XCTAssertEqual(season.phase, expectedPhase)
             } else {
                 XCTAssertEqual(season.day, nextKeyDate.day)
                 XCTAssertEqual(season.phase, expectedPhase)

@@ -347,3 +347,10 @@ func fixtureDate(_ date: Date) -> String {
 func money(_ dollars: Int) -> String {
     (Double(dollars) / 10_000).formatted(.number.precision(.fractionLength(1))) + " 万"
 }
+
+func salaryMoney(_ dollars: Int) -> String {
+    if dollars >= 100_000_000 {
+        return String(format: "%.2f 亿", Double(dollars) / 100_000_000)
+    }
+    return String(format: "%.0f 万", Double(dollars) / 10_000)
+}

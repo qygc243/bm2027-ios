@@ -4,7 +4,7 @@ public enum Conference: String, Codable, Sendable {
     case east, west
 }
 
-public enum Position: Int, Codable, CaseIterable, Equatable, Sendable {
+public enum Position: Int, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case pointGuard = 1, shootingGuard, smallForward, powerForward, center
 
     public var code: String {
@@ -319,6 +319,7 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
 public enum GameError: LocalizedError, Equatable, Sendable {
     case rosterUnavailable, invalidRotation, incompleteLineup, seasonFinished, seasonNotFinished
     case invalidTrade, salaryMismatch, rosterLimit, unsupportedSave, playerNotFound
+    case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -332,6 +333,9 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .rosterLimit: return "交易后球队人数不符合规则。"
         case .unsupportedSave: return "存档版本不受支持。"
         case .playerNotFound: return "找不到这名球员。"
+        case .playerNotOnUserTeam: return "只能处理自己球队的球员。"
+        case .rosterMinimum: return "常规赛阵容不能少于 13 人。"
+        case .freeAgencyUnavailable: return "当前日期无法进行这项自由市场操作。"
         }
     }
 }
