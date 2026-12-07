@@ -627,33 +627,104 @@ public struct Season: Codable, Sendable {
     private mutating func beginRenewalsIfNeeded() {
         guard !renewalsProcessed else { return }
         renewalsProcessed = true
-        var projectedPayrolls = Dictionary(uniqueKeysWithValues: teams.map {
-            ($0.id, payroll($0.id))
+        var projectedPayrolls = Dictionary(uniqueKeysWithValues: teams.map { team in
+            let playerPayroll = players
+                .filter { $0.teamID == team.id }
+                .reduce(0) { total, player in
+                    if let pending = player.pendingContract { return total + pending.salary }
+                    return total + (player.contractYears > 1 ? player.salary : 0)
+                }
+            let coach = coaches.first { $0.teamID == team.id }
+            let coachPayroll: Int
+            if let pending = coach?.pendingContract {
+                coachPayroll = pending.salary
+            } else if let coach, coach.contractYears > 1 {
+                coachPayroll = coach.salary
+            } else {
+                coachPayroll = 0
+            }
+            return (team.id, playerPayroll + coachPayroll + salaryPenalties[team.id, default: 0])
         })
         var renewedCount = 0
         var unsignedCount = 0
 
         for team in teams.sorted(by: { $0.id < $1.id }) where team.id != userTeamID {
-            let playerIndices = players.indices.filter {
-                players[$0].teamID == team.id && players[$0].contractYears <= 1
-            }.sorted { players[$0].id < players[$1].id }
-            for index in playerIndices {
+            let rankedIndices = players.indices
+                .filter { players[$0].teamID == team.id }
+                .map { index in
+                    (
+                        index: index,
+                        overall: PlayerRatings.overall(
+                            position: players[index].position,
+                            skills: players[index].skills
+                        )
+                    )
+                }
+                .sorted {
+                    if $0.overall != $1.overall { return $0.overall > $1.overall }
+                    return players[$0.index].id < players[$1.index].id
+                }
+                .map { $0.index }
+            let committedCount = rankedIndices.filter {
+                players[$0].contractYears > 1 || players[$0].pendingContract != nil
+            }.count
+            let expiringIndices = rankedIndices.filter {
+                players[$0].contractYears <= 1 && players[$0].pendingContract == nil
+            }
+            var keepIndices = rankedIndices
+                .prefix(10)
+                .filter { players[$0].contractYears <= 1 && players[$0].pendingContract == nil }
+            var keepSet = Set(keepIndices)
+            for index in expiringIndices where committedCount + keepIndices.count < SalaryRules.rosterMin {
+                guard keepSet.insert(index).inserted else { continue }
+                keepIndices.append(index)
+            }
+
+            var failedIndices: [Int] = []
+            var renewedPlayers = 0
+            for index in keepIndices {
                 let player = players[index]
                 guard let pending = attemptAIRenewal(player: player, payroll: projectedPayrolls[team.id, default: 0]) else {
-                    unsignedCount += 1
+                    failedIndices.append(index)
                     continue
                 }
                 players[index].pendingContract = pending
-                projectedPayrolls[team.id, default: 0] += pending.salary - player.salary
-                renewedCount += 1
+                projectedPayrolls[team.id, default: 0] += pending.salary
+                renewedPlayers += 1
             }
+
+            var retainedCount = committedCount + renewedPlayers
+            if retainedCount < SalaryRules.rosterMin {
+                let unselectedIndices = expiringIndices.filter { !keepSet.contains($0) }
+                for index in failedIndices + unselectedIndices {
+                    guard retainedCount < SalaryRules.rosterMin else { break }
+                    let player = players[index]
+                    let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex)
+                    let stepZeroOffer = RenewalRules.salary(base: base, step: 0)
+                    let minSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+                    let salary = projectedPayrolls[team.id, default: 0] + stepZeroOffer <= renewalCeiling
+                        ? stepZeroOffer
+                        : minSalary
+                    players[index].pendingContract = PendingContract(
+                        salary: salary,
+                        years: RenewalRules.yearsContract(for: player, random: &random)
+                    )
+                    projectedPayrolls[team.id, default: 0] += salary
+                    retainedCount += 1
+                    renewedPlayers += 1
+                }
+            }
+
+            renewedCount += renewedPlayers
+            unsignedCount += expiringIndices.count - renewedPlayers
+
             if let coachIndex = coaches.firstIndex(where: {
-                $0.teamID == team.id && $0.contractYears <= 1
+                $0.teamID == team.id && $0.contractYears <= 1 && $0.pendingContract == nil
             }) {
                 let coach = coaches[coachIndex]
                 if let pending = attemptAIRenewal(coach: coach, payroll: projectedPayrolls[team.id, default: 0]) {
                     coaches[coachIndex].pendingContract = pending
-                    projectedPayrolls[team.id, default: 0] += pending.salary - coach.salary
+                    projectedPayrolls[team.id, default: 0] += pending.salary
                     renewedCount += 1
                 } else {
                     unsignedCount += 1
@@ -669,37 +740,23 @@ public struct Season: Codable, Sendable {
         let offers = stride(from: -20, through: 20, by: 5).map {
             RenewalRules.salary(base: base, step: $0)
         }
-        let firstIndex = RenewalRules.gaussianIndex(2...(offers.count - 3), random: &random)
-        let firstYears = RenewalRules.yearsContract(for: player, random: &random)
-        let ceiling = renewalCeiling
-        if payroll + offers[firstIndex] <= ceiling {
+        let baseIndex = RenewalRules.gaussianIndex(2...(offers.count - 3), random: &random)
+        for attempt in 0..<3 {
+            let offerIndex = min(baseIndex + attempt, offers.count - 1)
+            let years = RenewalRules.yearsContract(for: player, random: &random)
             let roll = Self.randomInt(0...100, random: &random)
-            let step = -20 + firstIndex * 5
+            guard payroll + offers[offerIndex] <= renewalCeiling else { continue }
+            let step = -20 + offerIndex * 5
             if roll < RenewalRules.probability(
-                years: firstYears,
+                years: years,
                 step: step,
                 loyalty: player.loyalty,
                 askYears: 6
             ) {
-                return PendingContract(salary: offers[firstIndex], years: firstYears)
+                return PendingContract(salary: offers[offerIndex], years: years)
             }
         }
-
-        let fallbackRange: ClosedRange<Int> = payroll + offers[0] <= ceiling
-            ? 2...(offers.count - 1)
-            : 0...(offers.count - 3)
-        let fallbackIndex = RenewalRules.gaussianIndex(fallbackRange, random: &random)
-        let fallbackYears = RenewalRules.yearsContract(for: player, random: &random)
-        guard payroll + offers[fallbackIndex] <= ceiling else { return nil }
-        let roll = Self.randomInt(0...100, random: &random)
-        let step = -20 + fallbackIndex * 5
-        guard roll < RenewalRules.probability(
-            years: fallbackYears,
-            step: step,
-            loyalty: player.loyalty - 1,
-            askYears: 6
-        ) else { return nil }
-        return PendingContract(salary: offers[fallbackIndex], years: fallbackYears)
+        return nil
     }
 
     private mutating func attemptAIRenewal(coach: Coach, payroll: Int) -> PendingContract? {
@@ -707,37 +764,23 @@ public struct Season: Codable, Sendable {
         let offers = stride(from: -20, through: 20, by: 5).map {
             RenewalRules.salary(base: base, step: $0)
         }
-        let firstIndex = RenewalRules.gaussianIndex(2...(offers.count - 3), random: &random)
-        let firstYears = RenewalRules.yearsContract(for: coach, random: &random)
-        let ceiling = renewalCeiling
-        if payroll + offers[firstIndex] <= ceiling {
+        let baseIndex = RenewalRules.gaussianIndex(2...(offers.count - 3), random: &random)
+        for attempt in 0..<3 {
+            let offerIndex = min(baseIndex + attempt, offers.count - 1)
+            let years = RenewalRules.yearsContract(for: coach, random: &random)
             let roll = Self.randomInt(0...100, random: &random)
-            let step = -20 + firstIndex * 5
+            guard payroll + offers[offerIndex] <= renewalCeiling else { continue }
+            let step = -20 + offerIndex * 5
             if roll < RenewalRules.probability(
-                years: firstYears,
+                years: years,
                 step: step,
                 loyalty: coach.loyalty,
                 askYears: 6
             ) {
-                return PendingContract(salary: offers[firstIndex], years: firstYears)
+                return PendingContract(salary: offers[offerIndex], years: years)
             }
         }
-
-        let fallbackRange: ClosedRange<Int> = payroll + offers[0] <= ceiling
-            ? 2...(offers.count - 1)
-            : 0...(offers.count - 3)
-        let fallbackIndex = RenewalRules.gaussianIndex(fallbackRange, random: &random)
-        let fallbackYears = RenewalRules.yearsContract(for: coach, random: &random)
-        guard payroll + offers[fallbackIndex] <= ceiling else { return nil }
-        let roll = Self.randomInt(0...100, random: &random)
-        let step = -20 + fallbackIndex * 5
-        guard roll < RenewalRules.probability(
-            years: fallbackYears,
-            step: step,
-            loyalty: coach.loyalty - 1,
-            askYears: 6
-        ) else { return nil }
-        return PendingContract(salary: offers[fallbackIndex], years: fallbackYears)
+        return nil
     }
 
     private mutating func finishRenewalsIfNeeded() {
