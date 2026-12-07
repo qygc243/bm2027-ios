@@ -1,7 +1,8 @@
 import Foundation
 
 public enum SeasonTransitionRules {
-    public static let playoffPotentialReward = 11
+    public static let playoffPotentialBonus = 1
+    public static let potentialCap = 11
 
     static func retirementCandidate(
         _ player: Player,
@@ -249,10 +250,10 @@ extension Season {
                   $0.fixture.day >= leagueCalendar.playoffsStartDay && $0.winnerID == teamID
               }) else { return }
         let potential = players[playerIndex].potential
-        guard potential < SeasonTransitionRules.playoffPotentialReward else { return }
-        players[playerIndex].potential = SeasonTransitionRules.playoffPotentialReward == 11
-            ? 11
-            : min(11, potential + 1)
+        players[playerIndex].potential = min(
+            SeasonTransitionRules.potentialCap,
+            potential + SeasonTransitionRules.playoffPotentialBonus
+        )
     }
 
     private mutating func assignSecondaryPosition(to playerIndex: Int) {

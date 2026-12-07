@@ -249,6 +249,61 @@ final class SeasonTransitionTests: XCTestCase {
         XCTAssertEqual(reloaded.random.state, randomState)
     }
 
+    func testPlayoffWinsAddOnePotentialUpToCap() throws {
+        var season = try Season(roster: .bundled(), seed: 20)
+        for index in season.players.indices {
+            season.players[index].age = 25
+            season.players[index].yearsLeague = 0
+        }
+        for index in season.coaches.indices {
+            season.coaches[index].age = 30
+        }
+
+        let playoffTeamID = season.userTeamID
+        let opponentTeamID = try XCTUnwrap(season.teams.first { $0.id != playoffTeamID }?.id)
+        let nonPlayoffTeamID = try XCTUnwrap(
+            season.teams.first { $0.id != playoffTeamID && $0.id != opponentTeamID }?.id
+        )
+        let risingPlayerID = try XCTUnwrap(season.roster(playoffTeamID).first?.id)
+        let cappedPlayerID = try XCTUnwrap(season.roster(playoffTeamID).dropFirst().first?.id)
+        let unchangedPlayerID = try XCTUnwrap(season.roster(nonPlayoffTeamID).first?.id)
+        let risingPlayerIndex = try XCTUnwrap(season.players.firstIndex { $0.id == risingPlayerID })
+        let cappedPlayerIndex = try XCTUnwrap(season.players.firstIndex { $0.id == cappedPlayerID })
+        let unchangedPlayerIndex = try XCTUnwrap(season.players.firstIndex { $0.id == unchangedPlayerID })
+        season.players[risingPlayerIndex].potential = 8
+        season.players[cappedPlayerIndex].potential = 11
+        season.players[unchangedPlayerIndex].potential = 8
+
+        var postseason = Postseason(
+            leagueCalendar: season.leagueCalendar,
+            eastStandings: season.standings(.east),
+            westStandings: season.standings(.west)
+        )
+        let playoffDay = season.leagueCalendar.playoffsStartDay
+        let playoffWins = (0..<2).map { gameNumber in
+            let fixture = Fixture(
+                id: 1_000_000 + gameNumber,
+                day: playoffDay + gameNumber,
+                homeID: playoffTeamID,
+                awayID: opponentTeamID,
+                date: season.leagueCalendar.date(of: playoffDay + gameNumber)
+            )
+            return GameResult(
+                fixture: fixture,
+                home: BoxScore(teamID: playoffTeamID, periods: [100], players: []),
+                away: BoxScore(teamID: opponentTeamID, periods: [90], players: [])
+            )
+        }
+        postseason.append(playoffWins)
+        season.postseason = postseason
+
+        season.processSeasonEndTransitions()
+
+        XCTAssertEqual(season.players.first { $0.id == risingPlayerID }?.potential, 9)
+        XCTAssertEqual(season.players.first { $0.id == cappedPlayerID }?.potential, 11)
+        XCTAssertEqual(season.players.first { $0.id == unchangedPlayerID }?.potential, 8)
+    }
+
     func testCoachReviewFormulaAndRetirementBoundariesAndGeneratedRanges() throws {
         XCTAssertEqual(SeasonTransitionRules.expectedCoachWins(teamCount: 30, payrollRank: 4), 50.9, accuracy: 0.000_001)
         let chances = SeasonTransitionRules.coachReviewChances(
