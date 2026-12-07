@@ -172,8 +172,15 @@ final class OffseasonMarketTests: XCTestCase {
         )
         let mleAmount = aiSeason.midLevelExceptionAmount
         XCTAssertEqual(mleAmount % 1_000, 0)
-        let aiTarget = try XCTUnwrap(mlePlayer(in: aiSeason, excluding: []))
-        let aiSecondTarget = try XCTUnwrap(mlePlayer(in: aiSeason, excluding: [aiTarget.player.id]))
+        let aiTargetPlayer = try XCTUnwrap(aiSeason.freeAgents.first {
+            PlayerRatings.overall(position: $0.position, skills: $0.skills) >= 83
+        })
+        let aiSecondTargetPlayer = try XCTUnwrap(aiSeason.freeAgents.first {
+            $0.id != aiTargetPlayer.id
+                && PlayerRatings.overall(position: $0.position, skills: $0.skills) >= 83
+        })
+        let aiTarget = (player: aiTargetPlayer, salary: mleAmount)
+        let aiSecondTarget = (player: aiSecondTargetPlayer, salary: mleAmount)
         try prepareAISquadsForIsolatedMarket(
             &aiSeason,
             preserving: [aiTarget.player.id, aiSecondTarget.player.id]
@@ -270,6 +277,77 @@ final class OffseasonMarketTests: XCTestCase {
                 teamID: userTeamID
             ),
             .rejected
+        )
+    }
+
+    func testAIMidLevelExceptionRequiresOverall83ButUserCanUseItForAnyPlayer() throws {
+        let initial = try Season(roster: .bundled(), seed: 313)
+        var season = try season(onDay: initial.leagueCalendar.freeAgencyDay, seed: 313)
+        let freeAgents = Array(season.freeAgents.prefix(2))
+        XCTAssertEqual(freeAgents.count, 2)
+        let belowID = freeAgents[0].id
+        let atThresholdID = freeAgents[1].id
+        setOverall(
+            &season.players[try XCTUnwrap(season.players.firstIndex { $0.id == belowID })],
+            to: 82
+        )
+        setOverall(
+            &season.players[try XCTUnwrap(season.players.firstIndex { $0.id == atThresholdID })],
+            to: 83
+        )
+        let belowPlayer = try XCTUnwrap(season.players.first { $0.id == belowID })
+        let thresholdPlayer = try XCTUnwrap(season.players.first { $0.id == atThresholdID })
+        XCTAssertEqual(
+            PlayerRatings.overall(position: belowPlayer.position, skills: belowPlayer.skills),
+            82
+        )
+        XCTAssertEqual(
+            PlayerRatings.overall(position: thresholdPlayer.position, skills: thresholdPlayer.skills),
+            83
+        )
+
+        let teamID = try XCTUnwrap(season.teams.first { $0.id != season.userTeamID }?.id)
+        while season.roster(teamID).count >= SalaryRules.rosterMax {
+            let player = try XCTUnwrap(season.roster(teamID).last)
+            season.players[season.players.firstIndex { $0.id == player.id }!].teamID = 0
+        }
+        clearPayroll(&season, teamID: teamID, nextSeasonPenalty: season.salaryCap + 1_000)
+        let salary = season.midLevelExceptionAmount
+        let belowAsset = RenewalAsset(kind: .player, assetID: belowID)
+        let thresholdAsset = RenewalAsset(kind: .player, assetID: atThresholdID)
+        XCTAssertEqual(
+            season.freeAgencySigningDecision(
+                for: belowAsset,
+                salary: salary,
+                years: 1,
+                teamID: teamID
+            ),
+            .rejected
+        )
+        XCTAssertEqual(
+            season.freeAgencySigningDecision(
+                for: thresholdAsset,
+                salary: salary,
+                years: 1,
+                teamID: teamID
+            ),
+            .midLevelException
+        )
+
+        let userTeamID = season.userTeamID
+        while season.roster(userTeamID).count >= SalaryRules.rosterMax {
+            let player = try XCTUnwrap(season.roster(userTeamID).last)
+            season.players[season.players.firstIndex { $0.id == player.id }!].teamID = 0
+        }
+        clearPayroll(&season, teamID: userTeamID, nextSeasonPenalty: season.salaryCap + 1_000)
+        XCTAssertEqual(
+            season.freeAgencySigningDecision(
+                for: belowAsset,
+                salary: salary,
+                years: 1,
+                teamID: userTeamID
+            ),
+            .midLevelException
         )
     }
 
@@ -427,8 +505,66 @@ final class OffseasonMarketTests: XCTestCase {
         XCTAssertTrue(season.freeAgencyReport?.signings.contains {
             $0.asset.assetID == target.id && $0.teamID == signed.teamID
         } == true)
-        XCTAssertTrue(season.freeAgencyNews.contains { $0.contains("保障签约") })
+        XCTAssertTrue(season.freeAgencyNews.contains { $0.text.contains("保障签约") })
+        let guaranteeNews = try XCTUnwrap(season.freeAgencyNews.first { $0.text.contains("保障签约") })
+        XCTAssertEqual(guaranteeNews.day, season.day)
         XCTAssertTrue(season.midLevelExceptionUsedTeamIDs.contains(signed.teamID))
+    }
+
+    func testFreeAgencyNewsUsesEventDayAndCollapsesLowPriorityActivity() throws {
+        let initial = try Season(roster: .bundled(), seed: 616)
+        var season = try season(onDay: initial.leagueCalendar.freeAgencyDay + 3, seed: 616)
+        let firstAIName = try XCTUnwrap(season.teams.first { $0.id != season.userTeamID }?.name)
+        let userName = try XCTUnwrap(season.team(season.userTeamID)?.name)
+        let firstDay = season.leagueCalendar.freeAgencyDay
+        let secondDay = firstDay + 1
+        let thirdDay = firstDay + 2
+        let fourthDay = firstDay + 3
+        season.freeAgencyNews = [
+            FreeAgencyNewsEntry(day: firstDay, text: "\(firstAIName)签下 普通球员（70）· 500 万 × 1 年"),
+            FreeAgencyNewsEntry(day: firstDay, text: "\(firstAIName)裁掉 普通球员（69）"),
+            FreeAgencyNewsEntry(day: firstDay, text: "\(firstAIName)签下 中产球员（72）· 1400 万 × 1 年 · 中产例外"),
+            FreeAgencyNewsEntry(day: secondDay, text: "\(userName)签下 自家球员（60）· 300 万 × 1 年"),
+            FreeAgencyNewsEntry(day: secondDay, text: "\(firstAIName)签下 高评分球员（78）· 700 万 × 1 年"),
+            FreeAgencyNewsEntry(day: secondDay, text: "\(firstAIName)裁掉 高评分球员（76）"),
+            FreeAgencyNewsEntry(day: thirdDay, text: "\(firstAIName)裁掉 普通球员（69）"),
+            FreeAgencyNewsEntry(day: fourthDay, text: "\(firstAIName)签下 普通球员（70）· 500 万 × 1 年")
+        ]
+
+        let news = season.userNews().filter {
+            $0.id.hasPrefix("free-agency-news-") || $0.id.hasPrefix("free-agency-summary-")
+        }
+        func text(for item: NewsItem) -> String? {
+            guard case .story(let text) = item.kind else { return nil }
+            return text
+        }
+        let summaries = news.filter { $0.id.hasPrefix("free-agency-summary-") }
+        XCTAssertEqual(summaries.count, 3)
+        XCTAssertTrue(summaries.contains {
+            $0.date == season.leagueCalendar.date(of: firstDay)
+                && text(for: $0) == "其他球队完成 1 笔底薪签约、裁掉 1 人"
+        })
+        XCTAssertTrue(summaries.contains {
+            $0.date == season.leagueCalendar.date(of: thirdDay)
+                && text(for: $0) == "其他球队裁掉 1 人"
+        })
+        XCTAssertTrue(summaries.contains {
+            $0.date == season.leagueCalendar.date(of: fourthDay)
+                && text(for: $0) == "其他球队完成 1 笔底薪签约"
+        })
+        XCTAssertFalse(summaries.contains { $0.date == season.leagueCalendar.date(of: secondDay) })
+        XCTAssertTrue(news.contains {
+            $0.date == season.leagueCalendar.date(of: firstDay)
+                && text(for: $0)?.contains("中产球员") == true
+        })
+        XCTAssertTrue(news.contains {
+            $0.date == season.leagueCalendar.date(of: secondDay)
+                && text(for: $0)?.contains("自家球员") == true
+        })
+        XCTAssertTrue(news.contains {
+            $0.date == season.leagueCalendar.date(of: secondDay)
+                && text(for: $0)?.contains("高评分球员") == true
+        })
     }
 
     func testJulyCalendarRolloverAndSkippedInjuryHealing() throws {
@@ -445,7 +581,7 @@ final class OffseasonMarketTests: XCTestCase {
         let index = try XCTUnwrap(previous.players.firstIndex { $0.id == playerID })
         previous.players[index].injuryState = skippedDays + 5
         previous.midLevelExceptionUsedTeamIDs.insert(previous.userTeamID)
-        previous.freeAgencyNews = ["季末新闻"]
+        previous.freeAgencyNews = [FreeAgencyNewsEntry(day: previous.day, text: "季末新闻")]
 
         let next = try Season(rollingOver: previous)
         XCTAssertEqual(next.players.first { $0.id == playerID }?.injuryState, 5)
@@ -537,14 +673,18 @@ final class OffseasonMarketTests: XCTestCase {
 
     private func mlePlayer(
         in season: Season,
-        excluding excludedIDs: Set<Int>
+        excluding excludedIDs: Set<Int>,
+        minimumOverall: Int = 0
     ) -> (player: Player, salary: Int)? {
         let minimum = SalaryRules.scaled(
             SalaryRules.minContractExceptionLimit,
             index: season.salaryIndex
         )
         return season.freeAgents.sorted { $0.id < $1.id }.compactMap { player in
-            guard !excludedIDs.contains(player.id) else { return nil }
+            guard !excludedIDs.contains(player.id),
+                  PlayerRatings.overall(position: player.position, skills: player.skills) >= minimumOverall else {
+                return nil
+            }
             let asset = RenewalAsset(kind: .player, assetID: player.id)
             guard let salary = FreeAgencyRules.salary(for: asset, step: 0, in: season),
                   salary > minimum,
@@ -565,5 +705,18 @@ final class OffseasonMarketTests: XCTestCase {
         player.insideTendency = value
         player.outsideTendency = value
         player.midRangeTendency = value
+    }
+
+    private func setOverall(_ player: inout Player, to desiredOverall: Int) {
+        for baseValue in 1...100 {
+            setSkills(&player, to: baseValue)
+            for passing in 1...100 {
+                player.passing = passing
+                if PlayerRatings.overall(position: player.position, skills: player.skills) == desiredOverall {
+                    return
+                }
+            }
+        }
+        XCTFail("Unable to construct an overall \(desiredOverall) player.")
     }
 }

@@ -94,7 +94,7 @@ struct NewsItemRow: View {
     }
 
     private func storyRow(_ text: String) -> some View {
-        let category = item.id.hasPrefix("free-agency-news-")
+        let category = item.id.hasPrefix("free-agency")
             ? "自由市场"
             : (text.contains("选秀") ? "选秀" : "季后赛")
         return HStack(spacing: 9) {

@@ -628,9 +628,23 @@ final class SeasonTransitionTests: XCTestCase {
                 }
                 .map { "\($0.name)(\($0.age),\($0.rating))" }
                 .joined(separator: "; ")
+            let guaranteeMisses = freeAgentsBeforeCleanup
+                .filter { PlayerRatings.overall(position: $0.position, skills: $0.skills) >= 83 }
+                .sorted {
+                    let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
+                    let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
+                    if left != right { return left > right }
+                    return $0.id < $1.id
+                }
+                .map { player in
+                    let misses = guaranteeMissCounts(for: player, in: endingSeason)
+                    return "\(player.name):mleUsed=\(misses.mleUsed),hardCap=\(misses.hardCap),"
+                        + "rosterFull=\(misses.rosterFull),other=\(misses.other)"
+                }
+                .joined(separator: "; ")
             let mleSignings = endingSeason.midLevelExceptionUsedTeamIDs.count
-            let guaranteeSignings = endingSeason.freeAgencyNews.filter { $0.contains("保障签约") }.count
-            let aiReleases = endingSeason.freeAgencyNews.filter { $0.contains("裁掉") }.count
+            let guaranteeSignings = endingSeason.freeAgencyNews.filter { $0.text.contains("保障签约") }.count
+            let aiReleases = endingSeason.freeAgencyNews.filter { $0.text.contains("裁掉") }.count
             let aiPenaltyTotal = endingSeason.nextSeasonSalaryPenalties.reduce(0) { total, entry in
                 total + (entry.key == endingSeason.userTeamID ? 0 : entry.value)
             }
@@ -655,7 +669,8 @@ final class SeasonTransitionTests: XCTestCase {
                     + "FAsAtRollover=\(endingSeason.freeAgents.count) top10FAsAfterCleanup=[\(topFreeAgents)] "
                     + "aiExpiring80NotRenewed=\(unrenewedAIPlayerIDs.count) "
                     + "aiExpiring80SignedByOctober=\(signedByOctober) rostered90+=\(rostered90) "
-                    + "FA83=[\(freeAgents83)] bird83Renewed=\(bird83RenewedPlayerIDs.count) "
+                    + "FA83=[\(freeAgents83)] guaranteeMisses=[\(guaranteeMisses)] "
+                    + "bird83Renewed=\(bird83RenewedPlayerIDs.count) "
                     + "mleSignings=\(mleSignings) guaranteeSignings=\(guaranteeSignings) "
                     + "aiReleases=\(aiReleases) aiPenaltyTotal=\(aiPenaltyTotal) "
                     + "teamsOverHardCap=\(teamsOverHardCap) "
@@ -669,6 +684,91 @@ final class SeasonTransitionTests: XCTestCase {
     private func meanRating(_ players: [Player]) -> Double {
         guard !players.isEmpty else { return 0 }
         return Double(players.reduce(0) { $0 + $1.rating }) / Double(players.count)
+    }
+
+    private struct GuaranteeMissCounts {
+        var mleUsed = 0
+        var hardCap = 0
+        var rosterFull = 0
+        var other = 0
+    }
+
+    private func guaranteeMissCounts(for player: Player, in season: Season) -> GuaranteeMissCounts {
+        var counts = GuaranteeMissCounts()
+        let signedPlayerIDs = Set((season.freeAgencyReport?.signings ?? []).compactMap {
+            $0.asset.kind == .player ? $0.asset.assetID : nil
+        })
+        let minimumException = SalaryRules.scaled(
+            SalaryRules.minContractExceptionLimit,
+            index: season.salaryIndex
+        )
+        let asking = FreeAgencyRules.salary(
+            for: RenewalAsset(kind: .player, assetID: player.id),
+            step: 0,
+            in: season
+        ) ?? 0
+        for team in season.teams where team.id != season.userTeamID {
+            let squad = season.roster(team.id)
+            let releaseCandidate = squad.count >= SalaryRules.rosterMax
+                ? squad.filter {
+                    !signedPlayerIDs.contains($0.id)
+                        && $0.draft / 100 != season.leagueCalendar.startYear
+                        && ($0.pendingContract?.salary
+                            ?? ($0.contractYears >= 2 ? $0.salary : 0)) <= minimumException
+                }.sorted {
+                    let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
+                    let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
+                    if left != right { return left < right }
+                    let leftSalary = $0.pendingContract?.salary ?? ($0.contractYears >= 2 ? $0.salary : 0)
+                    let rightSalary = $1.pendingContract?.salary ?? ($1.contractYears >= 2 ? $1.salary : 0)
+                    if leftSalary != rightSalary { return leftSalary < rightSalary }
+                    return $0.id < $1.id
+                }.first
+                : nil
+            if squad.count >= SalaryRules.rosterMax && releaseCandidate == nil {
+                counts.rosterFull += 1
+                continue
+            }
+            let payroll = season.renewalCommittedPayroll(teamID: team.id)
+            let hasCapRoom = asking <= season.renewalCap - payroll
+            if !hasCapRoom && season.midLevelExceptionUsedTeamIDs.contains(team.id) {
+                counts.mleUsed += 1
+                continue
+            }
+            let salary = hasCapRoom ? asking : min(asking, season.midLevelExceptionAmount)
+            let replacementPayroll = payroll + (releaseCandidate.map {
+                ($0.pendingContract?.salary
+                    ?? ($0.contractYears < 2 ? 0 : $0.salary))
+                    - ($0.pendingContract?.salary
+                        ?? ($0.contractYears >= 2 ? $0.salary : 0))
+            } ?? 0)
+            if replacementPayroll + salary > season.hardCap {
+                counts.hardCap += 1
+                continue
+            }
+            let initialYears = FreeAgencyRules.maximumYears(for: player, salary: salary, in: season)
+            let oneYearDecision = season.freeAgencySigningDecision(
+                for: RenewalAsset(kind: .player, assetID: player.id),
+                salary: salary,
+                years: 1,
+                teamID: team.id,
+                replacingPlayerID: releaseCandidate?.id
+            )
+            let years = oneYearDecision == .midLevelException
+                ? min(initialYears, 3)
+                : initialYears
+            let decision = season.freeAgencySigningDecision(
+                for: RenewalAsset(kind: .player, assetID: player.id),
+                salary: salary,
+                years: years,
+                teamID: team.id,
+                replacingPlayerID: releaseCandidate?.id
+            )
+            if decision == .rejected {
+                counts.other += 1
+            }
+        }
+        return counts
     }
 
     private func zeroedHonors(_ source: PlayerHonors) -> PlayerHonors {

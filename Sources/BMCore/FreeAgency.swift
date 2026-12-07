@@ -1,5 +1,15 @@
 import Foundation
 
+public struct FreeAgencyNewsEntry: Codable, Equatable, Sendable {
+    public let day: Int
+    public let text: String
+
+    public init(day: Int, text: String) {
+        self.day = day
+        self.text = text
+    }
+}
+
 public struct FreeAgencyBid: Codable, Equatable, Identifiable, Sendable {
     public let asset: RenewalAsset
     public let years: Int
@@ -679,7 +689,7 @@ public extension Season {
                 decision: choice.decision,
                 guaranteed: true
             ) {
-                freeAgencyNews.append(news)
+                freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
             }
         }
         freeAgencyReport = FreeAgencyReport(
@@ -803,7 +813,8 @@ public extension Season {
                         teamID: teamID,
                         years: years,
                         isPlayer: true,
-                        rosterCount: squad.count - 1
+                        rosterCount: squad.count - 1,
+                        allowsMidLevelException: overall >= 83
                     )
                     let oneYearDecision = canSign(
                         salary: salary,
@@ -812,7 +823,8 @@ public extension Season {
                         teamID: teamID,
                         years: 1,
                         isPlayer: true,
-                        rosterCount: squad.count - 1
+                        rosterCount: squad.count - 1,
+                        allowsMidLevelException: overall >= 83
                     )
                     if decision == .rejected && oneYearDecision == .midLevelException {
                         years = min(years, 3)
@@ -823,7 +835,8 @@ public extension Season {
                             teamID: teamID,
                             years: years,
                             isPlayer: true,
-                            rosterCount: squad.count - 1
+                            rosterCount: squad.count - 1,
+                            allowsMidLevelException: overall >= 83
                         )
                     }
                     guard decision != .rejected else { continue }
@@ -899,6 +912,10 @@ public extension Season {
             }
             payroll = committed
         }
+        let playerOverall = asset.kind == .player
+            ? players.first(where: { $0.id == asset.assetID && !$0.retired })
+                .map { PlayerRatings.overall(position: $0.position, skills: $0.skills) } ?? 0
+            : 0
         return canSign(
             salary: salary,
             payroll: payroll,
@@ -906,7 +923,8 @@ public extension Season {
             teamID: teamID,
             years: years,
             isPlayer: asset.kind == .player,
-            rosterCount: rosterCount
+            rosterCount: rosterCount,
+            allowsMidLevelException: teamID == userTeamID || playerOverall >= 83
         )
     }
 
@@ -917,7 +935,8 @@ public extension Season {
         teamID: Int,
         years: Int,
         isPlayer: Bool,
-        rosterCount: Int
+        rosterCount: Int,
+        allowsMidLevelException: Bool = true
     ) -> FreeAgencySigningDecision {
         guard salary > 0 else { return .rejected }
         let projectedPayroll = payroll + salary
@@ -936,6 +955,7 @@ public extension Season {
             && day >= leagueCalendar.freeAgencyDay
             && day <= leagueCalendar.freeAgencyLastDay
         if isPlayer,
+           allowsMidLevelException,
            salary <= midLevelExceptionAmount,
            years <= 3,
            marketOpen,
@@ -998,7 +1018,7 @@ public extension Season {
                    years: contract.years,
                    decision: decision
                ) {
-                freeAgencyNews.append(news)
+                freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
             }
         } else if asset.kind == .coach {
             if let oldCoachID = signCoach(assetID: asset.assetID, teamID: userTeamID, contract: contract),
@@ -1124,7 +1144,7 @@ public extension Season {
                            years: offer.years,
                            decision: decision
                        ) {
-                        freeAgencyNews.append(news)
+                        freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
                     }
                 } else {
                     if let oldCoachID = signCoach(
@@ -1210,7 +1230,11 @@ public extension Season {
             )
         }
         if recordsReleaseNews && phase == .freeAgency {
-            freeAgencyNews.append("\(team(teamID)?.name ?? "球队")裁掉 \(player.name)")
+            let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
+            freeAgencyNews.append(FreeAgencyNewsEntry(
+                day: day,
+                text: "\(team(teamID)?.name ?? "球队")裁掉 \(player.name)（\(overall)）"
+            ))
         }
         return penalty
     }
@@ -1381,7 +1405,8 @@ public extension Season {
                     teamID: teamID,
                     years: years,
                     isPlayer: true,
-                    rosterCount: squad.count
+                    rosterCount: squad.count,
+                    allowsMidLevelException: overall >= 83
                 )
                 let oneYearDecision = canSign(
                     salary: salary,
@@ -1390,7 +1415,8 @@ public extension Season {
                     teamID: teamID,
                     years: 1,
                     isPlayer: true,
-                    rosterCount: squad.count
+                    rosterCount: squad.count,
+                    allowsMidLevelException: overall >= 83
                 )
                 if decision == .rejected && oneYearDecision == .midLevelException {
                     years = min(years, 3)
@@ -1401,7 +1427,8 @@ public extension Season {
                         teamID: teamID,
                         years: years,
                         isPlayer: true,
-                        rosterCount: squad.count
+                        rosterCount: squad.count,
+                        allowsMidLevelException: overall >= 83
                     )
                 }
                 guard decision != .rejected else { continue }
@@ -1482,6 +1509,7 @@ public extension Season {
             let cap = renewalCap
             let minSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
             let rosterCount = roster(teamID).count
+            let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
             var years = RenewalRules.yearsContract(for: player, random: &random)
             if rosterCount >= SalaryRules.rosterMin { years = 1 }
             let baseDecision = canSign(
@@ -1491,7 +1519,8 @@ public extension Season {
                 teamID: teamID,
                 years: years,
                 isPlayer: true,
-                rosterCount: rosterCount
+                rosterCount: rosterCount,
+                allowsMidLevelException: overall >= 83
             )
             let affordableSalary = baseDecision == .rejected ? minSalary : salary
             var decision = canSign(
@@ -1501,7 +1530,8 @@ public extension Season {
                 teamID: teamID,
                 years: years,
                 isPlayer: true,
-                rosterCount: rosterCount
+                rosterCount: rosterCount,
+                allowsMidLevelException: overall >= 83
             )
             let oneYearDecision = canSign(
                 salary: affordableSalary,
@@ -1510,7 +1540,8 @@ public extension Season {
                 teamID: teamID,
                 years: 1,
                 isPlayer: true,
-                rosterCount: rosterCount
+                rosterCount: rosterCount,
+                allowsMidLevelException: overall >= 83
             )
             if decision == .rejected && oneYearDecision == .midLevelException {
                 years = min(years, 3)
@@ -1521,7 +1552,8 @@ public extension Season {
                     teamID: teamID,
                     years: years,
                     isPlayer: true,
-                    rosterCount: rosterCount
+                    rosterCount: rosterCount,
+                    allowsMidLevelException: overall >= 83
                 )
             }
             guard decision != .rejected else { continue }
@@ -1544,7 +1576,7 @@ public extension Season {
                 years: years,
                 decision: decision
             ) {
-                freeAgencyNews.append(news)
+                freeAgencyNews.append(FreeAgencyNewsEntry(day: day, text: news))
             }
             signings.append(FreeAgencySigning(
                 asset: RenewalAsset(kind: .player, assetID: player.id),

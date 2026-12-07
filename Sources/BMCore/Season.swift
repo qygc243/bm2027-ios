@@ -120,7 +120,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var freeAgencyReport: FreeAgencyReport?
     public internal(set) var freeAgencyResolved = false
     public internal(set) var freeAgencyReportPresented = false
-    public internal(set) var freeAgencyNews: [String] = []
+    public internal(set) var freeAgencyNews: [FreeAgencyNewsEntry] = []
     public internal(set) var midLevelExceptionUsedTeamIDs: Set<Int> = []
     public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
@@ -1741,7 +1741,10 @@ public struct Season: Codable, Sendable {
         freeAgencyReport = try container.decodeIfPresent(FreeAgencyReport.self, forKey: .freeAgencyReport)
         freeAgencyResolved = try container.decodeIfPresent(Bool.self, forKey: .freeAgencyResolved) ?? false
         freeAgencyReportPresented = try container.decodeIfPresent(Bool.self, forKey: .freeAgencyReportPresented) ?? false
-        freeAgencyNews = try container.decodeIfPresent([String].self, forKey: .freeAgencyNews) ?? []
+        freeAgencyNews = try container.decodeIfPresent(
+            [FreeAgencyNewsEntry].self,
+            forKey: .freeAgencyNews
+        ) ?? []
         midLevelExceptionUsedTeamIDs = try container.decodeIfPresent(
             Set<Int>.self,
             forKey: .midLevelExceptionUsedTeamIDs
