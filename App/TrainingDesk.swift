@@ -574,7 +574,7 @@ private struct TrainingPlanSheet: View {
         let sharePercent = Int((share * 100).rounded())
         let coachPercent = coachDevelopment * 5
         let coachEffect = coachPercent >= 0 ? "加 \(coachPercent)%" : "减 \(abs(coachPercent))%"
-        return "其余 \(otherSkills.count) 项的成长有 \(sharePercent)% 转到重点项（\(player.age) 岁 \(agePercent)% + 主教练培养 \(signedValue(coachDevelopment))（\(coachEffect)））。衰退时反过来，重点项掉得更慢。"
+        return "其余 \(otherSkills.count) 项的成长有 \(sharePercent)% 转到重点项（\(player.age) 岁 \(agePercent)% + 主教练培养 \(signedValue(coachDevelopment)) \(coachEffect)）。衰退时反过来，重点项掉得更慢。"
     }
 
     private func multiplierTile(title: String, value: Double, accented: Bool) -> some View {
