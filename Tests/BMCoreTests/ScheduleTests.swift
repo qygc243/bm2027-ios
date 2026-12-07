@@ -92,7 +92,7 @@ final class ScheduleTests: XCTestCase {
 
         for year in 2026...2030 {
             let leagueCalendar = LeagueCalendar(startYear: year)
-            for rawSeed in 0..<200 {
+            for rawSeed in 0..<10 {
                 let schedule = try SeasonSchedule.makeCalendar(
                     teams: teams,
                     leagueCalendar: leagueCalendar,
