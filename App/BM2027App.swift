@@ -687,6 +687,26 @@ final class GameController: ObservableObject {
         await saveRotation(Season.autoRotation(for: healthy.count >= 5 ? healthy : roster))
     }
 
+    func setTrainingPlan(playerID: Int, plan: TrainingPlan) async -> Bool {
+        guard !busy else { return false }
+        status = "正在保存训练计划…"
+        busy = true
+        defer { busy = false }
+        do {
+            season = try await store.setTrainingPlan(playerID: playerID, plan: plan)
+            return true
+        } catch {
+            handle(error)
+            return false
+        }
+    }
+
+    func assignTrainingByPosition() async {
+        await perform("正在按位置安排训练…") {
+            season = try await store.assignTrainingByPosition()
+        }
+    }
+
     func editPlayer(_ id: Int, _ edit: PlayerEdit) async -> Bool {
         guard !busy else { return false }
         status = "正在保存球员…"
