@@ -22,6 +22,7 @@ public struct SeasonArchive: Codable, Sendable {
     public let playerLines: [SeasonPlayerLine]
     public let awards: SeasonAwards?
     public let summary: SeasonSummary?
+    public let transitionReport: SeasonTransitionReport?
 
     public init(
         startYear: Int,
@@ -32,7 +33,8 @@ public struct SeasonArchive: Codable, Sendable {
         champion: Int?,
         playerLines: [SeasonPlayerLine],
         awards: SeasonAwards? = nil,
-        summary: SeasonSummary? = nil
+        summary: SeasonSummary? = nil,
+        transitionReport: SeasonTransitionReport? = nil
     ) {
         self.startYear = startYear
         self.userTeamID = userTeamID
@@ -43,6 +45,7 @@ public struct SeasonArchive: Codable, Sendable {
         self.playerLines = playerLines
         self.awards = awards
         self.summary = summary
+        self.transitionReport = transitionReport
     }
 
     init(season: Season) {
@@ -58,6 +61,7 @@ public struct SeasonArchive: Codable, Sendable {
         champion = season.postseason?.championID
         awards = season.awards
         summary = season.summary
+        transitionReport = season.seasonTransitionReport
         playerLines = season.players.sorted { $0.id < $1.id }.map { player in
             SeasonPlayerLine(
                 playerID: player.id,
@@ -75,13 +79,33 @@ public struct League: Codable, Sendable {
     public init(season: Season, history: [SeasonArchive] = []) {
         self.season = season
         self.history = history
+        if let foundingYear = history.first?.startYear {
+            self.season.foundingYear = foundingYear
+        }
     }
 
     public mutating func startNextSeason() throws {
         guard season.phase == .complete else { throw GameError.seasonNotFinished }
-        let archive = SeasonArchive(season: season)
-        let nextSeason = try Season(rollingOver: season)
+        var endingSeason = season
+        endingSeason.finalizeAwardsIfNeeded()
+        endingSeason.processOctoberTransitionCleanup()
+        let archive = SeasonArchive(season: endingSeason)
+        let nextSeason = try Season(rollingOver: endingSeason)
         history.append(archive)
         season = nextSeason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case season, history
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var decodedSeason = try container.decode(Season.self, forKey: .season)
+        history = try container.decodeIfPresent([SeasonArchive].self, forKey: .history) ?? []
+        if let foundingYear = history.first?.startYear {
+            decodedSeason.foundingYear = foundingYear
+        }
+        season = decodedSeason
     }
 }

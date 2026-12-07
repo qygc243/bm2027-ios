@@ -131,11 +131,11 @@ public enum FreeAgencyRules {
     public static func salary(for asset: RenewalAsset, step: Int, in season: Season) -> Int? {
         switch asset.kind {
         case .player:
-            guard let player = season.players.first(where: { $0.id == asset.assetID }) else { return nil }
+            guard let player = season.players.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
             return RenewalRules.salary(base: base, step: step)
         case .coach:
-            guard let coach = season.coaches.first(where: { $0.id == asset.assetID }) else { return nil }
+            guard let coach = season.coaches.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             let base = RenewalRules.scaledSalaryBase(for: coach, salaryIndex: season.salaryIndex)
             return RenewalRules.salary(base: base, step: step)
         }
@@ -145,10 +145,10 @@ public enum FreeAgencyRules {
         let loyalty: Int?
         switch offer.asset.kind {
         case .player:
-            guard let player = season.players.first(where: { $0.id == offer.asset.assetID }) else { return 0 }
+            guard let player = season.players.first(where: { $0.id == offer.asset.assetID && !$0.retired }) else { return 0 }
             loyalty = player.loyalty
         case .coach:
-            guard let coach = season.coaches.first(where: { $0.id == offer.asset.assetID }) else { return 0 }
+            guard let coach = season.coaches.first(where: { $0.id == offer.asset.assetID && !$0.retired }) else { return 0 }
             loyalty = coach.loyalty
         }
         var probability = RenewalRules.probability(
@@ -158,11 +158,13 @@ public enum FreeAgencyRules {
             askYears: offer.years
         )
         if offer.asset.kind == .player,
-           let player = season.players.first(where: { $0.id == offer.asset.assetID }),
+           let player = season.players.first(where: {
+               $0.id == offer.asset.assetID && !$0.retired
+           }),
            season.players.contains(where: {
                let overall = PlayerRatings.overall(position: $0.position, skills: $0.skills)
                let freeAgentOverall = PlayerRatings.overall(position: player.position, skills: player.skills)
-           return $0.teamID == offer.teamID
+               return !$0.retired && $0.teamID == offer.teamID
                    && $0.position == player.position
                    && overall >= 80
                    && overall > freeAgentOverall
@@ -226,7 +228,9 @@ public extension Season {
         if asset.kind == .player && rosterCount >= SalaryRules.rosterMax {
             return .rosterLimit
         }
-        let replacingCoach = asset.kind == .coach ? coaches.first(where: { $0.teamID == userTeamID }) : nil
+        let replacingCoach = asset.kind == .coach
+            ? coaches.first(where: { $0.teamID == userTeamID && !$0.retired })
+            : nil
         let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
         let payroll = renewalCommittedPayroll(teamID: userTeamID)
             - (replacingCoach.map(coachNextSeasonSalary) ?? 0)
@@ -271,11 +275,11 @@ public extension Season {
         let loyalty: Int?
         switch asset.kind {
         case .player:
-            guard let player = players.first(where: { $0.id == asset.assetID }) else { return nil }
+            guard let player = players.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             years = RenewalRules.yearsContract(for: player, random: &random)
             loyalty = player.loyalty
         case .coach:
-            guard let coach = coaches.first(where: { $0.id == asset.assetID }) else { return nil }
+            guard let coach = coaches.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             years = RenewalRules.yearsContract(for: coach, random: &random)
             loyalty = coach.loyalty
         }
@@ -293,7 +297,7 @@ public extension Season {
         guard phase == .freeAgency || phase == .regularSeason else {
             throw GameError.freeAgencyUnavailable
         }
-        guard let index = players.firstIndex(where: { $0.id == playerID }) else {
+        guard let index = players.firstIndex(where: { $0.id == playerID && !$0.retired }) else {
             throw GameError.playerNotFound
         }
         guard players[index].teamID == userTeamID else { throw GameError.playerNotOnUserTeam }
@@ -490,8 +494,8 @@ public extension Season {
         coaches: [Coach]
     ) -> Bool {
         switch asset.kind {
-        case .player: return players.first(where: { $0.id == asset.assetID })?.teamID == 0
-        case .coach: return coaches.first(where: { $0.id == asset.assetID })?.teamID == 0
+        case .player: return players.first(where: { $0.id == asset.assetID && !$0.retired })?.teamID == 0
+        case .coach: return coaches.first(where: { $0.id == asset.assetID && !$0.retired })?.teamID == 0
         }
     }
 
@@ -522,15 +526,17 @@ public extension Season {
 
     private func freeAgencyLoyalty(for asset: RenewalAsset) -> Int? {
         switch asset.kind {
-        case .player: return players.first(where: { $0.id == asset.assetID })?.loyalty
-        case .coach: return coaches.first(where: { $0.id == asset.assetID })?.loyalty
+        case .player: return players.first(where: { $0.id == asset.assetID && !$0.retired })?.loyalty
+        case .coach: return coaches.first(where: { $0.id == asset.assetID && !$0.retired })?.loyalty
         }
     }
 
     private func freeAgencyPayrollAllows(asset: RenewalAsset, salary: Int) -> Bool {
         let teamID = userTeamID
         if asset.kind == .player && roster(teamID).count >= SalaryRules.rosterMax { return false }
-        let replacingCoach = asset.kind == .coach ? coaches.first(where: { $0.teamID == teamID }) : nil
+        let replacingCoach = asset.kind == .coach
+            ? coaches.first(where: { $0.teamID == teamID && !$0.retired })
+            : nil
         if isNextSeasonContract {
             let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
             let payroll = renewalCommittedPayroll(teamID: teamID)
@@ -544,7 +550,8 @@ public extension Season {
     }
 
     private mutating func applyFreeAgencyContract(asset: RenewalAsset, contract: PendingContract) {
-        if asset.kind == .player, let index = players.firstIndex(where: { $0.id == asset.assetID }) {
+        if asset.kind == .player,
+           let index = players.firstIndex(where: { $0.id == asset.assetID && !$0.retired }) {
             players[index].teamID = userTeamID
             if isNextSeasonContract {
                 players[index].salary = 0
@@ -575,9 +582,9 @@ public extension Season {
         teamID: Int,
         contract: PendingContract
     ) -> Int? {
-        guard let newIndex = coaches.firstIndex(where: { $0.id == assetID }) else { return nil }
+        guard let newIndex = coaches.firstIndex(where: { $0.id == assetID && !$0.retired }) else { return nil }
         var replacedCoachID: Int?
-        if let oldIndex = coaches.firstIndex(where: { $0.teamID == teamID && $0.id != assetID }) {
+        if let oldIndex = coaches.firstIndex(where: { $0.teamID == teamID && !$0.retired && $0.id != assetID }) {
             let old = coaches[oldIndex]
             let penalty = coachPenalty(old, offseason: isNextSeasonContract)
             if isNextSeasonContract {
@@ -668,7 +675,9 @@ public extension Season {
     private func preferredOffer(_ lhs: FreeAgencyOffer, _ rhs: FreeAgencyOffer) -> Bool {
         if lhs.probability != rhs.probability { return lhs.probability > rhs.probability }
         if lhs.asset.kind == .player,
-           let player = players.first(where: { $0.id == lhs.asset.assetID }),
+           let player = players.first(where: {
+               $0.id == lhs.asset.assetID && !$0.retired
+           }),
            teams.contains(where: { $0.id == player.draft }) {
             if lhs.teamID == player.draft { return true }
             if rhs.teamID == player.draft { return false }
@@ -682,7 +691,9 @@ public extension Season {
 
     private func freeAgencyPayrollAllows(offer: FreeAgencyOffer) -> Bool {
         let teamID = offer.teamID
-        let replacingCoach = offer.asset.kind == .coach ? coaches.first(where: { $0.teamID == teamID }) : nil
+        let replacingCoach = offer.asset.kind == .coach
+            ? coaches.first(where: { $0.teamID == teamID && !$0.retired })
+            : nil
         if isNextSeasonContract {
             let penalty = replacingCoach.map { coachPenalty($0, offseason: true) } ?? 0
             let payroll = renewalCommittedPayroll(teamID: teamID)
@@ -696,7 +707,9 @@ public extension Season {
     }
 
     private mutating func applyMarketPlayerContract(_ offer: FreeAgencyOffer, contract: PendingContract) {
-        guard let index = players.firstIndex(where: { $0.id == offer.asset.assetID }) else { return }
+        guard let index = players.firstIndex(where: {
+            $0.id == offer.asset.assetID && !$0.retired && $0.teamID == 0
+        }) else { return }
         players[index].teamID = offer.teamID
         if isNextSeasonContract {
             players[index].salary = 0
@@ -710,7 +723,7 @@ public extension Season {
     }
 
     private mutating func prepareAICoachOffers() -> [FreeAgencyOffer] {
-        let freeCoaches = coaches.filter { $0.teamID == 0 }.sorted {
+        let freeCoaches = coaches.filter { $0.teamID == 0 && !$0.retired }.sorted {
             let left = $0.techDev * 2 + $0.techLevel
             let right = $1.techDev * 2 + $1.techLevel
             if left != right { return left > right }
@@ -719,7 +732,7 @@ public extension Season {
         var available = Set(freeCoaches.map(\.id))
         var offers: [FreeAgencyOffer] = []
         for teamID in teams.map(\.id).filter({ $0 != userTeamID }).sorted(by: preferredTeam) {
-            guard !coaches.contains(where: { $0.teamID == teamID }),
+            guard !coaches.contains(where: { $0.teamID == teamID && !$0.retired }),
                   let coach = freeCoaches.first(where: { available.contains($0.id) }) else { continue }
             let reserve = SalaryRules.scaled(1_500_000, index: salaryIndex)
             let room = renewalCap - renewalCommittedPayroll(teamID: teamID)
@@ -758,7 +771,7 @@ public extension Season {
     }
 
     private mutating func prepareAIPlayerOffers() -> [FreeAgencyOffer] {
-        let freeAgents = players.filter { $0.teamID == 0 }.sorted {
+        let freeAgents = self.freeAgents.sorted {
             let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
             let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
             if left != right { return left > right }

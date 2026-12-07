@@ -960,6 +960,7 @@ struct Dashboard: View {
                     team: team,
                     initialTeam: debugSummaryTeam
                 )
+                    .environmentObject(game)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             }
@@ -1048,6 +1049,22 @@ struct Dashboard: View {
 
     private var globalAlertMessage: String {
         if shouldShowSummaryAlert {
+            if let report = game.season?.seasonTransitionReport {
+                var retirementLine = "全联盟 \(report.retirees.count) 名球员退役"
+                if !report.hallOfFame.isEmpty {
+                    retirementLine += " · \(report.hallOfFame.count) 入选名人堂"
+                }
+                let gains = report.userTeamRatingChanges.filter { $0.delta > 0 }.count
+                let losses = report.userTeamRatingChanges.filter { $0.delta < 0 }.count
+                var lines = [
+                    retirementLine,
+                    "你的球队 \(gains) 人综评上升，\(losses) 人下降"
+                ]
+                if report.userCoachRetired {
+                    lines.append("你的主教练已退休，请在自由市场手动聘任。")
+                }
+                return lines.joined(separator: "\n")
+            }
             return "本赛季奖项、总决赛和球队数据已保存。"
         }
         if let gate = game.renewalGate {

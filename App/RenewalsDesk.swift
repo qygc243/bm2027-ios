@@ -178,7 +178,7 @@ struct RenewalDesk: View {
         let negotiation = season.negotiation(for: asset)
         switch asset.kind {
         case .player:
-            if let player = season.players.first(where: { $0.id == asset.assetID }) {
+            if let player = season.players.first(where: { $0.id == asset.assetID && !$0.retired }) {
                 HStack(spacing: 10) {
                     PlayerThumb(playerID: player.id, name: player.name, width: 42, height: 48)
                     VStack(alignment: .leading, spacing: 4) {
@@ -350,10 +350,10 @@ private struct RenewalNegotiationSheet: View {
         season.negotiation(for: asset) ?? initialNegotiation
     }
     private var player: Player? {
-        asset.kind == .player ? season.players.first(where: { $0.id == asset.assetID }) : nil
+        asset.kind == .player ? season.players.first(where: { $0.id == asset.assetID && !$0.retired }) : nil
     }
     private var coach: Coach? {
-        asset.kind == .coach ? season.coaches.first(where: { $0.id == asset.assetID }) : nil
+        asset.kind == .coach ? season.coaches.first(where: { $0.id == asset.assetID && !$0.retired }) : nil
     }
     private var name: String { player?.name ?? coach?.name ?? "球员" }
     private var loyalty: Int? { player?.loyalty ?? coach?.loyalty }

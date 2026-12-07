@@ -21,6 +21,7 @@ private enum HistoryScope: String, CaseIterable {
     case champions = "历届冠军"
     case awards = "各项奖项"
     case myTeam = "我的球队"
+    case hallOfFame = "名人堂"
 }
 
 private struct BracketMatchup: Identifiable {
@@ -260,7 +261,9 @@ struct LeagueDesk: View {
                     }
                 }
             }
-            if summaries.isEmpty {
+            if historyScope == .hallOfFame {
+                hallOfFameContent
+            } else if summaries.isEmpty {
                 Text("总决赛结束后，这里会保存每个赛季的总结。")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.muted)
@@ -293,10 +296,90 @@ struct LeagueDesk: View {
         .navigationDestination(isPresented: $showSummaryFromHistory) {
             if let selectedHistorySummary {
                 SeasonSummaryDesk(season: season, archives: archives, team: team, initialYear: selectedHistorySummary.startYear)
+                    .environmentObject(game)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             }
         }
+    }
+
+    private var hallOfFameContent: some View {
+        let players = season.players.filter {
+            $0.hallOfFameYear != nil && $0.hallOfFameScore != nil
+        }.sorted {
+            if $0.hallOfFameScore != $1.hallOfFameScore {
+                return ($0.hallOfFameScore ?? 0) > ($1.hallOfFameScore ?? 0)
+            }
+            if $0.hallOfFameYear != $1.hallOfFameYear {
+                return ($0.hallOfFameYear ?? 0) < ($1.hallOfFameYear ?? 0)
+            }
+            return $0.id < $1.id
+        }
+        return Group {
+            if players.isEmpty {
+                Text("球员退役后达到名人堂标准，将出现在这里。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .deskCard()
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(players.enumerated()), id: \.element.id) { index, player in
+                        PlayerDetailButton(playerID: player.id, season: season, team: team) {
+                            HStack(spacing: 8) {
+                                PlayerThumb(playerID: player.id, name: player.name, width: 38, height: 44)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(player.name)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Theme.ink)
+                                        .lineLimit(1)
+                                    Text("\(player.position.code) · \(player.yearsLeague) 季 · \(player.honors.rings) 冠 · \(player.honors.mvps) 次 MVP")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                    Text(hallOfFameTeamsLine(player))
+                                        .font(.system(size: 8, weight: .medium))
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(String(player.hallOfFameScore ?? 0))
+                                        .font(.system(size: 17, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(Theme.gold)
+                                        .monospacedDigit()
+                                    Text("\(player.hallOfFameYear ?? 0) 入选")
+                                        .font(.system(size: 8, weight: .medium))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                            }
+                            .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.plain)
+                        if index < players.count - 1 { Divider().overlay(Theme.line) }
+                    }
+                }
+                .padding(.horizontal, 11)
+                .deskCard()
+            }
+        }
+    }
+
+    private func hallOfFameTeamsLine(_ player: Player) -> String {
+        var teamIDs = Set(archives.flatMap { archive in
+            archive.playerLines.filter { $0.playerID == player.id }.map(\.teamID)
+        })
+        teamIDs.formUnion(archives.flatMap { archive in
+            archive.transitionReport?.retirees
+                .filter { $0.playerID == player.id }
+                .compactMap(\.lastTeamID) ?? []
+        })
+        if let report = season.seasonTransitionReport {
+            teamIDs.formUnion(report.retirees.filter { $0.playerID == player.id }.compactMap(\.lastTeamID))
+        }
+        let names = teamIDs.sorted().compactMap { season.team($0)?.name }
+        return names.isEmpty ? "球队记录" : "效力球队 · " + names.joined(separator: " / ")
     }
 
     @State private var selectedHistorySummary: SeasonSummary?

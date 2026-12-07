@@ -59,7 +59,7 @@ public extension Player {
 }
 
 public enum PlayerRatings {
-    private static let baseTable: [[Int]] = [
+    public static let baseTable: [[Int]] = [
         [],
         [11, 12, 13, 15, 14],
         [7, 9, 11, 14, 15],

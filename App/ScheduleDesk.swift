@@ -18,6 +18,43 @@ struct ScheduleDesk: View {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
                        subtitle: "\(seasonYearLabel(season)) \(isRenewalWindow ? "续约窗口" : season.phaseTitle) · " + seasonDateLabel(season.currentDate),
                        control: "赛季日历", icon: "calendar") { showCalendar = true }
+            if let report = season.seasonTransitionReport, season.phase != .regularSeason {
+                NavigationLink {
+                    SeasonTransitionDesk(
+                        season: season,
+                        archives: game.archives,
+                        team: team,
+                        initialYear: season.leagueCalendar.startYear
+                    )
+                    .environmentObject(game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    offseasonRow(
+                        title: "退役与成长",
+                        detail: "\(report.retirees.count) 名球员退役 · 本队 \(report.userTeamRatingChanges.filter { $0.delta > 0 }.count) 人综评上升",
+                        symbol: "arrow.up.forward.circle.fill",
+                        accent: Theme.mint
+                    )
+                }
+                .buttonStyle(.plain)
+                if report.userCoachRetired && season.coach(of: team.id) == nil {
+                    Button {
+                        Task { await game.openFreeAgency() }
+                    } label: {
+                        offseasonRow(
+                            title: "主教练已退休",
+                            detail: season.day >= season.leagueCalendar.freeAgencyDay
+                                ? "前往自由市场手动聘任新教练"
+                                : "7 月 1 日起可前往自由市场手动聘任",
+                            symbol: "person.crop.rectangle.badge.plus",
+                            accent: Theme.gold
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(game.busy || season.day < season.leagueCalendar.freeAgencyDay)
+                }
+            }
             if isLotteryStopWindow {
                 lotteryStopCard
             } else if isDraftWindow {
