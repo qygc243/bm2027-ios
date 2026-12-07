@@ -117,7 +117,7 @@ public enum DraftRules {
         roster: [Player],
         random: inout GameRandom
     ) -> Player? {
-        let sorted = players.sorted {
+        let sorted = players.filter { !$0.retired }.sorted {
             let lhs = marketValue($0)
             let rhs = marketValue($1)
             if lhs != rhs { return lhs > rhs }
@@ -186,7 +186,7 @@ public enum DraftRules {
         values[Season.randomInt(0...(values.count - 1), random: &random)]
     }
 
-    private static func internationalNameAndNationality(random: inout GameRandom) -> (name: String, nationality: String) {
+    static func internationalNameAndNationality(random: inout GameRandom) -> (name: String, nationality: String) {
         let nameType = Season.randomInt(0...199, random: &random)
         if nameType <= 1 {
             let surnameLimit = Season.randomInt(0...10, random: &random) == 0

@@ -309,8 +309,8 @@ struct FreeAgencyDesk: View {
     }
 
     private var playerList: some View {
-        let freePlayers = season.players.filter { player in
-            player.teamID == 0 && (position == nil || player.position == position || player.secondaryPosition == position)
+        let freePlayers = season.freeAgents.filter { player in
+            position == nil || player.position == position || player.secondaryPosition == position
         }.sorted(by: playerOrder)
         return VStack(spacing: 0) {
             if freePlayers.isEmpty {
@@ -396,7 +396,7 @@ struct FreeAgencyDesk: View {
     }
 
     private var coachList: some View {
-        let freeCoaches = season.coaches.filter { $0.teamID == 0 }.sorted(by: coachOrder)
+        let freeCoaches = season.coaches.filter { $0.teamID == 0 && !$0.retired }.sorted(by: coachOrder)
         return VStack(spacing: 0) {
             if freeCoaches.isEmpty {
                 emptyState("目前没有可签约的教练。")

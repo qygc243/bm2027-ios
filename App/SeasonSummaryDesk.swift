@@ -45,6 +45,12 @@ struct SeasonSummaryDesk: View {
         return summaries.first { $0.startYear == year }
     }
 
+    private var selectedTransitionReport: SeasonTransitionReport? {
+        guard let year = selectedSummary?.startYear else { return nil }
+        if year == season.leagueCalendar.startYear { return season.seasonTransitionReport }
+        return archives.first(where: { $0.startYear == year })?.transitionReport
+    }
+
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
@@ -63,6 +69,42 @@ struct SeasonSummaryDesk: View {
                             .foregroundStyle(Theme.muted)
                     }
                     yearPicker
+                    if let report = selectedTransitionReport, let summary = selectedSummary {
+                        NavigationLink {
+                            SeasonTransitionDesk(
+                                season: season,
+                                archives: archives,
+                                team: team,
+                                initialYear: summary.startYear
+                            )
+                            .environmentObject(game)
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar(.visible, for: .navigationBar)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.up.forward.circle.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Theme.mint)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("退役与成长")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Theme.ink)
+                                    Text("\(report.retirees.count) 名球员退役 · \(report.userTeamRatingChanges.filter { $0.delta > 0 }.count) 人综评上升")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 48)
+                            .deskCard()
+                        }
+                        .buttonStyle(.plain)
+                    }
                     if let summary = selectedSummary {
                         scopePicker
                         if scope == .league {

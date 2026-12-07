@@ -89,6 +89,8 @@ public struct Season: Codable, Sendable {
     public internal(set) var coaches: [Coach]
     public let userTeamID: Int
     public let leagueCalendar: LeagueCalendar
+    public internal(set) var foundingYear: Int
+    public internal(set) var openingRatings: [Int: Int] = [:]
     public let calendar: [[Fixture]]
     public private(set) var day = 0
     public private(set) var results: [GameResult] = []
@@ -99,6 +101,8 @@ public struct Season: Codable, Sendable {
     public internal(set) var postseason: Postseason? = nil
     public internal(set) var awards: SeasonAwards? = nil
     public internal(set) var summary: SeasonSummary? = nil
+    public internal(set) var seasonEndProcessed = false
+    public internal(set) var seasonTransitionReport: SeasonTransitionReport?
     public internal(set) var awardsHonorsApplied = false
     public private(set) var summaryPromptDismissed = false
     public private(set) var preseasonStrength: [Int: Double]
@@ -152,7 +156,9 @@ public struct Season: Codable, Sendable {
         self.userTeamID = userTeamID
         preseasonStrength = AwardCalculations.preseasonStrength(teams: roster.teams, players: initialPlayers)
         leagueCalendar = LeagueCalendar(startYear: startYear)
+        foundingYear = startYear
         calendar = try SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
+        openingRatings = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.rating) })
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
         salaryIndex = 1.0
         salaryPenalties = [:]
@@ -186,6 +192,7 @@ public struct Season: Codable, Sendable {
         var nextCoaches = previous.coaches
         for index in nextCoaches.indices {
             nextCoaches[index].age += 1
+            nextCoaches[index].yearsCoached += 1
             if let pending = nextCoaches[index].pendingContract {
                 nextCoaches[index].salary = pending.salary
                 nextCoaches[index].contractYears = pending.years
@@ -196,7 +203,10 @@ public struct Season: Codable, Sendable {
         }
 
         let nextLeagueCalendar = LeagueCalendar(startYear: previous.leagueCalendar.startYear + 1)
-        let healthySquads = Dictionary(grouping: nextPlayers.filter { $0.injuryState == 0 }, by: \.teamID)
+        let healthySquads = Dictionary(
+            grouping: nextPlayers.filter { !$0.retired && $0.injuryState == 0 },
+            by: \.teamID
+        )
         var nextRotations = Dictionary(uniqueKeysWithValues: previous.teams.map {
             ($0.id, Self.autoRotation(for: healthySquads[$0.id, default: []]))
         })
@@ -216,6 +226,7 @@ public struct Season: Codable, Sendable {
         userTeamID = previous.userTeamID
         preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
         leagueCalendar = nextLeagueCalendar
+        foundingYear = previous.foundingYear
         calendar = try SeasonSchedule.makeCalendar(
             teams: previous.teams,
             leagueCalendar: nextLeagueCalendar,
@@ -236,14 +247,17 @@ public struct Season: Codable, Sendable {
         random = GameRandom(state: scheduleSeed)
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
         draftNews = []
+        openingRatings = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.rating) })
+        seasonEndProcessed = false
+        seasonTransitionReport = nil
     }
 
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
-    public var freeAgents: [Player] { players.filter { $0.teamID == 0 } }
+    public var freeAgents: [Player] { players.filter { $0.teamID == 0 && !$0.retired } }
     public var draftProspects: [Player] {
         let ids = Set(draftState?.prospectIDs ?? [])
-        return players.filter { ids.contains($0.id) }
+        return players.filter { ids.contains($0.id) && !$0.retired }
     }
     public var currentDraftPick: DraftPick? { draftState?.nextPick }
     public var lotteryPreview: [LotterySeed]? {
@@ -382,11 +396,11 @@ public struct Season: Codable, Sendable {
     public func team(_ id: Int) -> Team? { teams.first { $0.id == id } }
     public func roster(_ id: Int) -> [Player] {
         guard team(id) != nil else { return [] }
-        return players.filter { $0.teamID == id }
+        return players.filter { $0.teamID == id && !$0.retired }
     }
     public func coach(of teamID: Int) -> Coach? {
         guard team(teamID) != nil else { return nil }
-        return coaches.first { $0.teamID == teamID }
+        return coaches.first { $0.teamID == teamID && !$0.retired }
     }
     public func payroll(_ teamID: Int) -> Int {
         roster(teamID).reduce(0) { $0 + $1.salary }
@@ -475,10 +489,10 @@ public struct Season: Codable, Sendable {
 
     public func renewalAssets(for teamID: Int) -> [RenewalAsset] {
         let players = players
-            .filter { $0.teamID == teamID && $0.contractYears <= 1 }
+            .filter { $0.teamID == teamID && !$0.retired && $0.contractYears <= 1 }
             .sorted { $0.id < $1.id }
             .map { RenewalAsset(kind: .player, assetID: $0.id) }
-        let coach = coaches.first(where: { $0.teamID == teamID && $0.contractYears <= 1 })
+        let coach = coaches.first(where: { $0.teamID == teamID && !$0.retired && $0.contractYears <= 1 })
             .map { [RenewalAsset(kind: .coach, assetID: $0.id)] } ?? []
         return players + coach
     }
@@ -490,10 +504,10 @@ public struct Season: Codable, Sendable {
     public func renewalSalaryBase(for asset: RenewalAsset) -> Int? {
         switch asset.kind {
         case .player:
-            guard let player = players.first(where: { $0.id == asset.assetID }) else { return nil }
+            guard let player = players.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             return RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex)
         case .coach:
-            guard let coach = coaches.first(where: { $0.id == asset.assetID }) else { return nil }
+            guard let coach = coaches.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             return RenewalRules.scaledSalaryBase(for: coach, salaryIndex: salaryIndex)
         }
     }
@@ -510,13 +524,12 @@ public struct Season: Codable, Sendable {
     }
 
     public func renewalCommittedPayroll(teamID: Int, replacing asset: RenewalAsset? = nil) -> Int {
-        let playerPayroll = players
-            .filter { $0.teamID == teamID }
+        let playerPayroll = roster(teamID)
             .reduce(0) { total, player in
                 if let pending = player.pendingContract { return total + pending.salary }
                 return total + (player.contractYears >= 2 ? player.salary : 0)
             }
-        let coach = coaches.first(where: { $0.teamID == teamID })
+        let coach = coach(of: teamID)
         var coachPayroll = coach?.pendingContract?.salary ?? coach?.salary ?? 0
         if let asset, asset.kind == .coach, coach?.id == asset.assetID, coach?.pendingContract == nil {
             coachPayroll = 0
@@ -625,10 +638,10 @@ public struct Season: Codable, Sendable {
     private mutating func setPendingContract(_ contract: PendingContract, for asset: RenewalAsset) {
         switch asset.kind {
         case .player:
-            guard let index = players.firstIndex(where: { $0.id == asset.assetID }) else { return }
+            guard let index = players.firstIndex(where: { $0.id == asset.assetID && !$0.retired }) else { return }
             players[index].pendingContract = contract
         case .coach:
-            guard let index = coaches.firstIndex(where: { $0.id == asset.assetID }) else { return }
+            guard let index = coaches.firstIndex(where: { $0.id == asset.assetID && !$0.retired }) else { return }
             coaches[index].pendingContract = contract
         }
     }
@@ -663,12 +676,12 @@ public struct Season: Codable, Sendable {
         renewalsProcessed = true
         var projectedPayrolls = Dictionary(uniqueKeysWithValues: teams.map { team in
             let playerPayroll = players
-                .filter { $0.teamID == team.id }
+                .filter { $0.teamID == team.id && !$0.retired }
                 .reduce(0) { total, player in
                     if let pending = player.pendingContract { return total + pending.salary }
                     return total + (player.contractYears > 1 ? player.salary : 0)
                 }
-            let coach = coaches.first { $0.teamID == team.id }
+            let coach = coaches.first { $0.teamID == team.id && !$0.retired }
             let coachPayroll: Int
             if let pending = coach?.pendingContract {
                 coachPayroll = pending.salary
@@ -684,7 +697,7 @@ public struct Season: Codable, Sendable {
 
         for team in teams.sorted(by: { $0.id < $1.id }) where team.id != userTeamID {
             let rankedIndices = players.indices
-                .filter { players[$0].teamID == team.id }
+                .filter { players[$0].teamID == team.id && !players[$0].retired }
                 .map { index in
                     (
                         index: index,
@@ -753,7 +766,8 @@ public struct Season: Codable, Sendable {
             unsignedCount += expiringIndices.count - renewedPlayers
 
             if let coachIndex = coaches.firstIndex(where: {
-                $0.teamID == team.id && $0.contractYears <= 1 && $0.pendingContract == nil
+                $0.teamID == team.id && !$0.retired
+                    && $0.contractYears <= 1 && $0.pendingContract == nil
             }) {
                 let coach = coaches[coachIndex]
                 if let pending = attemptAIRenewal(coach: coach, payroll: projectedPayrolls[team.id, default: 0]) {
@@ -820,7 +834,7 @@ public struct Season: Codable, Sendable {
     mutating func finishRenewalsIfNeeded() {
         guard !renewalsFinished else { return }
         renewalsFinished = true
-        let freeCoachPoolExists = coaches.contains { $0.teamID == 0 }
+        let freeCoachPoolExists = coaches.contains { $0.teamID == 0 && !$0.retired }
         var releasedPlayers = 0
         var releasedCoaches = 0
         var retainedCoaches = 0
@@ -828,7 +842,7 @@ public struct Season: Codable, Sendable {
         for index in players.indices {
             let player = players[index]
             let asset = RenewalAsset(kind: .player, assetID: player.id)
-            guard player.teamID != 0, player.contractYears <= 1, !isRenewalSigned(asset) else { continue }
+            guard !player.retired, player.teamID != 0, player.contractYears <= 1, !isRenewalSigned(asset) else { continue }
             players[index].teamID = 0
             players[index].salary = 0
             players[index].contractYears = 0
@@ -837,7 +851,7 @@ public struct Season: Codable, Sendable {
         for index in coaches.indices {
             let coach = coaches[index]
             let asset = RenewalAsset(kind: .coach, assetID: coach.id)
-            guard coach.teamID != 0, coach.contractYears <= 1, !isRenewalSigned(asset) else { continue }
+            guard !coach.retired, coach.teamID != 0, coach.contractYears <= 1, !isRenewalSigned(asset) else { continue }
             guard freeCoachPoolExists else {
                 retainedCoaches += 1
                 continue
@@ -893,7 +907,7 @@ public struct Season: Codable, Sendable {
     }
 
     public mutating func editPlayer(_ id: Int, _ edit: PlayerEdit) throws {
-        guard let index = players.firstIndex(where: { $0.id == id }) else {
+        guard let index = players.firstIndex(where: { $0.id == id && !$0.retired }) else {
             throw GameError.playerNotFound
         }
         let original = players[index]
@@ -1321,6 +1335,8 @@ public struct Season: Codable, Sendable {
         }
         finalizeAwardsIfNeeded()
         let simulatedDay = day
+        let shouldDevelopPlayers = simulatedDay <= leagueCalendar.regularSeasonLastDay
+            || (postseason != nil && !seasonEndProcessed)
         let previousInjuryCount = injuryLog.count
         var dayResults: [GameResult] = []
         var postseasonDayResults: [GameResult] = []
@@ -1352,6 +1368,9 @@ public struct Season: Codable, Sendable {
             }
         }
         processConditions(afterDay: simulatedDay, results: dayResults)
+        if shouldDevelopPlayers {
+            developPlayers(after: dayResults)
+        }
         if !postseasonDayResults.isEmpty, var postseason {
             postseason.append(postseasonDayResults)
             postseason.prepareAvailableSeries(
@@ -1397,6 +1416,31 @@ public struct Season: Codable, Sendable {
             finalizeAwardsIfNeeded()
         }
         return report
+    }
+
+    private mutating func developPlayers(after results: [GameResult]) {
+        var gameLines: [Int: (line: PlayerLine, won: Bool)] = [:]
+        for result in results {
+            for box in [result.home, result.away] {
+                let won = result.winnerID == box.teamID
+                for line in box.players {
+                    gameLines[line.playerID] = (line, won)
+                }
+            }
+        }
+        for index in players.indices where !players[index].retired {
+            let gameLine = gameLines[players[index].id]
+            let minutes = gameLine?.line.minutes ?? 0
+            let per = gameLine.map {
+                SeasonDevelopmentRules.gamePER(line: $0.line, won: $0.won)
+            } ?? 0
+            SeasonDevelopmentRules.develop(
+                playerIndex: index,
+                minutes: minutes,
+                per: per,
+                season: &self
+            )
+        }
     }
 
     private var regularSeasonOutcomes: [StandingsGameOutcome] {
@@ -1506,12 +1550,12 @@ public struct Season: Codable, Sendable {
 
         var healthyCounts: [Int: Int] = [:]
         if injuriesEnabled {
-            for player in players where player.teamID > 0 && player.injuryState == 0 {
+            for player in players where player.teamID > 0 && !player.retired && player.injuryState == 0 {
                 healthyCounts[player.teamID, default: 0] += 1
             }
         }
 
-        for index in players.indices where players[index].teamID > 0 {
+        for index in players.indices where players[index].teamID > 0 && !players[index].retired {
             let playerID = players[index].id
             let teamID = players[index].teamID
             let line = linesByPlayer[playerID]
@@ -1602,6 +1646,7 @@ public struct Season: Codable, Sendable {
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
+        case foundingYear, openingRatings, seasonEndProcessed, seasonTransitionReport
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, releasedPlayerIDs
@@ -1625,6 +1670,13 @@ public struct Season: Codable, Sendable {
         postseason = try container.decodeIfPresent(Postseason.self, forKey: .postseason)
         awards = try container.decodeIfPresent(SeasonAwards.self, forKey: .awards)
         summary = try container.decodeIfPresent(SeasonSummary.self, forKey: .summary)
+        foundingYear = try container.decodeIfPresent(Int.self, forKey: .foundingYear) ?? leagueCalendar.startYear
+        openingRatings = try container.decodeIfPresent([Int: Int].self, forKey: .openingRatings) ?? [:]
+        seasonEndProcessed = try container.decodeIfPresent(Bool.self, forKey: .seasonEndProcessed) ?? false
+        seasonTransitionReport = try container.decodeIfPresent(
+            SeasonTransitionReport.self,
+            forKey: .seasonTransitionReport
+        )
         awardsHonorsApplied = try container.decodeIfPresent(Bool.self, forKey: .awardsHonorsApplied)
             ?? (awards != nil)
         summaryPromptDismissed = try container.decodeIfPresent(Bool.self, forKey: .summaryPromptDismissed) ?? false
@@ -1673,7 +1725,7 @@ public struct Season: Codable, Sendable {
         guard var state = draftState,
               let pick = state.nextPick,
               pick.teamID == userTeamID,
-              let index = players.firstIndex(where: { $0.id == playerID && $0.teamID == 0 }),
+              let index = players.firstIndex(where: { $0.id == playerID && $0.teamID == 0 && !$0.retired }),
               state.prospectIDs.contains(playerID) else { return false }
         let years = DraftRules.contractYears(round: pick.round)
         let salary = DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)
@@ -1708,7 +1760,7 @@ public struct Season: Codable, Sendable {
         guard let pick = draftState?.nextPick, pick.teamID == userTeamID else { return false }
         if pass { return passDraftPick() }
         guard let player = DraftRules.bestAvailable(
-            draftProspects.filter { $0.teamID == 0 },
+            draftProspects.filter { $0.teamID == 0 && !$0.retired },
             roster: roster(userTeamID),
             random: &random
         ) else { return passDraftPick() }
@@ -1734,7 +1786,7 @@ public struct Season: Codable, Sendable {
         while let pick = draftState?.nextPick, pick.round == round {
             if pick.teamID == userTeamID { return true }
             guard let player = DraftRules.bestAvailable(
-                draftProspects.filter { $0.teamID == 0 },
+                draftProspects.filter { $0.teamID == 0 && !$0.retired },
                 roster: roster(pick.teamID),
                 random: &random
             ) else {
@@ -1784,7 +1836,7 @@ public struct Season: Codable, Sendable {
     @discardableResult
     public mutating func signSecondRoundPick(_ playerID: Int) -> Bool {
         guard let index = players.firstIndex(where: {
-            $0.id == playerID && $0.teamID == userTeamID && $0.pendingContract == nil
+            $0.id == playerID && $0.teamID == userTeamID && !$0.retired && $0.pendingContract == nil
         }), pendingSecondRoundPlayers.contains(where: { $0.id == playerID }),
            roster(userTeamID).count <= 18 else { return false }
         let salary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
@@ -1796,7 +1848,7 @@ public struct Season: Codable, Sendable {
     @discardableResult
     public mutating func releaseSecondRoundPick(_ playerID: Int) -> Bool {
         guard let index = players.firstIndex(where: {
-            $0.id == playerID && $0.teamID == userTeamID && $0.pendingContract == nil
+            $0.id == playerID && $0.teamID == userTeamID && !$0.retired && $0.pendingContract == nil
         }), pendingSecondRoundPlayers.contains(where: { $0.id == playerID }) else { return false }
         let name = players[index].name
         players[index].teamID = 0
@@ -1816,7 +1868,7 @@ public struct Season: Codable, Sendable {
         guard let picks = draftState?.picks else { return }
         for pick in picks where pick.round == 2 && pick.teamID != userTeamID {
             guard let playerID = pick.playerID,
-                  let index = players.firstIndex(where: { $0.id == playerID && $0.teamID == pick.teamID }) else { continue }
+                  let index = players.firstIndex(where: { $0.id == playerID && $0.teamID == pick.teamID && !$0.retired }) else { continue }
             let committed = roster(pick.teamID).filter {
                 $0.contractYears > 1 || $0.pendingContract != nil
             }.count
@@ -1832,7 +1884,7 @@ public struct Season: Codable, Sendable {
 
     private mutating func applyDraftPick(playerID: Int, pick: DraftPick) -> Bool {
         guard var state = draftState,
-              let playerIndex = players.firstIndex(where: { $0.id == playerID && $0.teamID == 0 }),
+              let playerIndex = players.firstIndex(where: { $0.id == playerID && $0.teamID == 0 && !$0.retired }),
               let pickIndex = state.picks.firstIndex(where: { $0.id == pick.id }) else { return false }
         let years = DraftRules.contractYears(round: pick.round)
         let salary = DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)

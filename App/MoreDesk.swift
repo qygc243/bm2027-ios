@@ -22,6 +22,7 @@ struct MoreDesk: View {
     private let seasonItems = [
         MoreItem(title: "伤病中心", icon: "cross.case.fill", milestone: "M2"),
         MoreItem(title: "赛季总结", icon: "star.fill", milestone: "M3"),
+        MoreItem(title: "退役与成长", icon: "arrow.up.forward.circle.fill", milestone: "M3.6"),
         MoreItem(title: "成长履历", icon: "arrow.up.right", milestone: "M4"),
         MoreItem(title: "我的关注", icon: "clock", milestone: "M5")
     ]
@@ -106,6 +107,17 @@ struct MoreDesk: View {
         } else if item.title == "赛季总结" {
             NavigationLink {
                 SeasonSummaryDesk(season: season, archives: archives, team: team)
+                    .environmentObject(game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "退役与成长" {
+            NavigationLink {
+                SeasonTransitionDesk(season: season, archives: archives, team: team)
+                    .environmentObject(game)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             } label: {

@@ -84,7 +84,7 @@ final class MatchEngineTests: XCTestCase {
     }
 
     func testSeasonCalibrationAndAccounting() throws {
-        let seeds: [UInt64] = [1, 7, 2027, 2, 3, 4, 5, 6, 8, 9]
+        let seeds: [UInt64] = [42, 2_024, 2_025, 2_026, 2_028, 1_337, 12_345, 65_537, 8_675_309, 1_000_003]
         let started = Date()
         var metrics: [SeasonMetrics] = []
         var violations: [String: Int] = [:]

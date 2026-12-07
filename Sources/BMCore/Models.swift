@@ -85,12 +85,18 @@ public struct Player: Codable, Identifiable, Sendable {
     public internal(set) var energy: Int = 99
     public internal(set) var honors: PlayerHonors
     public internal(set) var pendingContract: PendingContract? = nil
+    public internal(set) var retired = false
+    public internal(set) var retiredYear: Int?
+    public internal(set) var hallOfFameYear: Int?
+    public internal(set) var hallOfFameScore: Int?
+    public internal(set) var experience = 0
 
     private enum CodingKeys: String, CodingKey {
         case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
         case passing, rebounding, perimeter, interior, outsideTendency, potential, midRange = "freeThrow", physique
         case block, steal, insideTendency, midRangeTendency = "freeThrowTendency", offense, defense, yearsLeague, draft
         case height, weight, nationality, injuryState, energy, honors, loyalty, pendingContract
+        case retired, retiredYear, hallOfFameYear, hallOfFameScore, experience
     }
 
     public static func defaultLoyalty(id: Int) -> Int { 2 + id % 3 }
@@ -133,6 +139,11 @@ extension Player {
         energy = min(100, max(0, try container.decodeIfPresent(Int.self, forKey: .energy) ?? 99))
         honors = try container.decode(PlayerHonors.self, forKey: .honors)
         pendingContract = try container.decodeIfPresent(PendingContract.self, forKey: .pendingContract)
+        retired = try container.decodeIfPresent(Bool.self, forKey: .retired) ?? false
+        retiredYear = try container.decodeIfPresent(Int.self, forKey: .retiredYear)
+        hallOfFameYear = try container.decodeIfPresent(Int.self, forKey: .hallOfFameYear)
+        hallOfFameScore = try container.decodeIfPresent(Int.self, forKey: .hallOfFameScore)
+        experience = try container.decodeIfPresent(Int.self, forKey: .experience) ?? 0
     }
 }
 
@@ -184,14 +195,44 @@ public struct Coach: Codable, Identifiable, Sendable {
     public internal(set) var contractYears: Int
     public internal(set) var salary: Int
     public internal(set) var pendingContract: PendingContract? = nil
-    public let techLevel: Int
-    public let techDev: Int
-    public let shotInsideBase: Int
-    public let shotThreeBase: Int
-    public let offenseBase: Int
-    public let defenseBase: Int
+    public internal(set) var techLevel: Int
+    public internal(set) var techDev: Int
+    public internal(set) var shotInsideBase: Int
+    public internal(set) var shotThreeBase: Int
+    public internal(set) var offenseBase: Int
+    public internal(set) var defenseBase: Int
     public let loyalty: Int
-    public let yearsCoached: Int
+    public internal(set) var yearsCoached: Int
+    public internal(set) var retired = false
+}
+
+extension Coach {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, englishName, teamID, age, contractYears, salary, pendingContract
+        case techLevel, techDev, shotInsideBase, shotThreeBase, offenseBase, defenseBase
+        case loyalty, yearsCoached, retired
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        englishName = try container.decode(String.self, forKey: .englishName)
+        teamID = try container.decode(Int.self, forKey: .teamID)
+        age = try container.decode(Int.self, forKey: .age)
+        contractYears = try container.decode(Int.self, forKey: .contractYears)
+        salary = try container.decode(Int.self, forKey: .salary)
+        pendingContract = try container.decodeIfPresent(PendingContract.self, forKey: .pendingContract)
+        techLevel = try container.decode(Int.self, forKey: .techLevel)
+        techDev = try container.decode(Int.self, forKey: .techDev)
+        shotInsideBase = try container.decode(Int.self, forKey: .shotInsideBase)
+        shotThreeBase = try container.decode(Int.self, forKey: .shotThreeBase)
+        offenseBase = try container.decode(Int.self, forKey: .offenseBase)
+        defenseBase = try container.decode(Int.self, forKey: .defenseBase)
+        loyalty = try container.decode(Int.self, forKey: .loyalty)
+        yearsCoached = try container.decode(Int.self, forKey: .yearsCoached)
+        retired = try container.decodeIfPresent(Bool.self, forKey: .retired) ?? false
+    }
 }
 
 public struct Roster: Codable, Sendable {

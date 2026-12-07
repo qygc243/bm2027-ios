@@ -102,7 +102,7 @@ public enum AwardCalculations {
 
     public static func preseasonStrength(teams: [Team], players: [Player]) -> [Int: Double] {
         Dictionary(uniqueKeysWithValues: teams.map { team in
-            let topPlayers = players.filter { $0.teamID == team.id }
+        let topPlayers = players.filter { $0.teamID == team.id && !$0.retired }
                 .sorted {
                     if $0.rating != $1.rating { return $0.rating > $1.rating }
                     return $0.id < $1.id
@@ -296,7 +296,7 @@ public extension Season {
         let slots = defensiveSlots()
         let stats = playerAggregates(in: results)
         let candidates = players.compactMap { player -> AwardRaceEntry? in
-            guard team(player.teamID) != nil,
+            guard !player.retired, team(player.teamID) != nil,
                   let aggregate = stats[player.id] else { return nil }
             let totals = PlayerSeasonTotals(lines: aggregate.lines)
             guard totals.games > 0, totals.games >= requiredGames else { return nil }
@@ -365,6 +365,7 @@ public extension Season {
         if summary == nil, let awards {
             summary = makeSeasonSummary(awards, championID: championID)
         }
+        processSeasonEndTransitions()
     }
 
     private func calculateSeasonAwards(championID: Int) -> SeasonAwards {
@@ -375,7 +376,7 @@ public extension Season {
         let slots = defensiveSlots()
         let playerStats = playerAggregates(in: results)
         let entries = players.compactMap { player -> (Player, PlayerSeasonTotals, Int)? in
-            guard team(player.teamID) != nil,
+            guard !player.retired, team(player.teamID) != nil,
                   let aggregate = playerStats[player.id] else { return nil }
             let totals = PlayerSeasonTotals(lines: aggregate.lines)
             guard totals.games >= max(1, threshold) else { return nil }
@@ -583,7 +584,7 @@ public extension Season {
         }
         return SeasonLeaderCategory.allCases.compactMap { category in
             let leaders = aggregates.compactMap { playerID, aggregate -> SeasonLeader? in
-                guard let player = players.first(where: { $0.id == playerID }) else { return nil }
+                guard let player = players.first(where: { $0.id == playerID && !$0.retired }) else { return nil }
                 let totals = PlayerSeasonTotals(lines: aggregate.lines)
                 guard totals.games > 0 else { return nil }
                 let value = leaderValue(category, totals: totals)
@@ -649,7 +650,8 @@ public extension Season {
         let finalsResults = finals.games.compactMap(\.result)
         let aggregates = playerAggregates(in: finalsResults)
         return players.compactMap { player -> SeasonAwardPlayer? in
-            guard player.teamID == championID, let aggregate = aggregates[player.id] else { return nil }
+            guard !player.retired, player.teamID == championID,
+                  let aggregate = aggregates[player.id] else { return nil }
             let totals = PlayerSeasonTotals(lines: aggregate.lines)
             guard totals.games > 0 else { return nil }
             return makeAwardPlayer(
@@ -793,7 +795,7 @@ public extension Season {
 
     private mutating func applyHonors(_ awards: SeasonAwards, championID: Int) {
         func update(_ playerID: Int, _ body: (inout PlayerHonors) -> Void) {
-            guard let index = players.firstIndex(where: { $0.id == playerID }) else { return }
+            guard let index = players.firstIndex(where: { $0.id == playerID && !$0.retired }) else { return }
             var honors = players[index].honors
             body(&honors)
             players[index].honors = honors
@@ -804,7 +806,7 @@ public extension Season {
         if let player = awards.rookie { update(player.playerID) { $0.bestRookie += 1 } }
         if let player = awards.sixthMan { update(player.playerID) { $0.sixmans += 1 } }
         if let player = awards.fmvp { update(player.playerID) { $0.fmvps += 1 } }
-        for player in players where player.teamID == championID {
+        for player in players where player.teamID == championID && !player.retired {
             update(player.id) { $0.rings += 1 }
         }
         let allTeamKeys: [WritableKeyPath<PlayerHonors, Int>] = [

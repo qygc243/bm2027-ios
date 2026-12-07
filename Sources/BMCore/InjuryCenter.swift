@@ -68,7 +68,7 @@ public extension Season {
         let latestIndices = latestInjuryIndices(in: injuryLog)
 
         return players
-            .filter { $0.teamID > 0 && $0.injuryState > 0 }
+            .filter { $0.teamID > 0 && !$0.retired && $0.injuryState > 0 }
             .map { player in
                 let storedSlot: RotationSlot?
                 if player.teamID == userTeamID {
