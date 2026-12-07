@@ -393,6 +393,7 @@ struct AdvancePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("stopOnUserInjury") private var stopOnUserInjury = true
     @AppStorage("stopOnTradeOffer") private var stopOnTradeOffer = true
+    @AppStorage("forceTrade") private var forceTrade = false
     @State private var selectedDay: Int
     @State private var displayedMonth: Date
 
@@ -535,6 +536,10 @@ struct AdvancePickerSheet: View {
             .tint(Theme.mint)
             Toggle(isOn: $stopOnTradeOffer) {
                 toggleLabel(title: "收到交易报价时停下", detail: "电脑球队主动报价 M4 起生效")
+            }
+            .tint(Theme.mint)
+            Toggle(isOn: $forceTrade) {
+                toggleLabel(title: "强制交易", detail: "无视对方意愿直接成交，仍需满足薪金和人数规则")
             }
             .tint(Theme.mint)
             Button {
@@ -734,6 +739,20 @@ struct AdvanceSummarySheet: View {
                     stopNote("⚠ \(playerName(injury.playerID))受伤，在 \(seasonDateLabel(injury.date, includeWeekday: false)) 停下")
                 } else if summary.cancelled {
                     stopNote("已取消，在 \(seasonDateLabel(summary.endDate, includeWeekday: false)) 停下")
+                }
+                if let offer = summary.stopTradeOffer {
+                    let partnerName = season.team(offer.teamID)?.name ?? "对方球队"
+                    VStack(alignment: .leading, spacing: 7) {
+                        stopNote("\(partnerName) 向你报价")
+                        Button {
+                            game.desk = .trade
+                            game.summary = nil
+                            dismiss()
+                        } label: {
+                            summaryButton("查看报价", primary: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 summaryStats
                 if !summary.injuries.isEmpty {

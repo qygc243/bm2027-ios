@@ -91,7 +91,10 @@ final class TeamOverviewTests: XCTestCase {
         let news = season.userNews()
         let userInjuries = season.injuryLog.filter { $0.teamID == season.userTeamID }
 
-        XCTAssertEqual(news.count, season.userResults.count + userInjuries.count)
+        XCTAssertEqual(
+            news.filter { isGame($0.kind) || isInjury($0.kind) }.count,
+            season.userResults.count + userInjuries.count
+        )
         for index in 1..<news.count {
             let previous = news[index - 1]
             let current = news[index]

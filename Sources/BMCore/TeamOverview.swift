@@ -213,6 +213,41 @@ public extension Season {
                 kind: .story(text)
             ))
         }
+        var groupedAITrades: [String: [TradeRecord]] = [:]
+        for record in tradeHistory {
+            let assets = record.teamAReceived + record.teamBReceived
+            let isImportant = assets.contains { asset in
+                switch asset {
+                case .player(let player): return player.rating >= 80
+                case .pick(let pick): return pick.round == 1
+                }
+            }
+            let involvesUser = record.teamA == userTeamID || record.teamB == userTeamID
+            let eventDate = tradeNewsDate(for: record)
+            if involvesUser || isImportant {
+                let teamA = team(record.teamA)?.name ?? "球队"
+                let teamB = team(record.teamB)?.name ?? "球队"
+                let sentByA = tradeNewsAssets(record.teamAReceived)
+                let sentByB = tradeNewsAssets(record.teamBReceived)
+                let text = "\(teamA) 与 \(teamB) 完成交易：\(sentByA) 换取 \(sentByB)"
+                items.append(NewsItem(
+                    id: "trade-\(record.id)",
+                    date: eventDate,
+                    kind: .story(text)
+                ))
+            } else {
+                let key = "\(record.seasonStartYear)-\(record.day)"
+                groupedAITrades[key, default: []].append(record)
+            }
+        }
+        for (key, trades) in groupedAITrades {
+            guard let first = trades.first else { continue }
+            items.append(NewsItem(
+                id: "trade-summary-\(key)",
+                date: tradeNewsDate(for: first),
+                kind: .story("其他球队完成 \(trades.count) 笔交易")
+            ))
+        }
         for series in allPostseasonSeries() where series.isComplete
             && (series.series.higherSeedTeamID == userTeamID || series.series.lowerSeedTeamID == userTeamID) {
             guard let winnerID = series.winnerID,
@@ -309,6 +344,26 @@ public extension Season {
         guard let opening = text.range(of: "（"),
               let closing = text[opening.upperBound...].firstIndex(of: "）") else { return nil }
         return Int(text[opening.upperBound..<closing])
+    }
+
+    private func tradeNewsDate(for record: TradeRecord) -> Date {
+        let base = leagueCalendar.date(of: record.day)
+        let yearOffset = record.seasonStartYear - leagueCalendar.startYear
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar.date(byAdding: .year, value: yearOffset, to: base) ?? base
+    }
+
+    private func tradeNewsAssets(_ assets: [TradeAssetSnapshot]) -> String {
+        guard !assets.isEmpty else { return "选秀权" }
+        return assets.map { asset in
+            switch asset {
+            case .player(let player):
+                return "\(player.name)（\(player.rating)）"
+            case .pick(let pick):
+                return "\(pick.draftYear) 年第 \(pick.round) 轮"
+            }
+        }.joined(separator: "、")
     }
 
     private func newsPriority(_ kind: NewsItem.Kind) -> Int {

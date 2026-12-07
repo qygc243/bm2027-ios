@@ -6,6 +6,7 @@ public struct DayReport: Sendable {
     public let results: [GameResult]
     public let userResult: GameResult?
     public let userInjuries: [InjuryRecord]
+    public let newTradeOffers: [IncomingTradeOffer]
     public let userRecord: TeamRecord
     public let conferenceRank: Int
 }
@@ -93,6 +94,16 @@ public struct Season: Codable, Sendable {
     public internal(set) var openingRatings: [Int: Int] = [:]
     public internal(set) var openingSkills: [Int: PlayerSkills] = [:]
     public internal(set) var trainingPlans: [Int: TrainingPlan] = [:]
+    public internal(set) var pickOwners: [String: Int] = [:]
+    public internal(set) var tradeOffers: [IncomingTradeOffer] = []
+    public internal(set) var tradeHistory: [TradeRecord] = []
+    public internal(set) var tradePatience: [Int: Int] = [:]
+    public internal(set) var tradePatienceRestoredDay = 0
+    public internal(set) var recentlyTradedDay: [Int: Int] = [:]
+    var expiredTradeOfferCount = 0
+    var aiTradeAttemptFailures = AITradeAttemptFailureCounts()
+    var tradeRosterAudits: [TradeRosterAudit] = []
+    var aiTradingEnabled = true
     var trainingEnabled = true
     public let calendar: [[Fixture]]
     public private(set) var day = 0
@@ -247,6 +258,16 @@ public struct Season: Codable, Sendable {
             $0.teamID == nextUserTeamID && !$0.retired
         }.map(\.id))
         trainingPlans = previous.trainingPlans.filter { nextUserPlayerIDs.contains($0.key) }
+        pickOwners = previous.pickOwners.filter {
+            let draftYear = Int($0.key.split(separator: "-").first ?? "") ?? 0
+            return draftYear > previous.leagueCalendar.startYear + 1
+        }
+        tradeOffers = []
+        tradeHistory = Array(previous.tradeHistory.suffix(300))
+        tradePatience = [:]
+        tradePatienceRestoredDay = 0
+        recentlyTradedDay = [:]
+        expiredTradeOfferCount = 0
         trainingEnabled = previous.trainingEnabled
         preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
         leagueCalendar = nextLeagueCalendar
@@ -1373,6 +1394,7 @@ public struct Season: Codable, Sendable {
                     results: [],
                     userResult: nil,
                     userInjuries: [],
+                    newTradeOffers: [],
                     userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
                     conferenceRank: reportConferenceRank()
                 )
@@ -1404,6 +1426,7 @@ public struct Season: Codable, Sendable {
                     results: [],
                     userResult: nil,
                     userInjuries: [],
+                    newTradeOffers: [],
                     userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
                     conferenceRank: reportConferenceRank()
                 )
@@ -1467,19 +1490,21 @@ public struct Season: Codable, Sendable {
         }
         finalizeAwardsIfNeeded()
         let userInjuries = injuryLog.dropFirst(previousInjuryCount).filter { $0.teamID == userTeamID }
+        if simulatedDay > leagueCalendar.freeAgencyDay,
+           simulatedDay <= leagueCalendar.freeAgencyLastDay {
+            processDailyFreeAgencyMarket()
+        }
+        let newTradeOffers = processDailyTrades(on: simulatedDay)
         let report = DayReport(
             day: simulatedDay,
             date: leagueCalendar.date(of: simulatedDay),
             results: dayResults,
             userResult: dayResults.first { $0.fixture.includes(userTeamID) },
             userInjuries: Array(userInjuries),
+            newTradeOffers: newTradeOffers,
             userRecord: records[userTeamID] ?? TeamRecord(teamID: userTeamID),
             conferenceRank: reportConferenceRank()
         )
-        if simulatedDay > leagueCalendar.freeAgencyDay,
-           simulatedDay <= leagueCalendar.freeAgencyLastDay {
-            processDailyFreeAgencyMarket()
-        }
         day += 1
         if day >= leagueCalendar.renewalsDay && day < leagueCalendar.freeAgencyDay {
             beginRenewalsIfNeeded()
@@ -1736,6 +1761,7 @@ public struct Season: Codable, Sendable {
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
         case foundingYear, openingRatings, openingSkills, trainingPlans, seasonEndProcessed, seasonTransitionReport
+        case pickOwners, tradeOffers, tradeHistory, tradePatience, tradePatienceRestoredDay, recentlyTradedDay
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
@@ -1764,6 +1790,12 @@ public struct Season: Codable, Sendable {
         openingRatings = try container.decodeIfPresent([Int: Int].self, forKey: .openingRatings) ?? [:]
         openingSkills = try container.decodeIfPresent([Int: PlayerSkills].self, forKey: .openingSkills) ?? [:]
         trainingPlans = try container.decodeIfPresent([Int: TrainingPlan].self, forKey: .trainingPlans) ?? [:]
+        pickOwners = try container.decodeIfPresent([String: Int].self, forKey: .pickOwners) ?? [:]
+        tradeOffers = try container.decodeIfPresent([IncomingTradeOffer].self, forKey: .tradeOffers) ?? []
+        tradeHistory = Array((try container.decodeIfPresent([TradeRecord].self, forKey: .tradeHistory) ?? []).suffix(300))
+        tradePatience = try container.decodeIfPresent([Int: Int].self, forKey: .tradePatience) ?? [:]
+        tradePatienceRestoredDay = try container.decodeIfPresent(Int.self, forKey: .tradePatienceRestoredDay) ?? 0
+        recentlyTradedDay = try container.decodeIfPresent([Int: Int].self, forKey: .recentlyTradedDay) ?? [:]
         seasonEndProcessed = try container.decodeIfPresent(Bool.self, forKey: .seasonEndProcessed) ?? false
         seasonTransitionReport = try container.decodeIfPresent(
             SeasonTransitionReport.self,
@@ -1878,6 +1910,16 @@ public struct Season: Codable, Sendable {
                 order: lotteryResult.firstRoundOrder,
                 secondRoundOrder: lotteryResult.secondRoundOrder
             )
+            for index in state.picks.indices {
+                let originalTeamID = state.picks[index].originalTeamID ?? state.picks[index].teamID
+                let pick = TradePick(
+                    draftYear: leagueCalendar.startYear + 1,
+                    round: state.picks[index].round,
+                    originalTeamID: originalTeamID
+                )
+                state.picks[index].originalTeamID = originalTeamID
+                state.picks[index].teamID = owner(of: pick)
+            }
             state.orderAnnounced = true
             draftNews.append("选秀顺位公布：前四顺位通过乐透抽签产生，其余顺位按常规赛战绩排列。")
             draftState = state
@@ -2000,150 +2042,4 @@ public struct Season: Codable, Sendable {
         return true
     }
 
-    public func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {
-        guard offer.partnerID != userTeamID, team(offer.partnerID) != nil,
-              !offer.outgoingIDs.isEmpty, !offer.incomingIDs.isEmpty else { throw GameError.invalidTrade }
-        let ours = roster(userTeamID), theirs = roster(offer.partnerID)
-        let outgoing = ours.filter { offer.outgoingIDs.contains($0.id) }
-        let incoming = theirs.filter { offer.incomingIDs.contains($0.id) }
-        guard outgoing.count == offer.outgoingIDs.count, incoming.count == offer.incomingIDs.count,
-              !outgoing.isEmpty, !incoming.isEmpty else { throw GameError.invalidTrade }
-
-        let outgoingSalary = outgoing.reduce(0) { $0 + $1.salary }
-        let incomingSalary = incoming.reduce(0) { $0 + $1.salary }
-        let userPayrollBefore = payroll(userTeamID)
-        let partnerPayrollBefore = payroll(offer.partnerID)
-        let userPayrollAfter = userPayrollBefore - outgoingSalary + incomingSalary
-        let partnerPayrollAfter = partnerPayrollBefore - incomingSalary + outgoingSalary
-        let userSalaryMatches = userPayrollAfter <= salaryCap
-            || Double(incomingSalary) <= Double(outgoingSalary) * SalaryRules.tradeOverCapRatio
-        let partnerSalaryMatches = partnerPayrollAfter <= salaryCap
-            || Double(outgoingSalary) <= Double(incomingSalary) * SalaryRules.tradeOverCapRatio
-        let userHardCapViolation = userPayrollAfter > hardCap && userPayrollAfter > userPayrollBefore
-        let partnerHardCapViolation = partnerPayrollAfter > hardCap && partnerPayrollAfter > partnerPayrollBefore
-        let salaryMatches = userSalaryMatches && partnerSalaryMatches
-            && !userHardCapViolation && !partnerHardCapViolation
-
-        let userName = team(userTeamID)?.name ?? "\(userTeamID)"
-        let partnerName = team(offer.partnerID)?.name ?? "\(offer.partnerID)"
-        let userRosterAfter = ours.count - outgoing.count + incoming.count
-        let partnerRosterAfter = theirs.count - incoming.count + outgoing.count
-        let userRosterProblem: String?
-        if userRosterAfter > SalaryRules.rosterMax && incoming.count > outgoing.count {
-            userRosterProblem = "\(userName) 交易后超过 18 人"
-        } else if userRosterAfter < SalaryRules.rosterMin && incoming.count < outgoing.count {
-            userRosterProblem = "\(userName) 交易后不足 13 人"
-        } else {
-            userRosterProblem = nil
-        }
-        let partnerRosterProblem: String?
-        if partnerRosterAfter > SalaryRules.rosterMax && outgoing.count > incoming.count {
-            partnerRosterProblem = "\(partnerName) 交易后超过 18 人"
-        } else if partnerRosterAfter < SalaryRules.rosterMin && outgoing.count < incoming.count {
-            partnerRosterProblem = "\(partnerName) 交易后不足 13 人"
-        } else {
-            partnerRosterProblem = nil
-        }
-
-        let problem: String?
-        let failure: GameError?
-        if userHardCapViolation {
-            problem = "\(userName) 交易后超过硬工资帽"
-            failure = .salaryMismatch
-        } else if partnerHardCapViolation {
-            problem = "\(partnerName) 交易后超过硬工资帽"
-            failure = .salaryMismatch
-        } else if !userSalaryMatches {
-            problem = "\(userName) 交易后超帽，收进薪金不能超过送出的 110%"
-            failure = .salaryMismatch
-        } else if !partnerSalaryMatches {
-            problem = "\(partnerName) 交易后超帽，收进薪金不能超过送出的 110%"
-            failure = .salaryMismatch
-        } else if let userRosterProblem {
-            problem = userRosterProblem
-            failure = .rosterLimit
-        } else if let partnerRosterProblem {
-            problem = partnerRosterProblem
-            failure = .rosterLimit
-        } else {
-            problem = nil
-            failure = nil
-        }
-        return TradeEvaluation(
-            outgoing: outgoing,
-            incoming: incoming,
-            salaryMatches: salaryMatches,
-            problem: problem,
-            failure: failure
-        )
-    }
-
-    @discardableResult
-    public mutating func submit(_ offer: TradeOffer) throws -> Bool {
-        let evaluation = try evaluate(offer)
-        if let failure = evaluation.failure { throw failure }
-        var quote = GameRandom(state: UInt64(day + offer.partnerID * 99) ^ 0x137C7)
-        for id in offer.outgoingIDs.sorted() + [0] + offer.incomingIDs.sorted() {
-            quote.state = quote.next() ^ UInt64(id)
-        }
-        guard quote.unit() < Double(evaluation.acceptance) / 100 else { return false }
-        for i in players.indices {
-            if offer.outgoingIDs.contains(players[i].id) {
-                players[i].teamID = offer.partnerID
-            } else if offer.incomingIDs.contains(players[i].id) {
-                players[i].teamID = userTeamID
-            }
-        }
-        for id in [userTeamID, offer.partnerID] where !validRotation(rotation(id), for: id) {
-            let slots = Self.autoRotation(for: roster(id))
-            try setRotation(slots, for: id)
-        }
-        return true
-    }
-}
-
-public struct TradeOffer: Sendable {
-    public let partnerID: Int
-    public let outgoingIDs: Set<Int>
-    public let incomingIDs: Set<Int>
-
-    public init(partnerID: Int, outgoingIDs: Set<Int>, incomingIDs: Set<Int>) {
-        self.partnerID = partnerID
-        self.outgoingIDs = outgoingIDs
-        self.incomingIDs = incomingIDs
-    }
-}
-
-public struct TradeEvaluation: Sendable {
-    public let outgoingSalary: Int
-    public let incomingSalary: Int
-    public let salaryMatches: Bool
-    public let problem: String?
-    public let acceptance: Int
-    let failure: GameError?
-
-    public var netSalary: Int { incomingSalary - outgoingSalary }
-
-    init(
-        outgoing: [Player],
-        incoming: [Player],
-        salaryMatches: Bool,
-        problem: String?,
-        failure: GameError?
-    ) {
-        outgoingSalary = outgoing.reduce(0) { $0 + $1.salary }
-        incomingSalary = incoming.reduce(0) { $0 + $1.salary }
-        self.salaryMatches = salaryMatches
-        self.problem = problem
-        self.failure = failure
-        func value(_ players: [Player]) -> Double {
-            players.reduce(0) { total, player in
-                total + pow(Double(max(0, player.rating - 55)), 1.25)
-                    + Double(max(0, 30 - player.age)) * 1.3 - Double(player.salary) / 7_000_000
-            }
-        }
-        acceptance = problem == nil
-            ? min(98, max(2, Int((50 + (value(outgoing) - value(incoming)) * 1.25).rounded())))
-            : 0
-    }
 }

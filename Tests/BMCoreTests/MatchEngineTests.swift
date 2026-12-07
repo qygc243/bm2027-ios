@@ -123,6 +123,7 @@ final class MatchEngineTests: XCTestCase {
     private func simulateSeason(seed: UInt64) throws -> Season {
         var season = try Season(roster: .bundled(), seed: seed)
         season.trainingEnabled = false
+        season.aiTradingEnabled = false
         _ = try season.simulate(through: season.lastDay)
         return season
     }

@@ -361,6 +361,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
     case rosterUnavailable, invalidRotation, incompleteLineup, seasonFinished, seasonNotFinished
     case invalidTrade, salaryMismatch, rosterLimit, unsupportedSave, playerNotFound
     case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable, invalidTrainingPlan
+    case tradeWindowClosed, tradePartnerUnavailable, tradeAssetLimit
 
     public var errorDescription: String? {
         switch self {
@@ -369,7 +370,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .incompleteLineup: return "首发阵容未满 5 人，请先完成排阵。"
         case .seasonFinished: return "赛季已结束。"
         case .seasonNotFinished: return "本赛季还没结束。"
-        case .invalidTrade: return "请选择双方各至少一名球员。"
+        case .invalidTrade: return "交易双方各至少要有一项资产。"
         case .salaryMismatch: return "报价未通过游戏内薪资匹配。"
         case .rosterLimit: return "交易后球队人数不符合规则。"
         case .unsupportedSave: return "存档版本不受支持。"
@@ -378,6 +379,9 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .rosterMinimum: return "常规赛阵容不能少于 13 人。"
         case .freeAgencyUnavailable: return "当前日期无法进行这项自由市场操作。"
         case .invalidTrainingPlan: return "自定义训练需要选择 1 至 3 项不同技能。"
+        case .tradeWindowClosed: return "现在不在交易窗口内。"
+        case .tradePartnerUnavailable: return "对方暂停谈判，耐心恢复后再来。"
+        case .tradeAssetLimit: return "每方最多 5 名球员、4 个选秀权。"
         }
     }
 }

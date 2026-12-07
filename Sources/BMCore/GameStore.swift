@@ -109,15 +109,68 @@ public actor GameStore {
         return season
     }
 
-    public func submit(_ offer: TradeOffer) throws -> (season: Season, accepted: Bool) {
+    public func submit(_ offer: TradeOffer, force: Bool = false) throws -> (
+        season: Season,
+        accepted: Bool,
+        evaluation: TradeEvaluation
+    ) {
         var league = try loadLeague()
         var season = league.season
-        let accepted = try season.submit(offer)
-        if accepted {
-            league.season = season
-            try persist(league)
-        }
-        return (season, accepted)
+        let evaluation = try season.evaluate(offer)
+        let accepted = try season.submit(offer, force: force)
+        league.season = season
+        try persist(league)
+        return (season, accepted, evaluation)
+    }
+
+    public func seekTradeOffers(
+        outgoingIDs: Set<Int>,
+        outgoingPicks: Set<TradePick>
+    ) throws -> [TradeProposal] {
+        try loadLeague().season.seekOffers(outgoingIDs: outgoingIDs, outgoingPicks: outgoingPicks)
+    }
+
+    public func askPartnerForTrade(
+        partnerID: Int,
+        outgoingIDs: Set<Int>,
+        outgoingPicks: Set<TradePick>,
+        incomingIDs: Set<Int>,
+        incomingPicks: Set<TradePick>
+    ) throws -> [TradeProposal] {
+        try loadLeague().season.askPartner(
+            partnerID: partnerID,
+            outgoingIDs: outgoingIDs,
+            outgoingPicks: outgoingPicks,
+            incomingIDs: incomingIDs,
+            incomingPicks: incomingPicks
+        )
+    }
+
+    public func acceptTradeProposal(_ proposal: TradeProposal) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = try season.accept(proposal)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func acceptIncomingTradeOffer(id: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = try season.acceptIncomingTradeOffer(id: id)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func rejectIncomingTradeOffer(id: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.rejectIncomingTradeOffer(id: id)
+        league.season = season
+        try persist(league)
+        return season
     }
 
     public func startNextSeason() throws -> Season {

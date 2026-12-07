@@ -1,262 +1,1465 @@
 import BMCore
 import SwiftUI
 
-private enum TradeSection: String, CaseIterable {
+private enum TradeDeskTab: String, CaseIterable {
     case desk = "交易台"
     case received = "收到报价"
     case history = "交易记录"
 }
 
+private enum TradePickerSide: String, Identifiable, Equatable {
+    case user
+    case partner
+
+    var id: String { rawValue }
+}
+
+private enum TradeDeskSheet: Identifiable {
+    case picker(TradePickerSide)
+    case partners
+    case proposals([TradeProposal], TradeProposalMode, String)
+
+    var id: String {
+        switch self {
+        case .picker(let side): return "picker-\(side.id)"
+        case .partners: return "partners"
+        case .proposals(_, let mode, let summary): return "proposals-\(mode.rawValue)-\(summary)"
+        }
+    }
+}
+
 @MainActor
 struct TradeDesk: View {
-    private enum Editor: String, Identifiable {
-        case teams, assets
-        var id: String { rawValue }
-    }
-
-    let season: Season
+    let initialSeason: Season
     let team: Team
     @ObservedObject var game: GameController
-    @State private var partnerID = 26
-    @State private var outgoing: Set<Int> = []
-    @State private var incoming: Set<Int> = []
-    @State private var editor: Editor?
-    @State private var confirm = false
-    @State private var section: TradeSection = .desk
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var assets: AssetLibrary
+    @AppStorage("forceTrade") private var forceTrade = false
+    @State private var tab: TradeDeskTab = .desk
+    @State private var partnerID: Int?
+    @State private var outgoingIDs: Set<Int> = []
+    @State private var outgoingPicks: Set<TradePick> = []
+    @State private var incomingIDs: Set<Int> = []
+    @State private var incomingPicks: Set<TradePick> = []
+    @State private var activeSheet: TradeDeskSheet?
+    @State private var playerDetailRequest: PlayerDetailRequest?
+    @State private var longPressedPlayerID: Int?
+    @State private var historyFilter = "全部"
 
-    private var ours: [Player] { season.roster(team.id) }
-    private var theirs: [Player] { season.roster(partnerID) }
-    private var sent: [Player] { ours.filter { outgoing.contains($0.id) } }
-    private var received: [Player] { theirs.filter { incoming.contains($0.id) } }
-    private var offer: TradeOffer { TradeOffer(partnerID: partnerID, outgoingIDs: outgoing, incomingIDs: incoming) }
-    private var evaluation: TradeEvaluation? { try? season.evaluate(offer) }
+    private var season: Season { game.season ?? initialSeason }
+    private var partner: Team? { partnerID.flatMap(season.team) }
+    private var offer: TradeOffer {
+        TradeOffer(
+            partnerID: partnerID ?? -1,
+            outgoingIDs: outgoingIDs,
+            incomingIDs: incomingIDs,
+            outgoingPicks: outgoingPicks,
+            incomingPicks: incomingPicks
+        )
+    }
+    private var evaluation: TradeEvaluation? {
+        guard partnerID != nil else { return nil }
+        return try? season.evaluate(offer)
+    }
+    private var outgoingPlayers: [Player] {
+        season.players.filter { outgoingIDs.contains($0.id) }.sorted { $0.id < $1.id }
+    }
+    private var incomingPlayers: [Player] {
+        season.players.filter { incomingIDs.contains($0.id) }.sorted { $0.id < $1.id }
+    }
+    private var canSubmit: Bool {
+        guard season.tradeWindowOpen,
+              !outgoingIDs.isEmpty || !outgoingPicks.isEmpty,
+              !incomingIDs.isEmpty || !incomingPicks.isEmpty,
+              evaluation?.problem == nil else { return false }
+        return forceTrade || season.tradePatience(for: partnerID ?? -1) > 0
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            DeskHeader(overline: team.code + " / 交易", title: "交易", subtitle: deadlineSubtitle)
-            sectionPicker
-            if section == .desk {
-                if let partner = season.team(partnerID) {
-                    SectionBar(title: "交易筹码", detail: "更换球队 ›") { editor = .teams }
-                    HStack(alignment: .top, spacing: 8) {
-                        assetPanel(team, label: "我方送出", players: sent)
-                        assetPanel(partner, label: "对方送出", players: received, warm: true)
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 11) {
+                    header
+                    tabPicker
+                    if !season.tradeWindowOpen {
+                        closedWindowBanner
                     }
-                    SectionBar(title: "薪资检查", detail: "金额：美元")
-                    salaryCheck
-                    acceptance
-                    HStack(spacing: 8) {
-                        DeskButton("调整筹码", icon: "slider.horizontal.3") { editor = .assets }
-                        DeskButton("提交报价", icon: "arrow.left.arrow.right", primary: true) { confirm = true }
-                            .disabled(game.busy || evaluation == nil || evaluation?.problem != nil)
+                    switch tab {
+                    case .desk:
+                        deskContent
+                    case .received:
+                        receivedContent
+                    case .history:
+                        historyContent
                     }
-                    Text("接受意向仅为 AI 评估，不代表交易达成。").font(.system(size: 10))
-                        .foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
                 }
-            } else {
-                placeholder("将在 M4 做")
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
         }
-        .onAppear { keepOwnedAssets() }
-        .onChange(of: ours.map(\.id)) { _ in keepOwnedAssets() }
-        .sheet(item: $editor) { open in
-            NavigationStack {
-                switch open {
-                case .teams:
-                    List(season.teams.filter { $0.id != team.id }) { partner in
-                        Button {
-                            if partnerID != partner.id {
-                                partnerID = partner.id
-                                incoming.removeAll()
-                            }
-                            editor = nil
-                        } label: {
-                            HStack {
-                                TeamMark(team: partner, warm: true, size: 28)
-                                Text(partner.city + partner.name)
-                                Spacer()
-                                if partner.id == partnerID { Image(systemName: "checkmark") }
-                            }
-                        }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .partners:
+                TradePartnerPicker(season: season, userTeamID: team.id) { selectedTeamID in
+                    if partnerID != selectedTeamID {
+                        partnerID = selectedTeamID
+                        incomingIDs.removeAll()
+                        incomingPicks.removeAll()
                     }
-                    .navigationTitle("选择交易对象")
-                    .toolbar { Button("取消") { editor = nil } }
-                case .assets:
-                    List {
-                        Section(team.name + " · 我方送出") {
-                            ForEach(ours.sorted { $0.rating > $1.rating }) { item in
-                                assetRow(item, checked: outgoing.contains(item.id)) { toggle(item.id, in: &outgoing) }
-                            }
-                        }
-                        Section((season.team(partnerID)?.name ?? "") + " · 对方送出") {
-                            ForEach(theirs.sorted { $0.rating > $1.rating }) { item in
-                                assetRow(item, checked: incoming.contains(item.id)) { toggle(item.id, in: &incoming) }
-                            }
-                        }
-                    }
-                    .navigationTitle("选择交易筹码")
-                    .toolbar { Button("完成") { editor = nil } }
+                    activeSheet = nil
                 }
+                .environmentObject(assets)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            case .picker(let side):
+                TradeAssetPicker(
+                    season: season,
+                    teamID: side == .user ? team.id : (partnerID ?? -1),
+                    selectedPlayerIDs: side == .user ? outgoingIDs : incomingIDs,
+                    selectedPicks: side == .user ? outgoingPicks : incomingPicks,
+                    title: side == .user ? "我方送出" : "\(partner?.name ?? "对方")送出",
+                    onSave: { playerIDs, picks in
+                        if side == .user {
+                            outgoingIDs = playerIDs
+                            outgoingPicks = picks
+                        } else {
+                            incomingIDs = playerIDs
+                            incomingPicks = picks
+                        }
+                        activeSheet = nil
+                    },
+                    onPlayerDetail: openPlayerDetail
+                )
+                .environmentObject(assets)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            case .proposals(let proposals, let mode, let assetSummary):
+                TradeProposalCarousel(
+                    season: season,
+                    proposals: proposals,
+                    mode: mode,
+                    assetSummary: assetSummary,
+                    onLoad: loadProposal,
+                    onAccept: { proposal in
+                        activeSheet = nil
+                        Task {
+                            await game.acceptTradeProposal(proposal)
+                            clearPackage()
+                        }
+                    },
+                    onPlayerDetail: openPlayerDetail
+                )
+                .environmentObject(assets)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
             }
         }
-        .confirmationDialog("提交这份报价？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("提交报价") {
-                let proposal = offer
-                Task { await game.submit(proposal) }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("对方接受后，双方名单和相关轮换会立即更新并存档。")
+        .fullScreenCover(item: $playerDetailRequest, onDismiss: {
+            longPressedPlayerID = nil
+        }) { request in
+            PlayerDetailSheet(
+                playerID: request.playerID,
+                season: season,
+                team: detailTeam(for: request.playerID)
+            )
+            .environmentObject(game)
+            .environmentObject(themeStore)
+            .environmentObject(assets)
         }
     }
 
-    private var deadlineSubtitle: String {
-        let deadline = season.leagueCalendar.tradeDeadlineDay
-        guard season.day <= deadline else { return "交易截止日已过" }
-        return "交易截止日 " + fixtureDate(season.leagueCalendar.date(of: deadline)) + " · 还有 \(deadline - season.day) 天"
+    private var header: some View {
+        HStack(spacing: 10) {
+            TeamMark(team: team, size: 42)
+                .environmentObject(assets)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("交易")
+                    .font(.system(size: 21, weight: .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(Theme.ink)
+            }
+            Spacer(minLength: 0)
+            Text(season.tradeWindowStatus)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(season.tradeWindowOpen ? Theme.mint : Theme.muted)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .frame(maxWidth: 128, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .deskCard()
     }
 
-    private var sectionPicker: some View {
+    private var tabPicker: some View {
         HStack(spacing: 6) {
-            ForEach(TradeSection.allCases, id: \.self) { item in
-                let selected = section == item
+            ForEach(TradeDeskTab.allCases, id: \.self) { item in
+                let selected = tab == item
                 Button {
-                    section = item
+                    tab = item
                 } label: {
-                    Text(item.rawValue)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .background(selected ? Theme.mint : Theme.panel, in: Capsule())
-                        .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                    HStack(spacing: 5) {
+                        Text(item.rawValue)
+                        if item == .received, !season.tradeOffers.isEmpty {
+                            Text("\(season.tradeOffers.count)")
+                                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .frame(minWidth: 17, minHeight: 17)
+                                .background(Theme.loss, in: Circle())
+                        }
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 35)
+                    .background(selected ? Theme.mint : Theme.panel, in: Capsule())
+                    .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
-    private func placeholder(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Theme.muted)
-            .frame(maxWidth: .infinity, minHeight: 110)
-            .deskCard()
+    private var closedWindowBanner: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Theme.gold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("交易窗口已关闭")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Text(season.tradeWindowStatus)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer()
+        }
+        .padding(11)
+        .background(Theme.warm.opacity(0.55), in: RoundedRectangle(cornerRadius: 13))
+        .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.gold.opacity(0.35)) }
     }
 
-    private func assetPanel(_ team: Team, label: String, players: [Player], warm: Bool = false) -> some View {
-        Button { editor = .assets } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 7) {
-                    TeamMark(team: team, warm: warm, size: 29)
+    @ViewBuilder
+    private var deskContent: some View {
+        if let partner {
+            selectedDesk(partner)
+        } else {
+            emptyDesk
+        }
+    }
+
+    private var emptyDesk: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                choosePartner()
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.mint)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.active, in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(team.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                        Text(label).font(.system(size: 10)).foregroundStyle(Theme.muted)
+                        Text("选择交易对象")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                        Text("不选球队时，全联盟都可以向你出价")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Theme.muted)
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.muted)
                 }
-                Divider().background(Theme.line)
-                if players.isEmpty {
-                    Text("＋ 添加球员").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(warm ? Theme.gold : Theme.mint)
-                        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
-                } else {
-                    ForEach(players) { player in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(player.name).font(.system(size: 11, weight: .bold)).lineLimit(1)
-                            Text(player.position.code + " · " + money(player.salary))
-                                .font(.system(size: 10)).foregroundStyle(Theme.muted).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    }
-                }
-                Divider().background(Theme.line)
-                HStack(spacing: 2) {
-                    Text("送出薪资").font(.system(size: 9)).foregroundStyle(Theme.muted)
-                    Spacer(minLength: 0)
-                    Text(money(players.reduce(0) { $0 + $1.salary }))
-                        .font(.system(size: 12, weight: .bold)).monospacedDigit().lineLimit(1)
+                .padding(12)
+                .contentShape(Rectangle())
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Theme.mint.opacity(0.65), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
                 }
             }
-            .foregroundStyle(Theme.ink)
-            .padding(10).deskCard(warm ? Theme.warm : Theme.green)
+            .buttonStyle(.plain)
+            .disabled(!season.tradeWindowOpen || game.busy)
+
+            HStack(alignment: .top, spacing: 8) {
+                assetColumn(
+                    team: team,
+                    title: "我方筹码",
+                    players: outgoingPlayers,
+                    picks: outgoingPicks.sorted(by: tradePickSort),
+                    tint: Theme.green,
+                    onTap: { activeSheet = .picker(.user) },
+                    onPlayerDetail: openPlayerDetail
+                )
+                .disabled(!season.tradeWindowOpen)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("还没选交易对象")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    Text("放好你的筹码后点「寻求报价」，各队会按自己的需要出价")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                    Text("也可以先选一支球队，再挑对方的球员")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                .frame(maxWidth: .infinity, minHeight: 124, alignment: .leading)
+                .padding(10)
+                .background(Theme.panel.opacity(0.35), in: RoundedRectangle(cornerRadius: 13))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 13)
+                        .strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                }
+            }
+
+            explanationCard(
+                title: "寻求报价会怎么算",
+                detail: "每支球队从自己的名单和选秀权里，挑出满足薪金和人数规则、价值不低于你筹码的方案。重建队多给年轻球员和选秀权，争冠队多给即战力。"
+            )
+
+            actionButton("寻求报价（全联盟）", icon: "sparkles", primary: true) {
+                requestLeagueOffers()
+            }
+            .disabled(!season.tradeWindowOpen || !hasOutgoingAssets || game.busy)
+            Text("寻求报价不扣耐心 · 长按球员查看详情")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
     }
 
-    private var salaryCheck: some View {
-        let difference = evaluation?.netSalary ?? 0
-        return VStack(spacing: 0) {
-            checkRow("我方送出 / 获得", money(sent.reduce(0) { $0 + $1.salary }) + " / " + money(received.reduce(0) { $0 + $1.salary }))
-            Divider().background(Theme.line)
-            checkRow("我方净薪资变化", evaluation == nil ? "—" : (difference > 0 ? "+" : "") + money(difference))
-            Divider().background(Theme.line)
-            checkRow("游戏内交易限制", evaluation.map { $0.problem == nil ? "✓  通过" : "未通过" } ?? "待选筹码",
-                     color: evaluation.map { $0.problem == nil ? Theme.win : Theme.gold } ?? Theme.muted)
+    private func selectedDesk(_ partner: Team) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            partnerSummary(partner)
+            HStack(alignment: .top, spacing: 8) {
+                assetColumn(
+                    team: team,
+                    title: "我方送出",
+                    players: outgoingPlayers,
+                    picks: outgoingPicks.sorted(by: tradePickSort),
+                    tint: Theme.green,
+                    onTap: { activeSheet = .picker(.user) },
+                    onPlayerDetail: openPlayerDetail
+                )
+                .disabled(!season.tradeWindowOpen)
+                assetColumn(
+                    team: partner,
+                    title: "对方送出",
+                    players: incomingPlayers,
+                    picks: incomingPicks.sorted(by: tradePickSort),
+                    tint: Theme.gold,
+                    fill: Theme.warm,
+                    onTap: { activeSheet = .picker(.partner) },
+                    onPlayerDetail: openPlayerDetail
+                )
+                .disabled(!season.tradeWindowOpen)
+            }
+            if outgoingIDs.isEmpty && outgoingPicks.isEmpty {
+                Text("选择我方球员或选秀权作为送出筹码")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            if let evaluation {
+                intentionCard(evaluation, partner: partner)
+            } else {
+                explanationCard(title: "交易估价", detail: "选择双方资产后，将显示估价、交易规则和对方意愿。")
+            }
+            actionRow(partner)
         }
-        .padding(.horizontal, 11).padding(.vertical, 4).deskCard()
     }
 
-    private var acceptance: some View {
-        let chance = evaluation?.acceptance ?? 0
-        let note: String
-        if evaluation == nil { note = "请选择双方筹码，查看对方接受意向。" }
-        else if let problem = evaluation?.problem { note = problem }
-        else if chance >= 55 { note = "对方愿意考虑；提交后才能确定结果。" }
-        else { note = "对方兴趣不高，调整筹码可提高接受意向。" }
-        return VStack(alignment: .leading, spacing: 9) {
+    private func partnerSummary(_ partner: Team) -> some View {
+        HStack(spacing: 8) {
+            TeamMark(team: partner, warm: true, size: 32)
+                .environmentObject(assets)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text("\(partner.city) \(partner.name)")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text(season.tradeStrategy(for: partner.id))
+                        .font(.system(size: 7, weight: .heavy))
+                        .foregroundStyle(Theme.gold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.warm, in: Capsule())
+                }
+                Text("\(partner.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: partner.id)) · \(partnerPreference(for: partner.id))")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 1)
+            VStack(alignment: .trailing, spacing: 5) {
+                HStack(spacing: 2) {
+                    ForEach(0..<5, id: \.self) { index in
+                        Circle()
+                            .fill(index < season.tradePatience(for: partner.id) ? Theme.mint : Theme.line)
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                Button("更换") { choosePartner() }
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.mint)
+                    .disabled(!season.tradeWindowOpen || game.busy)
+            }
+        }
+        .padding(8)
+        .deskCard()
+    }
+
+    private func intentionCard(_ evaluation: TradeEvaluation, partner: Team) -> some View {
+        let userAfter = season.roster(team.id).count - outgoingIDs.count + incomingIDs.count
+        let partnerAfter = season.roster(partner.id).count - incomingIDs.count + outgoingIDs.count
+        let rosterOK = rosterLimitPasses(before: season.roster(team.id).count, after: userAfter)
+            && rosterLimitPasses(before: season.roster(partner.id).count, after: partnerAfter)
+        let countOK = outgoingIDs.count <= 5 && incomingIDs.count <= 5
+            && outgoingPicks.count <= 4 && incomingPicks.count <= 4
+        let patience = season.tradePatience(for: partner.id)
+        let verdictColor: Color
+        switch evaluation.verdict {
+        case .accept: verdictColor = Theme.mint
+        case .counter: verdictColor = Theme.gold
+        case .reject, .invalid: verdictColor = Theme.loss
+        }
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("对方接受意向").font(.system(size: 13, weight: .bold))
-                Spacer()
-                Text(evaluation == nil ? "—" : "\(chance)%")
-                    .font(.system(size: 24, weight: .heavy)).monospacedDigit().foregroundStyle(Theme.mint)
+                Text(verdictText(evaluation))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(verdictColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
             }
             GeometryReader { geometry in
-                Capsule().fill(Theme.background)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(LinearGradient(colors: [Theme.active, Theme.mint], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: geometry.size.width * CGFloat(chance) / 100)
-                    }
+                let markerX = min(
+                    geometry.size.width - 5,
+                    max(5, geometry.size.width * CGFloat(evaluation.interest))
+                )
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Theme.loss, Theme.gold, Theme.mint],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                    Circle()
+                        .fill(Theme.panel)
+                        .frame(width: 9, height: 9)
+                        .overlay { Circle().strokeBorder(Theme.ink.opacity(0.55), lineWidth: 1) }
+                        .offset(x: markerX - 4.5)
+                }
             }
-            .frame(height: 6)
+            .frame(height: 8)
             .accessibilityHidden(true)
-            Text(note).font(.system(size: 11)).foregroundStyle(Theme.muted)
-        }
-        .padding(12).deskCard(Theme.green)
-    }
-
-    private func checkRow(_ title: String, _ detail: String, color: Color = Theme.ink) -> some View {
-        HStack {
-            Text(title).foregroundStyle(Theme.muted)
-            Spacer()
-            Text(detail).foregroundStyle(color).fontWeight(.semibold).monospacedDigit().lineLimit(1)
-        }
-        .font(.system(size: 11)).frame(minHeight: 35)
-    }
-
-    private func assetRow(_ player: Player, checked: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(player.name).font(.subheadline.bold()).foregroundStyle(Theme.ink)
-                    Text("\(player.position.code) · 评分 \(player.rating) · \(money(player.salary))")
-                        .font(.caption).foregroundStyle(Theme.muted)
+                Text("拒绝")
+                Spacer()
+                Text("还价")
+                Spacer()
+                Text("接受")
+            }
+            .font(.system(size: 7, weight: .medium))
+            .foregroundStyle(Theme.muted)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 2) {
+                compactRuleRow("超帽薪金 ≤110%", evaluation.salaryRatioMatches)
+                compactRuleRow("硬工资帽", evaluation.hardCapPasses)
+                compactRuleRow("两队 13–18 人", rosterOK, detail: "\(userAfter)/\(partnerAfter)")
+                compactRuleRow("每方 ≤5 人 / ≤4 签", countOK)
+            }
+            Text("价值：你送出 \(formatValue(evaluation.userGivenValue)) · 对方要价 \(formatValue(evaluation.partnerRequiredValue))（耐心 \(patience)/5，要价 +\(max(0, 5 - patience) * 3)%）")
+                .font(.system(size: 8, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+        }
+        .padding(9)
+        .deskCard()
+    }
+
+    private func compactRuleRow(_ title: String, _ valid: Bool, detail: String = "") -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: valid ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(valid ? Theme.mint : Theme.loss)
+            Text(title)
+                .font(.system(size: 7, weight: .semibold))
+                .foregroundStyle(valid ? Theme.ink : Theme.loss)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 7, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(.horizontal, 5)
+        .frame(minHeight: 20)
+        .background(Theme.background, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func actionRow(_ partner: Team) -> some View {
+        HStack(spacing: 7) {
+            actionButton("请 \(partner.name) 重新出价", icon: "arrowshape.turn.up.left") {
+                requestPartnerOffers()
+            }
+            .disabled(
+                !season.tradeWindowOpen
+                    || game.busy
+                    || season.tradePatience(for: partner.id) == 0
+                    || (!hasOutgoingAssets && !hasIncomingAssets)
+            )
+            actionButton(
+                forceTrade ? "强制成交" : "提交报价",
+                icon: forceTrade ? "bolt.fill" : "arrow.left.arrow.right",
+                primary: true
+            ) {
+                submitCurrentOffer()
+            }
+            .disabled(!canSubmit || game.busy)
+        }
+    }
+
+    private var receivedContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if season.tradeOffers.isEmpty {
+                emptyState(
+                    icon: "tray",
+                    title: "暂时没有收到报价",
+                    detail: "交易窗口开放时，AI 球队可能会向你提交交易方案。"
+                )
+            } else {
+                ForEach(season.tradeOffers.sorted(by: { $0.createdDay > $1.createdDay })) { offer in
+                    receivedOfferCard(offer)
+                }
+            }
+            Text("截止日前，AI 球队会不定期向你报价，最多同时 3 份")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+        }
+    }
+
+    private func receivedOfferCard(_ offer: IncomingTradeOffer) -> some View {
+        let partner = season.team(offer.teamID)
+        let givingPlayers = offer.userOutgoingIDs.compactMap { id in season.players.first { $0.id == id } }
+            .sorted { $0.id < $1.id }
+        let incomingPlayers = offer.userIncomingIDs.compactMap { id in season.players.first { $0.id == id } }
+            .sorted { $0.id < $1.id }
+        let userRosterBefore = season.roster(team.id).count
+        let rosterAfter = season.roster(team.id).count - givingPlayers.count + incomingPlayers.count
+        let salaryChange = incomingPlayers.reduce(0) { $0 + playerSalary($1) }
+            - givingPlayers.reduce(0) { $0 + playerSalary($1) }
+        let valid = offerStillValid(offer)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 7) {
+                if let partner {
+                    TeamMark(team: partner, warm: true, size: 31)
+                        .environmentObject(assets)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text("\(partner?.city ?? "") \(partner?.name ?? "球队")")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text(partner.map { season.tradeStrategy(for: $0.id) } ?? "")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Theme.warm, in: Capsule())
+                    }
+                    Text("\(tradeDate(offer.createdDay))报价")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Text("\(max(0, offer.expiresDay - season.day)) 天后失效")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.gold)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(Theme.warm, in: Capsule())
+            }
+            receivedAssetSection(
+                title: "你送出",
+                players: givingPlayers,
+                picks: offer.userOutgoingPicks.sorted(by: tradePickSort),
+                holderID: team.id
+            )
+            receivedAssetSection(
+                title: "你得到",
+                players: incomingPlayers,
+                picks: offer.userIncomingPicks.sorted(by: tradePickSort),
+                holderID: offer.teamID
+            )
+            HStack(spacing: 6) {
+                Text("薪金 \(signedTradeSalary(salaryChange))")
+                Spacer(minLength: 0)
+                Text("名单 \(userRosterBefore) → \(rosterAfter) 人")
+            }
+            .font(.system(size: 8, weight: .medium))
+            .foregroundStyle(Theme.muted)
+            if !valid {
+                Text("资产已变化，报价不可接受")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.gold)
+            }
+            HStack(spacing: 7) {
+                actionButton("拒绝", icon: "xmark") {
+                    Task { await game.rejectIncomingTradeOffer(id: offer.id) }
+                }
+                .disabled(!season.tradeWindowOpen || game.busy)
+                actionButton("还价", icon: "arrowshape.turn.up.left") {
+                    partnerID = offer.teamID
+                    outgoingIDs = offer.userOutgoingIDs
+                    outgoingPicks = offer.userOutgoingPicks
+                    incomingIDs = offer.userIncomingIDs
+                    incomingPicks = offer.userIncomingPicks
+                    tab = .desk
+                }
+                .disabled(!season.tradeWindowOpen || game.busy)
+                actionButton("接受", icon: "checkmark", primary: true) {
+                    Task { await game.acceptIncomingTradeOffer(id: offer.id) }
+                }
+                .disabled(!valid || !season.tradeWindowOpen || game.busy)
+            }
+        }
+        .padding(10)
+        .deskCard()
+    }
+
+    private func receivedAssetSection(
+        title: String,
+        players: [Player],
+        picks: [TradePick],
+        holderID: Int
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("\(players.count) 人 · \(picks.count) 签")
+                    .font(.system(size: 7, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            if players.isEmpty && picks.isEmpty {
+                Text("无资产")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            ForEach(players) { player in
+                receivedPlayerRow(player)
+            }
+            ForEach(picks, id: \.key) { pick in
+                receivedPickRow(pick, holderID: holderID)
+            }
+        }
+        .padding(7)
+        .background(Theme.background, in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func receivedPlayerRow(_ player: Player) -> some View {
+        HStack(spacing: 6) {
+            PlayerThumb(playerID: player.id, name: player.name, width: 29, height: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.name)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text("\(player.position.code) · \(player.age) 岁 · \(player.rating)")
+                    .font(.system(size: 7, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 2)
+            Text("\(tradeSalaryMoney(playerSalary(player)))×\(max(1, playerYears(player)))")
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.4) { openPlayerDetail(player.id) }
+    }
+
+    private func receivedPickRow(_ pick: TradePick, holderID: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sportscourt")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.gold)
+                .frame(width: 27, height: 27)
+                .background(Theme.warm, in: RoundedRectangle(cornerRadius: 7))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tradePickTitle(pick, season: season))
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · \(tradePickRange(pick, season: season))")
+                    .font(.system(size: 7, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var historyContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                ForEach(["全部", "我的球队", "联盟"], id: \.self) { item in
+                    let selected = historyFilter == item
+                    Button(item) { historyFilter = item }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(selected ? Theme.mint : Theme.panel, in: Capsule())
+                        .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                        .buttonStyle(.plain)
                 }
                 Spacer()
-                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(checked ? Theme.mint : Theme.muted)
             }
-            .contentShape(Rectangle())
+            let records = filteredHistory
+            if records.isEmpty {
+                emptyState(icon: "clock.arrow.circlepath", title: "还没有交易记录", detail: "交易完成后，会按日期保存在这里。")
+            } else {
+                ForEach(historyGroups(records)) { group in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(group.title)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 2)
+                        ForEach(group.records) { record in
+                            historyCard(record)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var filteredHistory: [TradeRecord] {
+        switch historyFilter {
+        case "我的球队":
+            return season.tradeHistory.filter { $0.teamA == team.id || $0.teamB == team.id }.sorted { $0.id > $1.id }
+        case "联盟":
+            return season.tradeHistory.filter { $0.teamA != team.id && $0.teamB != team.id }.sorted { $0.id > $1.id }
+        default:
+            return season.tradeHistory.sorted { $0.id > $1.id }
+        }
+    }
+
+    private func historyGroups(_ records: [TradeRecord]) -> [TradeHistoryGroup] {
+        let grouped = Dictionary(grouping: records) { "\($0.seasonStartYear)-\($0.day)" }
+        return grouped.map { key, values in
+            let first = values[0]
+            let seasonLabel = "\(String(first.seasonStartYear))–\(String(format: "%02d", (first.seasonStartYear + 1) % 100))"
+            let date = LeagueCalendar(startYear: first.seasonStartYear).date(of: first.day)
+            return TradeHistoryGroup(
+                key: key,
+                title: "\(seasonLabel) 赛季 · \(fixtureDate(date))",
+                records: values.sorted { $0.id > $1.id }
+            )
+        }.sorted { $0.records[0].id > $1.records[0].id }
+    }
+
+    private func historyCard(_ record: TradeRecord) -> some View {
+        let teamA = season.team(record.teamA)
+        let teamB = season.team(record.teamB)
+        let isUserTrade = record.teamA == team.id || record.teamB == team.id
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text("\(teamA?.name ?? "球队") ↔ \(teamB?.name ?? "球队")")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Spacer()
+                if isUserTrade {
+                    Text("我的交易")
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(Theme.mint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Theme.active, in: Capsule())
+                } else {
+                    Text(historyKind(record.kind))
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            HStack(alignment: .top, spacing: 7) {
+                snapshotColumn(title: "\(teamA?.name ?? "球队") 收到", assets: record.teamAReceived, holderID: record.teamA)
+                snapshotColumn(title: "\(teamB?.name ?? "球队") 收到", assets: record.teamBReceived, holderID: record.teamB)
+            }
+        }
+        .padding(10)
+        .deskCard(isUserTrade ? Theme.green : Theme.line)
+    }
+
+    private func assetColumn(
+        team: Team,
+        title: String,
+        players: [Player],
+        picks: [TradePick],
+        tint: Color,
+        fill: Color? = nil,
+        onTap: @escaping () -> Void,
+        onPlayerDetail: ((Int) -> Void)? = nil
+    ) -> some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    TeamMark(team: team, warm: team.id != self.team.id, size: 25)
+                        .environmentObject(assets)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(team.name)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text(title)
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "plus")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(tint)
+                }
+                Rectangle().fill(Theme.line).frame(height: 1)
+                if players.isEmpty && picks.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("＋ 添加球员或选秀权")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(tint)
+                        Text("最多 5 名球员、4 个选秀权")
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                } else {
+                    ForEach(players) { player in
+                        compactPlayerRow(player, onLongPress: onPlayerDetail, notes: playerAssetNotes(player))
+                    }
+                    ForEach(picks, id: \.key) { pick in
+                        compactPickRow(pick, holderID: team.id, note: pickAssetNote(pick))
+                    }
+                }
+                Rectangle().fill(Theme.line).frame(height: 1)
+                HStack {
+                    Text("球员 \(players.count) · 选秀权 \(picks.count)")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                    Spacer(minLength: 0)
+                    Text(money(players.reduce(0) { $0 + playerSalary($1) }))
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Theme.ink)
+            .deskCard(fill ?? tint)
         }
         .buttonStyle(.plain)
     }
 
-    private func keepOwnedAssets() {
-        outgoing.formIntersection(Set(ours.map(\.id)))
-        incoming.formIntersection(Set(theirs.map(\.id)))
+    private func compactPlayerRow(
+        _ player: Player,
+        onLongPress: ((Int) -> Void)?,
+        notes: [String] = []
+    ) -> some View {
+        HStack(spacing: 5) {
+            PlayerThumb(playerID: player.id, name: player.name, width: 26, height: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 3) {
+                    Text(player.name)
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text("\(player.rating)")
+                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Theme.mint)
+                }
+                Text("\(player.position.code) · \(player.age) 岁 · \(money(playerSalary(player)))×\(max(1, playerYears(player)))")
+                    .font(.system(size: 7, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if !notes.isEmpty {
+                    HStack(spacing: 3) {
+                        ForEach(Array(notes.prefix(2).enumerated()), id: \.offset) { _, note in
+                            tinyTag(note, color: note.contains("看低") || note.contains("伤病") ? Theme.gold : Theme.mint)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.4) {
+            onLongPress?(player.id)
+        }
     }
 
-    private func toggle(_ id: Int, in values: inout Set<Int>) {
-        if !values.insert(id).inserted { values.remove(id) }
+    private func compactPickRow(_ pick: TradePick, holderID: Int? = nil, note: String? = nil) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "sportscourt")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Theme.gold)
+                .frame(width: 26, height: 25)
+                .background(Theme.warm, in: RoundedRectangle(cornerRadius: 7))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tradePickTitle(pick, season: season))
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · \(tradePickRange(pick, season: season))")
+                    .font(.system(size: 7, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                if let note {
+                    tinyTag(note, color: note.contains("看低") ? Theme.gold : Theme.mint)
+                }
+            }
+            Spacer(minLength: 0)
+        }
     }
+
+    private func playerAssetNotes(_ player: Player) -> [String] {
+        let prefix = "\(player.name)："
+        return evaluation?.assetNotes
+            .filter { $0.hasPrefix(prefix) }
+            .map { String($0.dropFirst(prefix.count)) } ?? []
+    }
+
+    private func pickAssetNote(_ pick: TradePick) -> String? {
+        let prefix = "\(pick.draftYear) 年第 \(pick.round) 轮："
+        return evaluation?.assetNotes.first { $0.hasPrefix(prefix) }
+            .map { String($0.dropFirst(prefix.count)) }
+    }
+
+    private func tinyTag(_ title: String, color: Color) -> some View {
+        Text(title)
+            .font(.system(size: 6, weight: .bold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func snapshotColumn(title: String, assets: [TradeAssetSnapshot], holderID: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+            ForEach(assets.indices, id: \.self) { index in
+                switch assets[index] {
+                case .player(let snapshot):
+                    HStack(spacing: 4) {
+                        PlayerThumb(playerID: snapshot.id, name: snapshot.name, width: 22, height: 25)
+                        Text("\(snapshot.name) · \(snapshot.position.code) · \(snapshot.rating)")
+                            .font(.system(size: 7, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.4) {
+                        openPlayerDetail(snapshot.id)
+                    }
+                case .pick(let pick):
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(tradePickTitle(pick, season: season))
+                            .font(.system(size: 7, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · \(tradePickRange(pick, season: season))")
+                            .font(.system(size: 6, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Theme.background, in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func explanationCard(title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.mint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Text(detail)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .deskCard()
+    }
+
+    private func emptyState(icon: String, title: String, detail: String) -> some View {
+        VStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(Theme.muted)
+            Text(title)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.ink)
+            Text(detail)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, minHeight: 135)
+        .padding(12)
+        .deskCard()
+    }
+
+    private func actionButton(
+        _ title: String,
+        icon: String,
+        primary: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 39)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .background(primary ? Theme.mint : Theme.panel, in: RoundedRectangle(cornerRadius: 11))
+                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(primary ? Theme.accentBorder : Theme.line) }
+                .opacity(season.tradeWindowOpen || !primary ? 1 : 0.55)
+        }
+        .buttonStyle(.plain)
+        .disabled(game.busy)
+    }
+
+    private func partnerPreference(for partnerID: Int) -> String {
+        switch season.tradeStrategy(for: partnerID) {
+        case "争冠": return "更看重 28 岁以上、80 分以上的即战力"
+        case "重建": return "更看重选秀权和 23 岁以下球员，30 岁以上球员价值较低"
+        default: return "按球员本身的价值估价"
+        }
+    }
+
+    private func verdictText(_ evaluation: TradeEvaluation) -> String {
+        switch evaluation.verdict {
+        case .accept: return "对方会接受"
+        case .counter: return "差一点，对方可能还价"
+        case .reject: return "差距较大，对方会拒绝"
+        case .invalid: return evaluation.problem ?? "未通过交易规则"
+        }
+    }
+
+    private var hasOutgoingAssets: Bool {
+        !outgoingIDs.isEmpty || !outgoingPicks.isEmpty
+    }
+
+    private var hasIncomingAssets: Bool {
+        !incomingIDs.isEmpty || !incomingPicks.isEmpty
+    }
+
+    private func rosterLimitPasses(before: Int, after: Int) -> Bool {
+        !(after > SalaryRules.rosterMax && after > before)
+            && !(after < SalaryRules.rosterMin && after < before)
+    }
+
+    private func offerStillValid(_ offer: IncomingTradeOffer) -> Bool {
+        let partnerIDs = Set(season.roster(offer.teamID).map(\.id))
+        let userIDs = Set(season.roster(team.id).map(\.id))
+        let playerAssetsRemain = offer.userIncomingIDs.isSubset(of: partnerIDs)
+            && offer.userOutgoingIDs.isSubset(of: userIDs)
+        let partnerPicks = Set(season.tradablePicks(of: offer.teamID).map(\.key))
+        let userPicks = Set(season.tradablePicks(of: team.id).map(\.key))
+        return playerAssetsRemain
+            && offer.userIncomingPicks.allSatisfy { partnerPicks.contains($0.key) }
+            && offer.userOutgoingPicks.allSatisfy { userPicks.contains($0.key) }
+    }
+
+    private func tradeDate(_ day: Int) -> String {
+        fixtureDate(season.leagueCalendar.date(of: day))
+    }
+
+    private func playerSalary(_ player: Player) -> Int {
+        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.salary }
+        return player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
+    }
+
+    private func playerYears(_ player: Player) -> Int {
+        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.contractYears }
+        return player.pendingContract?.years ?? (player.contractYears - 1)
+    }
+
+    private func money(_ amount: Int) -> String {
+        tradeSalaryMoney(amount)
+    }
+
+    private func signedTradeSalary(_ amount: Int) -> String {
+        let salary = tradeSalaryMoney(abs(amount))
+        return amount >= 0 ? "+\(salary)" : "−\(salary)"
+    }
+
+    private func formatValue(_ value: Double) -> String {
+        String(format: "%.1f", value)
+    }
+
+    private func loadProposal(_ proposal: TradeProposal) {
+        partnerID = proposal.partnerID
+        outgoingIDs = proposal.outgoingIDs
+        outgoingPicks = proposal.outgoingPicks
+        incomingIDs = proposal.incomingIDs
+        incomingPicks = proposal.incomingPicks
+        tab = .desk
+        activeSheet = nil
+    }
+
+    private func requestLeagueOffers() {
+        let summary = assetSummary(playerIDs: outgoingIDs, picks: outgoingPicks)
+        Task {
+            let proposals = await game.seekTradeOffers(outgoingIDs: outgoingIDs, outgoingPicks: outgoingPicks)
+            if !proposals.isEmpty {
+                activeSheet = .proposals(proposals, .seek, summary)
+            }
+        }
+    }
+
+    private func requestPartnerOffers() {
+        guard let partnerID else { return }
+        let summary = assetSummary(playerIDs: incomingIDs, picks: incomingPicks)
+        Task {
+            let proposals = await game.askPartnerForTrade(
+                partnerID: partnerID,
+                outgoingIDs: outgoingIDs,
+                outgoingPicks: outgoingPicks,
+                incomingIDs: incomingIDs,
+                incomingPicks: incomingPicks
+            )
+            if !proposals.isEmpty {
+                activeSheet = .proposals(proposals, .ask, summary)
+            }
+        }
+    }
+
+    private func submitCurrentOffer() {
+        Task {
+            guard let evaluation = await game.submit(offer, force: forceTrade) else { return }
+            if !forceTrade, evaluation.verdict == .counter, let counter = evaluation.counterProposal {
+                activeSheet = .proposals([counter], .counter, "")
+            } else if evaluation.verdict == .accept || forceTrade {
+                clearPackage()
+            }
+        }
+    }
+
+    private func assetSummary(playerIDs: Set<Int>, picks: Set<TradePick>) -> String {
+        let playerNames = playerIDs.sorted().compactMap { id in season.players.first { $0.id == id }?.name }
+        let pickNames = picks.sorted(by: tradePickSort).map { tradePickTitle($0, season: season) }
+        let assets = Array((playerNames + pickNames).prefix(3))
+        guard !assets.isEmpty else { return "待选资产" }
+        return assets.joined(separator: "、") + (playerNames.count + pickNames.count > 3 ? "等" : "")
+    }
+
+    private func choosePartner() {
+        activeSheet = .partners
+    }
+
+    private func clearPackage() {
+        outgoingIDs.removeAll()
+        outgoingPicks.removeAll()
+        incomingIDs.removeAll()
+        incomingPicks.removeAll()
+    }
+
+    private func openPlayerDetail(_ playerID: Int) {
+        longPressedPlayerID = playerID
+        playerDetailRequest = PlayerDetailRequest(playerID: playerID)
+    }
+
+    private func historyKind(_ kind: TradeRecord.Kind) -> String {
+        switch kind {
+        case .user: return "我的交易"
+        case .aiOffer: return "AI 报价"
+        case .ai: return "联盟交易"
+        }
+    }
+
+    private func detailTeam(for playerID: Int) -> Team {
+        guard let player = season.players.first(where: { $0.id == playerID }) else { return team }
+        return season.team(player.teamID) ?? team
+    }
+}
+
+private struct TradeAssetPicker: View {
+    let season: Season
+    let teamID: Int
+    let selectedPlayerIDs: Set<Int>
+    let selectedPicks: Set<TradePick>
+    let title: String
+    let onSave: (Set<Int>, Set<TradePick>) -> Void
+    let onPlayerDetail: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var players: Set<Int>
+    @State private var picks: Set<TradePick>
+
+    init(
+        season: Season,
+        teamID: Int,
+        selectedPlayerIDs: Set<Int>,
+        selectedPicks: Set<TradePick>,
+        title: String,
+        onSave: @escaping (Set<Int>, Set<TradePick>) -> Void,
+        onPlayerDetail: @escaping (Int) -> Void
+    ) {
+        self.season = season
+        self.teamID = teamID
+        self.selectedPlayerIDs = selectedPlayerIDs
+        self.selectedPicks = selectedPicks
+        self.title = title
+        self.onSave = onSave
+        self.onPlayerDetail = onPlayerDetail
+        _players = State(initialValue: selectedPlayerIDs)
+        _picks = State(initialValue: selectedPicks)
+    }
+
+    private var roster: [Player] {
+        season.roster(teamID).filter { player in
+            guard season.day > season.leagueCalendar.tradeDeadlineDay else { return true }
+            let salary = player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
+            let negotiating = season.renewalNegotiations.contains {
+                $0.asset == RenewalAsset(kind: .player, assetID: player.id)
+                    && $0.status == .negotiating
+            }
+            return salary > 0 && !negotiating
+        }.sorted {
+            if $0.rating != $1.rating { return $0.rating > $1.rating }
+            return $0.id < $1.id
+        }
+    }
+
+    private var tradablePicks: [TradePick] { season.tradablePicks(of: teamID) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("每方最多 5 名球员、4 个选秀权；只交换选秀权也可以。")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .listRowBackground(Theme.panel)
+                }
+                Section("球员  \(players.count)/5") {
+                    ForEach(roster) { player in
+                        Button {
+                            toggle(player.id)
+                        } label: {
+                            HStack(spacing: 9) {
+                                PlayerThumb(playerID: player.id, name: player.name, width: 34, height: 40)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(player.name)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(Theme.ink)
+                                    Text("\(player.position.code) · \(player.age) 岁 · \(player.rating) · \(money(playerSalary(player)))×\(max(1, playerYears(player)))")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                Image(systemName: players.contains(player.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(players.contains(player.id) ? Theme.mint : Theme.muted)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Theme.panel)
+                        .onLongPressGesture(minimumDuration: 0.4) {
+                            onPlayerDetail(player.id)
+                        }
+                    }
+                }
+                Section("选秀权  \(picks.count)/4") {
+                    ForEach(tradablePicks, id: \.key) { pick in
+                        Button {
+                            toggle(pick)
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: "sportscourt")
+                                    .foregroundStyle(Theme.gold)
+                                    .frame(width: 30, height: 30)
+                                    .background(Theme.warm, in: RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(tradePickTitle(pick, season: season))
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Theme.ink)
+                                    Text("\(tradePickHolder(pick, season: season, holderID: teamID)) · \(tradePickRange(pick, season: season))")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                Image(systemName: picks.contains(pick) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(picks.contains(pick) ? Theme.mint : Theme.muted)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Theme.panel)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { onSave(players, picks) }
+                        .fontWeight(.bold)
+                }
+            }
+        }
+    }
+
+    private func toggle(_ playerID: Int) {
+        if players.contains(playerID) {
+            players.remove(playerID)
+        } else if players.count < 5 {
+            players.insert(playerID)
+        }
+    }
+
+    private func toggle(_ pick: TradePick) {
+        if picks.contains(pick) {
+            picks.remove(pick)
+        } else if picks.count < 4 {
+            picks.insert(pick)
+        }
+    }
+
+    private func playerSalary(_ player: Player) -> Int {
+        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.salary }
+        return player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
+    }
+
+    private func playerYears(_ player: Player) -> Int {
+        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.contractYears }
+        return player.pendingContract?.years ?? (player.contractYears - 1)
+    }
+
+    private func money(_ amount: Int) -> String {
+        tradeSalaryMoney(amount)
+    }
+}
+
+private struct TradePartnerPicker: View {
+    let season: Season
+    let userTeamID: Int
+    let onSelect: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var assets: AssetLibrary
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(season.teams.filter { $0.id != userTeamID }.sorted { $0.name < $1.name }) { team in
+                    Button {
+                        onSelect(team.id)
+                    } label: {
+                        HStack(spacing: 9) {
+                            TeamMark(team: team, warm: true, size: 31)
+                                .environmentObject(assets)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(team.city) \(team.name)")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Theme.ink)
+                                Text("\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(season.roster(team.id).count) 人 · \(season.tradeStrategy(for: team.id))")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            if let patience = Optional(season.tradePatience(for: team.id)), patience == 0 {
+                                Text("暂停")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(Theme.gold)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Theme.panel)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("选择交易对象")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct TradeHistoryGroup: Identifiable {
+    let key: String
+    let title: String
+    let records: [TradeRecord]
+
+    var id: String { key }
+}
+
+private func tradePickSort(_ lhs: TradePick, _ rhs: TradePick) -> Bool {
+    if lhs.draftYear != rhs.draftYear { return lhs.draftYear < rhs.draftYear }
+    if lhs.round != rhs.round { return lhs.round < rhs.round }
+    return lhs.originalTeamID < rhs.originalTeamID
+}
+
+private func tradePickTitle(_ pick: TradePick, season: Season) -> String {
+    let round = pick.round == 1 ? "首轮" : "次轮"
+    let original = season.team(pick.originalTeamID)?.name ?? "球队"
+    return "\(String(pick.draftYear)) \(round)（\(original)）"
+}
+
+private func tradePickHolder(_ pick: TradePick, season: Season, holderID: Int? = nil) -> String {
+    let currentHolderID = holderID ?? season.teams.first {
+        season.tradablePicks(of: $0.id).contains(pick)
+    }?.id
+    guard let currentHolderID, let holder = season.team(currentHolderID) else { return "持有者未知" }
+    return currentHolderID == pick.originalTeamID ? "\(holder.name)自有" : "\(holder.name)持有"
+}
+
+private func tradePickRange(_ pick: TradePick, season: Season) -> String {
+    let range = season.tradeValueRange(for: pick)
+    return "#\(range.lowerBound)–#\(range.upperBound)"
 }

@@ -68,14 +68,21 @@ struct LotteryDesk: View {
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(Theme.muted)
             ForEach(preview) { seed in
-                if let rowTeam = season.team(seed.teamID) {
+                if let originalTeam = season.team(seed.teamID) {
+                    let pick = TradePick(
+                        draftYear: season.leagueCalendar.startYear + 1,
+                        round: 1,
+                        originalTeamID: seed.teamID
+                    )
+                    let owner = season.team(season.owner(of: pick)) ?? originalTeam
+                    let originalLabel = owner.id == originalTeam.id ? "" : "（原属 \(originalTeam.name)）"
                     HStack(spacing: 6) {
                         Text(String(format: "%02d", seed.seed))
                             .font(.system(size: 11, weight: .heavy, design: .monospaced))
                             .foregroundStyle(Theme.muted)
                             .frame(width: 20, alignment: .leading)
-                        TeamMark(team: rowTeam, size: 22, bare: true)
-                        Text(rowTeam.name)
+                        TeamMark(team: owner, size: 22, bare: true)
+                        Text(owner.name + originalLabel)
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
@@ -96,7 +103,7 @@ struct LotteryDesk: View {
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5)
-                    .background(rowTeam.id == team.id ? Theme.active : Theme.panel,
+                    .background(owner.id == team.id ? Theme.active : Theme.panel,
                                 in: RoundedRectangle(cornerRadius: 13))
                 }
             }
@@ -123,7 +130,15 @@ struct LotteryDesk: View {
         VStack(alignment: .leading, spacing: 12) {
             if let first = result.firstFour.first,
                revealedTeams.contains(first),
-               let firstTeam = season.team(first) {
+               let originalFirstTeam = season.team(first) {
+                let firstPick = TradePick(
+                    draftYear: season.leagueCalendar.startYear + 1,
+                    round: 1,
+                    originalTeamID: first
+                )
+                let firstTeam = season.team(season.owner(of: firstPick)) ?? originalFirstTeam
+                let originalLabel = firstTeam.id == originalFirstTeam.id
+                    ? "" : "（原属 \(originalFirstTeam.name)）"
                 VStack(alignment: .leading, spacing: 9) {
                     Text("状元签")
                         .font(.system(size: 10, weight: .heavy))
@@ -132,7 +147,7 @@ struct LotteryDesk: View {
                     HStack(spacing: 12) {
                         TeamMark(team: firstTeam, size: 48)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(firstTeam.name)
+                            Text(firstTeam.name + originalLabel)
                                 .font(.system(size: 20, weight: .heavy))
                                 .foregroundStyle(Theme.ink)
                             Text(verbatim: "获得 \(season.leagueCalendar.startYear + 1) 选秀状元签")
@@ -152,8 +167,8 @@ struct LotteryDesk: View {
                     .font(.system(size: 12, weight: .heavy))
                     .foregroundStyle(Theme.ink)
                 ForEach(Array(result.firstFour.enumerated()), id: \.offset) { index, teamID in
-                    if revealedTeams.contains(teamID), let rowTeam = season.team(teamID) {
-                        resultRow(team: rowTeam, pick: index + 1, result: result)
+                    if revealedTeams.contains(teamID), season.team(teamID) != nil {
+                        resultRow(originalTeamID: teamID, pick: index + 1, result: result)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -167,8 +182,8 @@ struct LotteryDesk: View {
                         .font(.system(size: 12, weight: .heavy))
                         .foregroundStyle(Theme.ink)
                     ForEach(Array(result.lotteryPicks.dropFirst(4).enumerated()), id: \.offset) { offset, teamID in
-                        if let rowTeam = season.team(teamID) {
-                            resultRow(team: rowTeam, pick: offset + 5, result: result)
+                        if season.team(teamID) != nil {
+                            resultRow(originalTeamID: teamID, pick: offset + 5, result: result)
                         }
                     }
                 }
@@ -188,16 +203,26 @@ struct LotteryDesk: View {
         }
     }
 
-    private func resultRow(team rowTeam: Team, pick: Int, result: LotteryResult) -> some View {
-        let originalSlot = result.seeds.first(where: { $0.teamID == rowTeam.id })?.seed
+    private func resultRow(originalTeamID: Int, pick: Int, result: LotteryResult) -> some View {
+        let originalTeam = season.team(originalTeamID)
+        let pickAsset = TradePick(
+            draftYear: season.leagueCalendar.startYear + 1,
+            round: 1,
+            originalTeamID: originalTeamID
+        )
+        let owner = season.team(season.owner(of: pickAsset)) ?? originalTeam
+        let originalSlot = result.seeds.first(where: { $0.teamID == originalTeamID })?.seed
         let movement = originalSlot.map { $0 - pick } ?? 0
         return HStack(spacing: 9) {
             Text(String(format: "%02d", pick))
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(Theme.muted)
                 .frame(width: 22, alignment: .leading)
-            TeamMark(team: rowTeam, size: 25, bare: true)
-            Text(rowTeam.name)
+            if let owner {
+                TeamMark(team: owner, size: 25, bare: true)
+            }
+            Text((owner?.name ?? "球队") + ((owner?.id ?? originalTeamID) == originalTeamID
+                ? "" : "（原属 \(originalTeam?.name ?? "球队")）"))
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(Theme.ink)
             Spacer()
@@ -209,7 +234,7 @@ struct LotteryDesk: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(rowTeam.id == team.id ? Theme.active : Theme.tab,
+        .background(owner?.id == team.id ? Theme.active : Theme.tab,
                     in: RoundedRectangle(cornerRadius: 12))
     }
 

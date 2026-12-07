@@ -3,7 +3,8 @@ import Foundation
 public struct DraftPick: Codable, Equatable, Identifiable, Sendable {
     public let round: Int
     public let position: Int
-    public let teamID: Int
+    public var teamID: Int
+    public var originalTeamID: Int?
     public var playerID: Int?
     public var passed: Bool
 
