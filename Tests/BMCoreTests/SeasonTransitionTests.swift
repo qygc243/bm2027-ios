@@ -471,7 +471,16 @@ final class SeasonTransitionTests: XCTestCase {
         XCTAssertEqual(SeasonDevelopmentRules.coachSkill(1, teamID: -1, season: season), -2)
         XCTAssertEqual(SeasonDevelopmentRules.coachSkill(2, teamID: -1, season: season), -2)
         XCTAssertEqual(SeasonDevelopmentRules.coachSkill(3, teamID: -1, season: season), 40)
-        XCTAssertEqual(SeasonDevelopmentRules.trainingMultiplier(27, player: season.players[youngIndex], skillIndex: 1, increment: true), 27)
+        XCTAssertEqual(
+            SeasonDevelopmentRules.trainingMultiplier(
+                27,
+                player: season.players[youngIndex],
+                skillIndex: 1,
+                increment: true,
+                season: season
+            ),
+            27
+        )
     }
 
     func testSkillChangesRecalculateRatingOffenseAndDefense() throws {

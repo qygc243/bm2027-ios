@@ -91,6 +91,9 @@ public struct Season: Codable, Sendable {
     public let leagueCalendar: LeagueCalendar
     public internal(set) var foundingYear: Int
     public internal(set) var openingRatings: [Int: Int] = [:]
+    public internal(set) var openingSkills: [Int: PlayerSkills] = [:]
+    public internal(set) var trainingPlans: [Int: TrainingPlan] = [:]
+    var trainingEnabled = true
     public let calendar: [[Fixture]]
     public private(set) var day = 0
     public private(set) var results: [GameResult] = []
@@ -161,6 +164,7 @@ public struct Season: Codable, Sendable {
         foundingYear = startYear
         calendar = try SeasonSchedule.makeCalendar(teams: roster.teams, leagueCalendar: leagueCalendar, seed: seed)
         openingRatings = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.rating) })
+        openingSkills = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.skills) })
         records = Dictionary(uniqueKeysWithValues: ids.map { ($0, TeamRecord(teamID: $0)) })
         salaryIndex = 1.0
         salaryPenalties = [:]
@@ -237,7 +241,13 @@ public struct Season: Codable, Sendable {
         )
         players = nextPlayers + prospects
         coaches = nextCoaches
-        userTeamID = previous.userTeamID
+        let nextUserTeamID = previous.userTeamID
+        userTeamID = nextUserTeamID
+        let nextUserPlayerIDs = Set(nextPlayers.filter {
+            $0.teamID == nextUserTeamID && !$0.retired
+        }.map(\.id))
+        trainingPlans = previous.trainingPlans.filter { nextUserPlayerIDs.contains($0.key) }
+        trainingEnabled = previous.trainingEnabled
         preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
         leagueCalendar = nextLeagueCalendar
         foundingYear = previous.foundingYear
@@ -264,6 +274,7 @@ public struct Season: Codable, Sendable {
         freeAgencyNews = []
         midLevelExceptionUsedTeamIDs = []
         openingRatings = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.rating) })
+        openingSkills = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.skills) })
         seasonEndProcessed = false
         seasonTransitionReport = nil
     }
@@ -416,6 +427,40 @@ public struct Season: Codable, Sendable {
         guard team(id) != nil else { return [] }
         return players.filter { $0.teamID == id && !$0.retired }
     }
+    public func effectiveTrainingPlan(for player: Player) -> TrainingPlan {
+        guard player.teamID > 0, !player.retired else { return .balanced }
+        guard player.teamID == userTeamID else { return .role(TrainingRules.autoRole(for: player)) }
+        return trainingPlans[player.id] ?? .balanced
+    }
+
+    public mutating func setTrainingPlan(playerID: Int, plan: TrainingPlan) throws {
+        guard let player = players.first(where: { $0.id == playerID }) else {
+            throw GameError.playerNotFound
+        }
+        guard player.teamID == userTeamID, !player.retired else {
+            throw GameError.playerNotOnUserTeam
+        }
+        switch plan {
+        case .balanced:
+            trainingPlans.removeValue(forKey: playerID)
+        case .role(_):
+            trainingPlans[playerID] = plan
+        case .custom(let skills):
+            guard (1...3).contains(skills.count),
+                  Set(skills).count == skills.count,
+                  skills.allSatisfy({ (1...8).contains($0) }) else {
+                throw GameError.invalidTrainingPlan
+            }
+            trainingPlans[playerID] = .custom(skills.sorted())
+        }
+    }
+
+    public mutating func assignTrainingByPosition() {
+        for player in roster(userTeamID) {
+            trainingPlans[player.id] = .role(TrainingRules.autoRole(for: player))
+        }
+    }
+
     public func coach(of teamID: Int) -> Coach? {
         guard team(teamID) != nil else { return nil }
         return coaches.first { $0.teamID == teamID && !$0.retired }
@@ -1690,7 +1735,7 @@ public struct Season: Codable, Sendable {
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
-        case foundingYear, openingRatings, seasonEndProcessed, seasonTransitionReport
+        case foundingYear, openingRatings, openingSkills, trainingPlans, seasonEndProcessed, seasonTransitionReport
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
@@ -1717,6 +1762,8 @@ public struct Season: Codable, Sendable {
         summary = try container.decodeIfPresent(SeasonSummary.self, forKey: .summary)
         foundingYear = try container.decodeIfPresent(Int.self, forKey: .foundingYear) ?? leagueCalendar.startYear
         openingRatings = try container.decodeIfPresent([Int: Int].self, forKey: .openingRatings) ?? [:]
+        openingSkills = try container.decodeIfPresent([Int: PlayerSkills].self, forKey: .openingSkills) ?? [:]
+        trainingPlans = try container.decodeIfPresent([Int: TrainingPlan].self, forKey: .trainingPlans) ?? [:]
         seasonEndProcessed = try container.decodeIfPresent(Bool.self, forKey: .seasonEndProcessed) ?? false
         seasonTransitionReport = try container.decodeIfPresent(
             SeasonTransitionReport.self,

@@ -15,9 +15,21 @@ enum SeasonDevelopmentRules {
         _ probability: Int,
         player: Player,
         skillIndex: Int,
-        increment: Bool
+        increment: Bool,
+        season: Season
     ) -> Int {
-        probability
+        guard season.trainingEnabled else { return probability }
+        let plan = season.effectiveTrainingPlan(for: player)
+        let coachDev = coachSkill(1, teamID: player.teamID, season: season)
+        let share = TrainingRules.transferShare(age: player.age, coachDev: coachDev)
+        let multiplier = TrainingRules.multiplier(
+            skillIndex: skillIndex,
+            focus: plan.focusSkills,
+            probabilities: TrainingRules.rawProbabilities(for: player),
+            share: share,
+            increment: increment
+        )
+        return Int((Double(probability) * multiplier).rounded())
     }
 
     static func develop(
@@ -135,7 +147,8 @@ enum SeasonDevelopmentRules {
                 probability,
                 player: player,
                 skillIndex: selectedIndex,
-                increment: increment
+                increment: increment,
+                season: season
             )
             let roll = Season.randomInt(0...150, random: &season.random)
             guard roll < adjustedProbability else { continue }

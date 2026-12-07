@@ -360,7 +360,7 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
 public enum GameError: LocalizedError, Equatable, Sendable {
     case rosterUnavailable, invalidRotation, incompleteLineup, seasonFinished, seasonNotFinished
     case invalidTrade, salaryMismatch, rosterLimit, unsupportedSave, playerNotFound
-    case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable
+    case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable, invalidTrainingPlan
 
     public var errorDescription: String? {
         switch self {
@@ -377,6 +377,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .playerNotOnUserTeam: return "只能处理自己球队的球员。"
         case .rosterMinimum: return "常规赛阵容不能少于 13 人。"
         case .freeAgencyUnavailable: return "当前日期无法进行这项自由市场操作。"
+        case .invalidTrainingPlan: return "自定义训练需要选择 1 至 3 项不同技能。"
         }
     }
 }
