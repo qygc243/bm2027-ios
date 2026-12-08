@@ -1097,7 +1097,7 @@ struct Dashboard: View {
                     .environmentObject(game)
             }
         }
-        .sheet(item: $game.liveReplayResult) { result in
+        .fullScreenCover(item: $game.liveReplayResult) { result in
             if let season = game.season, let team = season.team(season.userTeamID) {
                 let args = ProcessInfo.processInfo.arguments
                 let isDebug = args.contains("-debugLiveReplay")

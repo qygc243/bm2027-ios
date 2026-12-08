@@ -172,8 +172,6 @@ struct LiveReplaySheet: View {
                 .environmentObject(themeStore)
                 .environmentObject(game)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.hidden)
         .accessibilityIdentifier("live-replay-\(themeStore.revision)")
     }
 

@@ -34,7 +34,7 @@ struct ResultDesk: View {
                 }
                 boxScore(box)
                 DeskButton(result.playByPlay.isEmpty ? "分节回顾" : "逐回合文字回放", icon: "play.fill", primary: true) { reviewing = true }
-                    .sheet(isPresented: $reviewing) {
+                    .fullScreenCover(isPresented: $reviewing) {
                         if result.playByPlay.isEmpty {
                             PeriodReview(result: result, home: home, away: away)
                         } else {
