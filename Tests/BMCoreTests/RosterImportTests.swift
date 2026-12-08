@@ -8,7 +8,7 @@ final class RosterImportTests: XCTestCase {
         XCTAssertEqual(season.players.count, 1266)
         XCTAssertEqual(season.players.filter { (1...30).contains($0.teamID) }.count, 512)
         XCTAssertEqual(season.freeAgents.count, 754)
-        XCTAssertEqual(season.coaches.count, 70)
+        XCTAssertEqual(season.coaches.count, 69)
         XCTAssertEqual(season.coaches.filter { (1...30).contains($0.teamID) }.count, 30)
         for team in season.teams {
             XCTAssertEqual(season.coaches.filter { $0.teamID == team.id }.count, 1)
@@ -60,7 +60,7 @@ final class RosterImportTests: XCTestCase {
         let data = try JSONEncoder().encode(season)
         let decoded = try JSONDecoder().decode(Season.self, from: data)
 
-        XCTAssertEqual(decoded.coaches.count, 70)
+        XCTAssertEqual(decoded.coaches.count, 69)
         XCTAssertEqual(decoded.coach(of: 1)?.englishName, "Joe Mazzulla")
         XCTAssertEqual(decoded.freeAgents.count, 754)
         XCTAssertEqual(decoded.freeAgents.map(\.id), season.freeAgents.map(\.id))

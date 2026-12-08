@@ -256,8 +256,24 @@ public extension Coach {
 }
 
 public extension Season {
+    private var visibleCoaches: [Coach] {
+        let nonRetired = coaches.filter { !$0.retired }
+        let activeKeys = Set(
+            nonRetired
+                .filter { $0.teamID > 0 }
+                .map { "\($0.name)|\($0.englishName.lowercased())" }
+        )
+        var seenFreeKeys = Set<String>()
+        return nonRetired.filter { coach in
+            guard coach.teamID == 0 else { return true }
+            let key = "\(coach.name)|\(coach.englishName.lowercased())"
+            if activeKeys.contains(key) { return false }
+            return seenFreeKeys.insert(key).inserted
+        }
+    }
+
     func coachDirectorySummary() -> CoachDirectorySummary {
-        let active = coaches.filter { !$0.retired }
+        let active = visibleCoaches
         let freeAgents = active.filter { $0.teamID == 0 }.count
         return CoachDirectorySummary(
             totalCount: active.count,
@@ -294,8 +310,7 @@ public extension Season {
             ringsByCoachID[champCoach.id, default: 0] += 1
         }
 
-        var entries: [CoachDirectoryEntry] = coaches.compactMap { coach in
-            guard !coach.retired else { return nil }
+        var entries: [CoachDirectoryEntry] = visibleCoaches.compactMap { coach in
             let isFA = coach.teamID == 0
             let isUser = coach.teamID == userTeamID
             let isExpiring = !isFA && coach.contractYears <= 1
