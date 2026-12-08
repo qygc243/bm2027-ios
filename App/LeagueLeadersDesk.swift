@@ -40,29 +40,50 @@ struct LeagueLeadersDesk: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            toolbar
-            metricTabBar
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 10) {
-                    if mode == .players {
-                        playerBoardContent
-                    } else {
-                        teamBoardContent
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 10) {
+                toolbar
+                metricTabBar
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 10) {
+                        if mode == .players {
+                            playerBoardContent
+                        } else {
+                            teamBoardContent
+                        }
                     }
+                    .padding(.bottom, 16)
                 }
-                .padding(.bottom, 16)
+            }
+
+            if showFilterPopover {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+                            showFilterPopover = false
+                        }
+                    }
+
+                filterDropdown
+                    .padding(.top, 42)
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity
+                                .combined(with: .scale(scale: 0.94, anchor: .topTrailing))
+                                .combined(with: .offset(y: -6)),
+                            removal: .opacity
+                                .combined(with: .scale(scale: 0.96, anchor: .topTrailing))
+                                .combined(with: .offset(y: -4))
+                        )
+                    )
+                    .zIndex(20)
             }
         }
         .sheet(item: $detailPlayer) { player in
             PlayerDetailSheet(playerID: player.id, season: season, team: team)
                 .environmentObject(assets)
                 .environmentObject(themeStore)
-        }
-        .sheet(isPresented: $showFilterPopover) {
-            filterSheet
-                .presentationDetents([.height(mode == .players ? 290 : 160)])
-                .presentationDragIndicator(.visible)
         }
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
@@ -110,7 +131,9 @@ struct LeagueLeadersDesk: View {
             Spacer()
 
             Button {
-                showFilterPopover = true
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    showFilterPopover.toggle()
+                }
             } label: {
                 HStack(spacing: 5) {
                     if hasNonDefaultFilter {
@@ -124,11 +147,12 @@ struct LeagueLeadersDesk: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Theme.muted)
+                        .rotationEffect(.degrees(showFilterPopover ? 180 : 0))
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(showFilterPopover ? Theme.mint.opacity(0.6) : Theme.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
         }
@@ -464,58 +488,49 @@ struct LeagueLeadersDesk: View {
         .background(isMyTeam ? Theme.active.opacity(0.65) : Color.clear)
     }
 
-    // MARK: - Filter Sheet
+    // MARK: - Floating Top-Right Filter Dropdown
 
-    private var filterSheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("榜单筛选")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                if hasNonDefaultFilter {
-                    Button("重置") {
-                        postseason = false
-                        perGame = true
-                        selectedPosition = nil
+    private var filterDropdown: some View {
+        let posColumns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 3)
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("赛事阶段")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    if hasNonDefaultFilter {
+                        Button("重置") {
+                            postseason = false
+                            perGame = true
+                            selectedPosition = nil
+                        }
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.mint)
                     }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.mint)
                 }
-                Button("完成") {
-                    showFilterPopover = false
-                }
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Theme.mint)
-                .padding(.leading, 8)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("赛事阶段")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Theme.muted)
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     filterOptionButton("常规赛", selected: !postseason) { postseason = false }
                     filterOptionButton("季后赛", selected: postseason) { postseason = true }
                 }
             }
 
             if mode == .players {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("统计方式")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Theme.muted)
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         filterOptionButton("场均", selected: perGame) { perGame = true }
                         filterOptionButton("总计", selected: !perGame) { perGame = false }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("位置筛选")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Theme.muted)
-                    HStack(spacing: 6) {
+                    LazyVGrid(columns: posColumns, spacing: 5) {
                         filterOptionButton("全部", selected: selectedPosition == nil) { selectedPosition = nil }
                         ForEach(Position.allCases, id: \.self) { pos in
                             filterOptionButton(pos.code, selected: selectedPosition == pos) { selectedPosition = pos }
@@ -523,27 +538,27 @@ struct LeagueLeadersDesk: View {
                     }
                 }
             }
-
-            Spacer(minLength: 0)
         }
-        .padding(18)
-        .background(Theme.background.ignoresSafeArea())
+        .padding(12)
+        .frame(width: 224)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Theme.line, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 8)
     }
 
     private func filterOptionButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(selected ? .white : Theme.ink)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                .padding(.vertical, 6)
                 .background(
-                    selected ? Theme.mint : Theme.panel,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(selected ? Theme.mint : Theme.line, lineWidth: 1)
+                    selected ? Theme.mint : Theme.background,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
         }
         .buttonStyle(.plain)
