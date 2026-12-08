@@ -1,42 +1,55 @@
 import BMCore
 import SwiftUI
 
-private struct MoreItem: Identifiable {
+struct MoreItem: Identifiable {
     let title: String
     let icon: String
-    let milestone: String
+    let badge: String?
+
+    init(title: String, icon: String, badge: String? = nil) {
+        self.title = title
+        self.icon = icon
+        self.badge = badge
+    }
 
     var id: String { title }
 }
 
-@MainActor
 struct MoreDesk: View {
-    @EnvironmentObject private var themeStore: ThemeStore
-
-    let team: Team
-    let teams: [Team]
     let season: Season
     let archives: [SeasonArchive]
-    @ObservedObject var game: GameController
+    let team: Team
+    let teams: [Team]
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var game: GameController
 
-    private let seasonItems = [
-        MoreItem(title: "伤病中心", icon: "cross.case.fill", milestone: "M2"),
-        MoreItem(title: "赛季总结", icon: "star.fill", milestone: "M3"),
-        MoreItem(title: "退役与成长", icon: "arrow.up.forward.circle.fill", milestone: "M3.6"),
-        MoreItem(title: "成长履历", icon: "arrow.up.right", milestone: "M4"),
-        MoreItem(title: "我的关注", icon: "clock", milestone: "M5")
-    ]
+    private var seasonItems: [MoreItem] {
+        let watchCount = season.watchlist.count
+        return [
+            MoreItem(title: "伤病中心", icon: "cross.case.fill"),
+            MoreItem(title: "赛季总结", icon: "trophy.fill"),
+            MoreItem(title: "退役与成长", icon: "sparkles"),
+            MoreItem(title: "成长履历", icon: "arrow.up.right"),
+            MoreItem(title: "我的关注", icon: "star.fill", badge: watchCount > 0 ? "\(watchCount) 人" : nil),
+            MoreItem(title: "选秀前瞻", icon: "list.star"),
+            MoreItem(title: "球员对比", icon: "arrow.left.arrow.right")
+        ]
+    }
+
     private let offseasonItems = [
-        MoreItem(title: "续约", icon: "pencil", milestone: "M3"),
-        MoreItem(title: "选秀大会", icon: "diamond.fill", milestone: "M3"),
-        MoreItem(title: "自由市场", icon: "dollarsign", milestone: "M3")
+        MoreItem(title: "续约", icon: "pencil"),
+        MoreItem(title: "选秀大会", icon: "diamond.fill"),
+        MoreItem(title: "自由市场", icon: "dollarsign")
     ]
+
     private let archiveItems = [
-        MoreItem(title: "名人堂 · 历史", icon: "crown.fill", milestone: "M6"),
-        MoreItem(title: "联盟编辑", icon: "slider.horizontal.3", milestone: "M6"),
-        MoreItem(title: "素材包导入", icon: "square.stack.3d.up.fill", milestone: "M2"),
-        MoreItem(title: "外观", icon: "paintpalette.fill", milestone: "M2"),
-        MoreItem(title: "设置：伤病 / 体能开关、存档", icon: "flag.fill", milestone: "M2")
+        MoreItem(title: "名人堂 · 历史", icon: "crown.fill"),
+        MoreItem(title: "联盟编辑", icon: "slider.horizontal.3"),
+        MoreItem(title: "存档管理与导入导出", icon: "externaldrive.fill"),
+        MoreItem(title: "素材包导入", icon: "square.stack.3d.up.fill"),
+        MoreItem(title: "外观与主题", icon: "paintpalette.fill"),
+        MoreItem(title: "游戏设置", icon: "gearshape.fill"),
+        MoreItem(title: "返回启动首页", icon: "house.fill")
     ]
 
     var body: some View {
@@ -53,6 +66,16 @@ struct MoreDesk: View {
             group("联盟与存档", items: archiveItems)
         }
         .accessibilityIdentifier("more-\(themeStore.revision)")
+        .navigationDestination(isPresented: $game.openWatchlist) {
+            WatchlistDesk(season: season, team: team, game: game)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+        }
+        .navigationDestination(isPresented: $game.openDraftPreview) {
+            DraftPreviewDesk(season: season, team: team, game: game)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+        }
     }
 
     private func group(_ title: String, items: [MoreItem]) -> some View {
@@ -86,7 +109,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
-        } else if item.title == "外观" {
+        } else if item.title == "外观与主题" {
             NavigationLink {
                 AppearanceDesk(team: team, teams: teams)
                     .navigationBarTitleDisplayMode(.inline)
@@ -120,6 +143,87 @@ struct MoreDesk: View {
                     .environmentObject(game)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "成长履历" {
+            NavigationLink {
+                GrowthHistoryDesk(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "我的关注" {
+            NavigationLink {
+                WatchlistDesk(season: season, team: team, game: game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "选秀前瞻" {
+            NavigationLink {
+                DraftPreviewDesk(season: season, team: team, game: game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "球员对比" {
+            NavigationLink {
+                PlayerCompareDesk(season: season, team: team, archives: archives, initialLeftID: nil)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "名人堂 · 历史" {
+            NavigationLink {
+                HallOfFameHistoryDesk(season: season, archives: archives, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "联盟编辑" {
+            NavigationLink {
+                LeagueEditorDesk(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "存档管理与导入导出" {
+            NavigationLink {
+                SaveManagerDesk(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "游戏设置" {
+            NavigationLink {
+                SettingsDesk(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "返回启动首页" {
+            Button {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    game.showLaunchHome = true
+                }
             } label: {
                 rowContent(item)
             }
@@ -164,27 +268,31 @@ struct MoreDesk: View {
     }
 
     private func rowContent(_ item: MoreItem) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Image(systemName: item.icon)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.mint)
                 .frame(width: 28, height: 28)
                 .background(Theme.tab, in: RoundedRectangle(cornerRadius: 8))
             Text(item.title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Text(item.milestone)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(item.milestone == "M2" ? Theme.mint : Theme.muted)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(item.milestone == "M2" ? Theme.active : Theme.tab,
-                            in: RoundedRectangle(cornerRadius: 6))
-            Spacer(minLength: 0)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
+            if let badge = item.badge {
+                Text(badge)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.mint)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.active, in: Capsule())
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Theme.muted.opacity(0.55))
         }
-        .frame(minHeight: 43)
+        .frame(minHeight: 45)
         .contentShape(Rectangle())
     }
 }

@@ -1340,7 +1340,9 @@ private extension Season {
             validation: validation,
             valuation: valuation
         )
-        let required = giveValue * (1 + 0.03 * Double(5 - (patience ?? tradePatience(for: teamID))))
+        let required = giveValue
+            * (1 + 0.03 * Double(5 - (patience ?? tradePatience(for: teamID))))
+            * difficulty.tradeThresholdMultiplier
         return required == 0 ? 0 : receiveValue / required
     }
 

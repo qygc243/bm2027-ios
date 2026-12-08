@@ -20,11 +20,20 @@ public enum Position: Int, Codable, CaseIterable, Equatable, Hashable, Sendable 
 
 public struct Team: Codable, Identifiable, Sendable {
     public let id: Int
-    public let code: String
-    public let city: String
-    public let name: String
-    public let conference: Conference
+    public internal(set) var code: String
+    public internal(set) var city: String
+    public internal(set) var name: String
+    public internal(set) var conference: Conference
     public let division: Int
+
+    public init(id: Int, code: String, city: String, name: String, conference: Conference, division: Int) {
+        self.id = id
+        self.code = code
+        self.city = city
+        self.name = name
+        self.conference = conference
+        self.division = division
+    }
 }
 
 public struct PlayerHonors: Codable, Sendable {
@@ -90,13 +99,14 @@ public struct Player: Codable, Identifiable, Sendable {
     public internal(set) var hallOfFameYear: Int?
     public internal(set) var hallOfFameScore: Int?
     public internal(set) var experience = 0
+    public internal(set) var imageID: Int? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, teamID, name, englishName, position, secondaryPosition, rating, age, salary, contractYears
         case passing, rebounding, perimeter, interior, outsideTendency, potential, midRange = "freeThrow", physique
         case block, steal, insideTendency, midRangeTendency = "freeThrowTendency", offense, defense, yearsLeague, draft
         case height, weight, nationality, injuryState, energy, honors, loyalty, pendingContract
-        case retired, retiredYear, hallOfFameYear, hallOfFameScore, experience
+        case retired, retiredYear, hallOfFameYear, hallOfFameScore, experience, imageID
     }
 
     public static func defaultLoyalty(id: Int) -> Int { 2 + id % 3 }
@@ -144,6 +154,7 @@ extension Player {
         hallOfFameYear = try container.decodeIfPresent(Int.self, forKey: .hallOfFameYear)
         hallOfFameScore = try container.decodeIfPresent(Int.self, forKey: .hallOfFameScore)
         experience = try container.decodeIfPresent(Int.self, forKey: .experience) ?? 0
+        imageID = try container.decodeIfPresent(Int.self, forKey: .imageID)
     }
 }
 
@@ -346,6 +357,7 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
     public let fixture: Fixture
     public let home: BoxScore
     public let away: BoxScore
+    public let playByPlay: [PlayByPlayEvent]
     public var id: Int { fixture.id }
     public var winnerID: Int { home.points > away.points ? home.teamID : away.teamID }
     public var playerOfGame: PlayerLine? {
@@ -355,6 +367,25 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
             4 * rhs.points + 3 * rhs.rebounds + 4 * rhs.assists
         }
     }
+
+    public init(fixture: Fixture, home: BoxScore, away: BoxScore, playByPlay: [PlayByPlayEvent] = []) {
+        self.fixture = fixture
+        self.home = home
+        self.away = away
+        self.playByPlay = playByPlay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fixture, home, away, playByPlay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fixture = try container.decode(Fixture.self, forKey: .fixture)
+        home = try container.decode(BoxScore.self, forKey: .home)
+        away = try container.decode(BoxScore.self, forKey: .away)
+        playByPlay = try container.decodeIfPresent([PlayByPlayEvent].self, forKey: .playByPlay) ?? []
+    }
 }
 
 public enum GameError: LocalizedError, Equatable, Sendable {
@@ -362,6 +393,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
     case invalidTrade, salaryMismatch, rosterLimit, unsupportedSave, playerNotFound
     case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable, invalidTrainingPlan
     case tradeWindowClosed, tradePartnerUnavailable, tradeAssetLimit
+    case duplicatePlayerName(String)
 
     public var errorDescription: String? {
         switch self {
@@ -382,6 +414,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .tradeWindowClosed: return "现在不在交易窗口内。"
         case .tradePartnerUnavailable: return "对方暂停谈判，耐心恢复后再来。"
         case .tradeAssetLimit: return "每方最多 5 名球员、4 个选秀权。"
+        case .duplicatePlayerName(let name): return "「\(name)」已在当前存档中，不能重复添加。"
         }
     }
 }

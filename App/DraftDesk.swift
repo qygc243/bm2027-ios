@@ -316,7 +316,7 @@ struct DraftDesk: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
-                        Text("潜 \(player.potential)")
+                        Text("潜 \(PotentialGrade.label(for: player.potential))")
                             .font(.system(size: 8, weight: .heavy))
                             .foregroundStyle(Theme.gold)
                             .padding(.horizontal, 5)
@@ -486,7 +486,7 @@ private struct DraftConfirmSheet: View {
                 Text(player.name)
                     .font(.system(size: 19, weight: .heavy))
                     .foregroundStyle(Theme.ink)
-                Text("\(player.position.code) · \(player.age) 岁 · \(player.nationality) · 潜力 \(player.potential)")
+                Text("\(player.position.code) · \(player.age) 岁 · \(player.nationality) · 潜力 \(PotentialGrade.label(for: player.potential))")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Theme.muted)
             }
@@ -628,7 +628,7 @@ private struct SecondRoundSigningSheet: View {
                             .font(.system(size: 22, weight: .heavy, design: .rounded))
                             .foregroundStyle(Theme.mint)
                     }
-                    Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(player.potential) · \(player.nationality)")
+                    Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(PotentialGrade.label(for: player.potential)) · \(player.nationality)")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.muted)
                 }

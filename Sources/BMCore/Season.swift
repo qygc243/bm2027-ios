@@ -85,16 +85,18 @@ public struct SeasonMilestone: Identifiable, Equatable, Sendable {
 }
 
 public struct Season: Codable, Sendable {
-    public let teams: [Team]
+    public internal(set) var teams: [Team]
     public internal(set) var players: [Player]
     public internal(set) var coaches: [Coach]
-    public let userTeamID: Int
+    public internal(set) var userTeamID: Int
+    public internal(set) var difficulty: LeagueDifficulty = .standard
     public let leagueCalendar: LeagueCalendar
     public internal(set) var foundingYear: Int
     public internal(set) var openingRatings: [Int: Int] = [:]
     public internal(set) var openingSkills: [Int: PlayerSkills] = [:]
     public internal(set) var trainingPlans: [Int: TrainingPlan] = [:]
     public internal(set) var teamCoachPlan: TeamCoachPlan? = nil
+    public internal(set) var watchlist: [Int] = []
     public internal(set) var pickOwners: [String: Int] = [:]
     public internal(set) var tradeOffers: [IncomingTradeOffer] = []
     public internal(set) var tradeHistory: [TradeRecord] = []
@@ -139,6 +141,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var midLevelExceptionUsedTeamIDs: Set<Int> = []
     public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
+    public internal(set) var customProspectIDs: Set<Int> = []
     public internal(set) var draftNews: [String] = []
     public internal(set) var lotteryResult: LotteryResult? = nil
     var rotations: [Int: [RotationSlot]]
@@ -263,6 +266,8 @@ public struct Season: Codable, Sendable {
             let nextUserRoster = nextPlayers.filter { $0.teamID == nextUserTeamID && !$0.retired }
             teamCoachPlan = prevPlan.sanitized(roster: nextUserRoster)
         }
+        let activeNextPlayerIDs = Set(nextPlayers.filter { !$0.retired }.map(\.id))
+        watchlist = previous.watchlist.filter { activeNextPlayerIDs.contains($0) }
         pickOwners = previous.pickOwners.filter {
             let draftYear = Int($0.key.split(separator: "-").first ?? "") ?? 0
             return draftYear > previous.leagueCalendar.startYear + 1
@@ -289,6 +294,7 @@ public struct Season: Codable, Sendable {
         })
         injuriesEnabled = previous.injuriesEnabled
         staminaEnabled = previous.staminaEnabled
+        difficulty = previous.difficulty
         injuryLog = []
         salaryIndex = nextSalaryIndex
         salaryPenalties = previous.nextSeasonSalaryPenalties
@@ -1470,12 +1476,14 @@ public struct Season: Codable, Sendable {
                     indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
                 }
                 let userPlan = effectiveCoachPlan()
+                let recordPBP = fixture.includes(userTeamID) || simulatedDay > lastDay
                 let result = MatchEngine.play(
                     fixture,
                     home: home,
                     away: away,
                     homeCoachPlan: fixture.homeID == userTeamID ? userPlan : nil,
                     awayCoachPlan: fixture.awayID == userTeamID ? userPlan : nil,
+                    recordPlayByPlay: recordPBP,
                     random: &random
                 )
                 dayResults.append(result)
@@ -1696,7 +1704,10 @@ public struct Season: Codable, Sendable {
                     }
                 } else if minutes > 0 && healthyCounts[teamID, default: 0] > 12 {
                     let injuryCheckMaximum = max(0, 99 - minutes)
-                    let injuryCheck = Self.randomInt(0...injuryCheckMaximum, random: &random) < 5
+                    let baseInjuryTrigger = Self.randomInt(0...injuryCheckMaximum, random: &random) < 5
+                    let injuryCheck = baseInjuryTrigger && (
+                        difficulty != .casual || Self.randomInt(0...99, random: &random) >= 25
+                    )
                     if injuryCheck {
                         let fatigueCheck = Self.randomInt(0...99, random: &random)
                         let threshold = (players[index].energy + players[index].physique) / 2
@@ -1769,17 +1780,17 @@ public struct Season: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
+        case teams, players, coaches, userTeamID, difficulty, leagueCalendar, calendar, day, results, records
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
-        case foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, seasonEndProcessed, seasonTransitionReport
+        case foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, watchlist, seasonEndProcessed, seasonTransitionReport
         case pickOwners, tradeOffers, tradeHistory, tradePatience, tradePatienceRestoredDay, recentlyTradedDay
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
         case releasedPlayerIDs
-        case draftState, draftNews, lotteryResult
+        case draftState, draftNews, lotteryResult, customProspectIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -1788,6 +1799,7 @@ public struct Season: Codable, Sendable {
         players = try container.decode([Player].self, forKey: .players)
         coaches = try container.decode([Coach].self, forKey: .coaches)
         userTeamID = try container.decode(Int.self, forKey: .userTeamID)
+        difficulty = try container.decodeIfPresent(LeagueDifficulty.self, forKey: .difficulty) ?? .standard
         leagueCalendar = try container.decode(LeagueCalendar.self, forKey: .leagueCalendar)
         calendar = try container.decode([[Fixture]].self, forKey: .calendar)
         day = try container.decode(Int.self, forKey: .day)
@@ -1804,6 +1816,7 @@ public struct Season: Codable, Sendable {
         openingSkills = try container.decodeIfPresent([Int: PlayerSkills].self, forKey: .openingSkills) ?? [:]
         trainingPlans = try container.decodeIfPresent([Int: TrainingPlan].self, forKey: .trainingPlans) ?? [:]
         teamCoachPlan = try container.decodeIfPresent(TeamCoachPlan.self, forKey: .teamCoachPlan)
+        watchlist = try container.decodeIfPresent([Int].self, forKey: .watchlist) ?? []
         pickOwners = try container.decodeIfPresent([String: Int].self, forKey: .pickOwners) ?? [:]
         tradeOffers = try container.decodeIfPresent([IncomingTradeOffer].self, forKey: .tradeOffers) ?? []
         tradeHistory = Array((try container.decodeIfPresent([TradeRecord].self, forKey: .tradeHistory) ?? []).suffix(300))
@@ -1844,6 +1857,7 @@ public struct Season: Codable, Sendable {
         ) ?? []
         releasedPlayerIDs = try container.decodeIfPresent([Int].self, forKey: .releasedPlayerIDs) ?? []
         draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
+        customProspectIDs = try container.decodeIfPresent(Set<Int>.self, forKey: .customProspectIDs) ?? []
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         lotteryResult = try container.decodeIfPresent(LotteryResult.self, forKey: .lotteryResult)
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)

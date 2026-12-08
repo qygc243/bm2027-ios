@@ -161,7 +161,20 @@ struct OpponentSheet: View {
                     headToHeadSection
                     scorersSection
                     injuriesSection
-                    DeskButton("调整阵容", icon: "person.3.fill", primary: true) {
+                    if let fixture = currentFixture, fixture.day >= season.day {
+                        HStack(spacing: 8) {
+                            DeskButton("直接模拟", icon: "bolt.fill", primary: false) {
+                                dismiss()
+                                Task { await game.simulate(through: fixture.day) }
+                            }
+                            DeskButton("文字直播观赛", icon: "play.fill", primary: true) {
+                                dismiss()
+                                Task { await game.watchLive(through: fixture.day) }
+                            }
+                        }
+                        .padding(.top, 1)
+                    }
+                    DeskButton("调整阵容", icon: "person.3.fill", primary: currentFixture == nil) {
                         game.desk = .team
                         game.teamSection = .lineup
                         dismiss()

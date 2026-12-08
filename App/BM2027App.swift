@@ -104,15 +104,27 @@ struct SecondRoundGateState: Identifiable, Equatable {
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
     @Published private(set) var archives: [SeasonArchive] = []
+    #if DEBUG
+    func setDebugArchives(_ items: [SeasonArchive]) { archives = items }
+    #endif
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var progress: AdvanceProgress?
     @Published var message: String?
     @Published var incompleteLineupAlert = false
     @Published var desk: Desk = .home
+    @Published var showLaunchHome: Bool = !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-debug") && $0 != "-debugLaunchHome" })
+    @Published var customLibrary: [LibraryPlayer] = []
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
+    @Published var openLeagueLeaders = false
+    @Published var openLeaguePlayers = false
+    @Published var openLeagueCoaches = false
+    @Published var openWatchlist = false
+    @Published var openDraftPreview = false
+    @Published var pendingTradePartnerID: Int?
+    @Published var pendingTradeTargetPlayerID: Int?
     @Published var showRenewals = false
     @Published var renewalGate: RenewalGateState?
     @Published var showFreeAgency = false
@@ -124,6 +136,7 @@ final class GameController: ObservableObject {
     @Published var secondRoundGate: SecondRoundGateState?
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
+    @Published var liveReplayResult: GameResult?
     @Published var summary: AdvanceSummary?
     private var pendingRotation: [RotationSlot]?
     private var gatedAdvance: (targetDay: Int, label: String)?
@@ -139,6 +152,7 @@ final class GameController: ObservableObject {
             let league = try await store.loadLeague()
             season = league.season
             archives = league.history
+            customLibrary = await store.loadCustomLibrary()
             if league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented {
                 showFreeAgencyReport = true
             }
@@ -498,6 +512,18 @@ final class GameController: ObservableObject {
         }
     }
 
+    func watchLive(through day: Int) async {
+        await perform("正在准备文字直播…") {
+            let simulation = try await store.simulate(through: day)
+            season = simulation.season
+            if let res = simulation.result, !res.playByPlay.isEmpty {
+                liveReplayResult = res
+            } else {
+                selectedResult = simulation.result
+            }
+        }
+    }
+
     func advance(through targetDay: Int, label: String) async {
         guard !busy, let startingSeason = season,
               startingSeason.day <= startingSeason.yearLastDay,
@@ -725,6 +751,25 @@ final class GameController: ObservableObject {
         }
     }
 
+    func toggleWatchlist(_ playerID: Int) async {
+        do {
+            season = try await store.toggleWatchlist(playerID)
+        } catch {
+            handle(error)
+        }
+    }
+
+    func openPlayerDirectory() {
+        desk = .league
+        openLeaguePlayers = true
+    }
+
+    func initiateTrade(partnerTeamID: Int, targetPlayerID: Int) {
+        pendingTradePartnerID = partnerTeamID
+        pendingTradeTargetPlayerID = targetPlayerID
+        desk = .trade
+    }
+
     func editPlayer(_ id: Int, _ edit: PlayerEdit) async -> Bool {
         guard !busy else { return false }
         status = "正在保存球员…"
@@ -815,6 +860,226 @@ final class GameController: ObservableObject {
         }
     }
 
+    func startNewLeague(options: NewLeagueOptions) {
+        Task {
+            await perform("正在开启新存档…") {
+                let league = try await store.startNewLeague(options: options)
+                season = league.season
+                archives = league.history
+                selectedResult = nil
+                liveReplayResult = nil
+                desk = .home
+                showLaunchHome = false
+            }
+        }
+    }
+
+    func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) {
+        Task {
+            do {
+                season = try await store.updateLeagueRules(difficulty: difficulty, salaryCap: salaryCap)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func updateTeam(_ draft: TeamEditDraft) {
+        Task {
+            do {
+                season = try await store.updateTeam(draft)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func resetTeamToDefault(_ teamID: Int) {
+        Task {
+            do {
+                season = try await store.resetTeamToDefault(teamID)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func switchUserTeam(to teamID: Int) {
+        Task {
+            await perform("正在切换执教球队…") {
+                season = try await store.switchUserTeam(to: teamID)
+            }
+        }
+    }
+
+    func setInjuriesEnabled(_ enabled: Bool) {
+        Task {
+            do {
+                season = try await store.setInjuriesEnabled(enabled)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func setStaminaEnabled(_ enabled: Bool) {
+        Task {
+            do {
+                season = try await store.setStaminaEnabled(enabled)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    // MARK: - Permanent Player Library & God Mode Roster / Draft Actions
+
+    func saveCustomLibraryPlayer(_ player: LibraryPlayer) {
+        Task {
+            do {
+                customLibrary = try await store.saveCustomLibraryPlayer(player)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func deleteCustomLibraryPlayer(_ id: UUID) {
+        Task {
+            do {
+                customLibrary = try await store.deleteCustomLibraryPlayer(id)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) {
+        Task {
+            do {
+                season = try await store.addLibraryPlayer(item, to: destination)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) {
+        Task {
+            do {
+                let (updated, _) = try await store.addLibraryPlayersToDraft(items)
+                season = updated
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) {
+        Task {
+            do {
+                season = try await store.godMovePlayer(playerID, toTeamID: targetTeamID)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func removeDraftProspect(_ playerID: Int) {
+        Task {
+            do {
+                season = try await store.removeDraftProspect(playerID)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) {
+        Task {
+            do {
+                let (updated, _) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
+                season = updated
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func regenerateDraftClassKeepingCustom() {
+        Task {
+            do {
+                let (updated, _) = try await store.regenerateDraftClassKeepingCustom()
+                season = updated
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func fetchSavePreview() async -> SavePreview? {
+        try? await store.currentSavePreview()
+    }
+
+    func fetchSaveSnapshots() async -> [SaveSnapshot] {
+        (try? await store.listSnapshots()) ?? []
+    }
+
+    func exportSavePayload() async -> (Data, String)? {
+        do {
+            let data = try await store.exportSaveData()
+            let preview = try await store.inspectSaveData(data)
+            return (data, preview.defaultFileName)
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func inspectSaveData(_ data: Data) async throws -> SavePreview {
+        try await store.inspectSaveData(data)
+    }
+
+    func importSaveData(_ data: Data, backupTitle: String?) async -> String? {
+        do {
+            let league = try await store.importSaveData(data, backupTitle: backupTitle)
+            season = league.season
+            archives = league.history
+            selectedResult = nil
+            liveReplayResult = nil
+            return league.season.team(league.season.userTeamID)?.code
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func createSaveSnapshot(title: String) async {
+        do {
+            _ = try await store.createSnapshot(title: title)
+        } catch {
+            handle(error)
+        }
+    }
+
+    func loadSaveSnapshot(id: String) async -> String? {
+        do {
+            let league = try await store.loadSnapshot(id: id)
+            season = league.season
+            archives = league.history
+            selectedResult = nil
+            liveReplayResult = nil
+            return league.season.team(league.season.userTeamID)?.code
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func deleteSaveSnapshot(id: String) async {
+        try? await store.deleteSnapshot(id: id)
+    }
+
     private func perform(_ status: String, _ action: () async throws -> Void) async {
         guard !busy else { return }
         self.status = status
@@ -848,6 +1113,12 @@ struct Dashboard: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var debugPlayerDetail: PlayerDetailRequest?
     @State private var debugPlayerEditor: PlayerEditorRequest?
+    @State private var debugComparePresented = false
+    @State private var debugLeagueEditorPresented = false
+    @State private var debugSaveManagerPresented = false
+    @State private var debugGrowthPresented = false
+    @State private var debugHoFPresented = false
+    @State private var debugSettingsPresented = false
     @State private var inspectedDebugPlayerArguments = false
     @State private var tabPageScrollOffset: CGFloat = 0
     @State private var tabPageScrollOrigin: CGFloat?
@@ -860,17 +1131,28 @@ struct Dashboard: View {
             ZStack {
                 Theme.background.ignoresSafeArea()
                 if let season = game.season, let team = season.team(season.userTeamID) {
-                    dashboardPresentedContent(season: season, team: team)
-                    .onAppear { presentDebugPlayerIfRequested(in: season) }
-                    .overlay {
-                        if let progress = game.progress {
-                            AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                    if game.showLaunchHome {
+                        LaunchHomeDesk(season: season, team: team) {
+                            withAnimation(.easeInOut(duration: 0.28)) {
+                                game.showLaunchHome = false
+                            }
                         }
-                    }
-                    .overlay(alignment: .top) {
-                        if game.busy && game.progress == nil {
-                            loadingPill.padding(.top, 2).allowsHitTesting(false)
+                        .environmentObject(game)
+                        .transition(.opacity)
+                    } else {
+                        dashboardPresentedContent(season: season, team: team)
+                        .onAppear { presentDebugPlayerIfRequested(in: season) }
+                        .overlay {
+                            if let progress = game.progress {
+                                AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                            }
                         }
+                        .overlay(alignment: .top) {
+                            if game.busy && game.progress == nil {
+                                loadingPill.padding(.top, 2).allowsHitTesting(false)
+                            }
+                        }
+                        .transition(.opacity)
                     }
                 } else {
                     VStack(spacing: 16) {
@@ -1055,6 +1337,116 @@ struct Dashboard: View {
             if let season = game.season, let team = season.team(season.userTeamID) {
                 ResultSheet(result: result, season: season, team: team)
                     .environmentObject(themeStore)
+                    .environmentObject(game)
+            }
+        }
+        .fullScreenCover(item: $game.liveReplayResult) { result in
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                let isDebug = args.contains("-debugLiveReplay")
+                    || args.contains("-debugLiveReplayStats")
+                    || args.contains("-debugLiveReplayHighlight")
+                LiveReplaySheet(
+                    season: season,
+                    team: team,
+                    result: result,
+                    startLive: !isDebug,
+                    initialProgress: isDebug ? 0.88 : nil,
+                    initialShowStats: args.contains("-debugLiveReplayStats"),
+                    initialHighlightOnly: args.contains("-debugLiveReplayHighlight"),
+                    onOpenFullResult: { finished in
+                        game.selectedResult = finished
+                    }
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugComparePresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                let leftID = season.roster(team.id).sorted { $0.rating > $1.rating }.first?.id
+                let rightID = season.players.first(where: { $0.name.contains("谢伊") })?.id
+                    ?? season.players.filter { !$0.retired && $0.teamID != team.id }.sorted { $0.rating > $1.rating }.first?.id
+                PlayerCompareDesk(
+                    season: season,
+                    team: team,
+                    archives: game.archives,
+                    isModal: true,
+                    initialLeftID: leftID,
+                    initialRightID: rightID,
+                    initialTab: args.contains("-debugPlayerCompareStats") ? 1 : 0,
+                    openPickerOnAppear: args.contains("-debugPlayerComparePicker")
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugLeagueEditorPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                let editTeamID: Int? = if args.contains("-debugTeamRosterEdit") {
+                    team.id
+                } else if args.contains("-debugEditTeam") {
+                    season.teams.first(where: { $0.code == "OKC" })?.id ?? season.teams.first(where: { $0.id != team.id })?.id
+                } else {
+                    nil
+                }
+                let tabIdx: Int = if args.contains("-debugPlayerLibrary") {
+                    1
+                } else if args.contains("-debugDraftEditor") {
+                    2
+                } else if args.contains("-debugLeaguePayroll") {
+                    3
+                } else {
+                    0
+                }
+                LeagueEditorDesk(
+                    season: season,
+                    team: team,
+                    isModal: true,
+                    initialTab: tabIdx,
+                    initialEditTeamID: editTeamID,
+                    openNewCareerOnAppear: args.contains("-debugNewCareer")
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugSaveManagerPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                SaveManagerDesk(
+                    season: season,
+                    team: team,
+                    isModal: true,
+                    debugShowImportPreview: args.contains("-debugImportPreview")
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugGrowthPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                GrowthHistoryDesk(season: season, team: team, isModal: true)
+                    .environmentObject(themeStore)
+                    .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugHoFPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                HallOfFameHistoryDesk(season: season, archives: game.archives, team: team, isModal: true)
+                    .environmentObject(themeStore)
+                    .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugSettingsPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                NavigationStack {
+                    SettingsDesk(season: season, team: team, isModal: true)
+                }
+                .environmentObject(themeStore)
+                .environmentObject(game)
             }
         }
         .environmentObject(game)
@@ -1213,7 +1605,7 @@ struct Dashboard: View {
                 case .team: TeamDesk(season: season, team: team, game: game)
                 case .league: LeagueDesk(season: season, team: team, archives: game.archives, game: game)
                 case .trade: TradeDesk(initialSeason: season, team: team, game: game)
-                case .more: MoreDesk(team: team, teams: season.teams, season: season, archives: game.archives, game: game)
+                case .more: MoreDesk(season: season, archives: game.archives, team: team, teams: season.teams)
                 }
             }
             .padding(.horizontal, 16)
@@ -1302,6 +1694,146 @@ struct Dashboard: View {
            arguments.indices.contains(lineupIndex + 1) {
             game.desk = .team
             game.teamSection = .lineup
+        }
+        if arguments.contains("-debugLeagueLeaders") {
+            game.desk = .league
+            game.openLeagueLeaders = true
+        }
+        if arguments.contains("-debugPlayers") || arguments.contains("-debugPlayersFilter") {
+            game.desk = .league
+            game.openLeaguePlayers = true
+        }
+        if arguments.contains("-debugCoaches") || arguments.contains("-debugCoachesFilter") || arguments.contains("-debugCoachesDetail") {
+            game.desk = .league
+            game.openLeagueCoaches = true
+        }
+        if arguments.contains("-debugWatchlist") {
+            if season.watchlist.isEmpty {
+                var seedIDs: [Int] = []
+                if let p = season.players.first(where: { !$0.retired && $0.teamID != 0 && $0.teamID != season.userTeamID && $0.contractYears <= 1 && $0.rating >= 85 }) {
+                    seedIDs.append(p.id)
+                }
+                if let p = season.players.first(where: { !$0.retired && $0.teamID != 0 && $0.teamID != season.userTeamID && $0.rating >= 90 && !seedIDs.contains($0.id) }) {
+                    seedIDs.append(p.id)
+                }
+                if let p = season.players.first(where: { !$0.retired && $0.teamID == 0 && !seedIDs.contains($0.id) }) {
+                    seedIDs.append(p.id)
+                }
+                if let p = season.players.first(where: { !$0.retired && $0.injuryState > 0 && !seedIDs.contains($0.id) }) {
+                    seedIDs.append(p.id)
+                }
+                Task {
+                    for pid in seedIDs {
+                        await game.toggleWatchlist(pid)
+                    }
+                }
+            }
+            game.desk = .more
+            game.openWatchlist = true
+        }
+        if arguments.contains("-debugDraftPreview")
+            || arguments.contains("-debugDraftPreviewFilter")
+            || arguments.contains("-debugDraftPreviewMock") {
+            game.desk = .more
+            game.openDraftPreview = true
+        }
+        if arguments.contains("-debugLiveReplay")
+            || arguments.contains("-debugLiveReplayStats")
+            || arguments.contains("-debugLiveReplayHighlight") {
+            if let existing = game.season?.results.last(where: { !$0.playByPlay.isEmpty }) {
+                game.liveReplayResult = existing
+            } else if let next = game.season?.nextFixture {
+                Task { await game.watchLive(through: next.day) }
+            }
+        }
+        if arguments.contains("-debugPlayerCareer"), let season = game.season {
+            if let star = season.roster(season.userTeamID).sorted(by: { $0.rating > $1.rating }).first {
+                if game.archives.isEmpty {
+                    let y = season.leagueCalendar.startYear
+                    let a1 = SeasonArchive(
+                        startYear: y - 2,
+                        userTeamID: season.userTeamID,
+                        records: [],
+                        salaryCap: season.salaryCap,
+                        injuryLog: [],
+                        champion: nil,
+                        playerLines: [SeasonPlayerLine(
+                            playerID: star.id,
+                            teamID: star.teamID,
+                            totals: PlayerSeasonTotals(
+                                games: 78, starts: 78, minutes: 2680, points: 2090,
+                                insideMade: 410, insideAttempted: 760,
+                                midMade: 170, midAttempted: 380,
+                                threeMade: 175, threeAttempted: 460,
+                                freeThrowsMade: 390, freeThrowsAttempted: 470,
+                                offensiveRebounds: 95, defensiveRebounds: 381,
+                                assists: 343, steals: 94, blocks: 47, turnovers: 195, fouls: 176
+                            ),
+                            highs: PlayerSingleGameHighs(points: 46, rebounds: 14, assists: 11, steals: 4, blocks: 3, threeMade: 6)
+                        )]
+                    )
+                    let a2 = SeasonArchive(
+                        startYear: y - 1,
+                        userTeamID: season.userTeamID,
+                        records: [],
+                        salaryCap: season.salaryCap,
+                        injuryLog: [],
+                        champion: star.teamID,
+                        playerLines: [SeasonPlayerLine(
+                            playerID: star.id,
+                            teamID: star.teamID,
+                            totals: PlayerSeasonTotals(
+                                games: 82, starts: 82, minutes: 2860, points: 2329,
+                                insideMade: 452, insideAttempted: 820,
+                                midMade: 196, midAttempted: 410,
+                                threeMade: 195, threeAttempted: 495,
+                                freeThrowsMade: 440, freeThrowsAttempted: 520,
+                                offensiveRebounds: 108, defensiveRebounds: 433,
+                                assists: 418, steals: 106, blocks: 52, turnovers: 205, fouls: 184
+                            ),
+                            highs: PlayerSingleGameHighs(points: 52, rebounds: 15, assists: 12, steals: 5, blocks: 4, threeMade: 7)
+                        )]
+                    )
+                    game.setDebugArchives([a1, a2])
+                }
+                debugPlayerDetail = PlayerDetailRequest(playerID: star.id, initialTab: 2)
+            }
+        }
+        if arguments.contains("-debugPlayerCompare")
+            || arguments.contains("-debugPlayerCompareStats")
+            || arguments.contains("-debugPlayerComparePicker") {
+            debugComparePresented = true
+        }
+        if arguments.contains("-debugNewCareer")
+            || arguments.contains("-debugLeagueEditor")
+            || arguments.contains("-debugLeaguePayroll")
+            || arguments.contains("-debugPlayerLibrary")
+            || arguments.contains("-debugDraftEditor")
+            || arguments.contains("-debugEditTeam")
+            || arguments.contains("-debugTeamRosterEdit") {
+            debugLeagueEditorPresented = true
+        }
+        if arguments.contains("-debugSaveManager")
+            || arguments.contains("-debugImportPreview") {
+            Task {
+                if (await game.fetchSaveSnapshots()).isEmpty {
+                    await game.createSaveSnapshot(title: "交易截止日前备份")
+                    await game.createSaveSnapshot(title: "全明星周末留档")
+                }
+                debugSaveManagerPresented = true
+            }
+        }
+        if arguments.contains("-debugMore") {
+            game.desk = .more
+        }
+        if arguments.contains("-debugGrowth") {
+            debugGrowthPresented = true
+        }
+        if arguments.contains("-debugHallOfFame") {
+            debugHoFPresented = true
+        }
+        if arguments.contains("-debugSettings") {
+            debugSettingsPresented = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

@@ -436,7 +436,7 @@ struct PlayerEditorView: View {
     }
 
     private func loyaltyLabel(_ value: Int) -> String {
-        ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
+        LoyaltyGrade.label(for: value)
     }
 
     private func cancel() {

@@ -11,8 +11,8 @@ private func formatCompactSalary(_ salary: Int) -> String {
     return "\(wan)万"
 }
 
-private func formatSignedCoachStat(_ value: Int) -> String {
-    value > 0 ? "+\(value)" : "\(value)"
+private func coachGrade(_ value: Int) -> String {
+    CoachSkillGrade.label(for: value)
 }
 
 private func divisionName(_ division: Int, conference: Conference) -> String {
@@ -252,7 +252,16 @@ struct TeamCoachDesk: View {
     private var coachCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let coach {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .center, spacing: 11) {
+                    CoachAvatar(
+                        coach: coach,
+                        team: team,
+                        width: 44,
+                        height: 48,
+                        cornerRadius: 10,
+                        showTeamCornerBadge: false
+                    )
+                    .environmentObject(assets)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(coach.name)
                             .font(.system(size: 18, weight: .bold))
@@ -265,8 +274,8 @@ struct TeamCoachDesk: View {
                     }
                     Spacer()
                     HStack(spacing: 6) {
-                        coachPill("执教 \(formatSignedCoachStat(coach.techLevel))", color: Theme.mint, bg: Theme.active)
-                        coachPill("培养 \(formatSignedCoachStat(coach.techDev))", color: Theme.gold, bg: Theme.warm)
+                        coachPill("执教 \(coachGrade(coach.techLevel))", color: Theme.mint, bg: Theme.active)
+                        coachPill("培养 \(coachGrade(coach.techDev))", color: Theme.gold, bg: Theme.warm)
                     }
                 }
             } else {
@@ -1186,7 +1195,7 @@ struct TeamInfoDesk: View {
         let offText = info.offenseRank.map { "第 \($0)" } ?? "—"
         let defText = info.defenseRank.map { "第 \($0)" } ?? "—"
         let coachText = info.coach.map {
-            "\($0.name) (\(formatSignedCoachStat($0.techLevel)) / \(formatSignedCoachStat($0.techDev)))"
+            "\($0.name) (执教 \(coachGrade($0.techLevel)) / 培养 \(coachGrade($0.techDev)))"
         } ?? "空缺"
 
         return VStack(alignment: .leading, spacing: 10) {

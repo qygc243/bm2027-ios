@@ -1,14 +1,82 @@
 import Foundation
 
+public struct PlayerSingleGameHighs: Codable, Equatable, Sendable {
+    public let points: Int
+    public let rebounds: Int
+    public let assists: Int
+    public let steals: Int
+    public let blocks: Int
+    public let threeMade: Int
+
+    public init(
+        points: Int = 0,
+        rebounds: Int = 0,
+        assists: Int = 0,
+        steals: Int = 0,
+        blocks: Int = 0,
+        threeMade: Int = 0
+    ) {
+        self.points = points
+        self.rebounds = rebounds
+        self.assists = assists
+        self.steals = steals
+        self.blocks = blocks
+        self.threeMade = threeMade
+    }
+
+    public init(lines: [PlayerLine]) {
+        points = lines.map(\.points).max() ?? 0
+        rebounds = lines.map(\.rebounds).max() ?? 0
+        assists = lines.map(\.assists).max() ?? 0
+        steals = lines.map(\.steals).max() ?? 0
+        blocks = lines.map(\.blocks).max() ?? 0
+        threeMade = lines.map(\.threeMade).max() ?? 0
+    }
+
+    public var hasAny: Bool {
+        points > 0 || rebounds > 0 || assists > 0 || steals > 0 || blocks > 0 || threeMade > 0
+    }
+
+    public func merged(with other: PlayerSingleGameHighs) -> PlayerSingleGameHighs {
+        PlayerSingleGameHighs(
+            points: max(points, other.points),
+            rebounds: max(rebounds, other.rebounds),
+            assists: max(assists, other.assists),
+            steals: max(steals, other.steals),
+            blocks: max(blocks, other.blocks),
+            threeMade: max(threeMade, other.threeMade)
+        )
+    }
+}
+
 public struct SeasonPlayerLine: Codable, Sendable {
     public let playerID: Int
     public let teamID: Int
     public let totals: PlayerSeasonTotals
+    public let highs: PlayerSingleGameHighs?
 
-    public init(playerID: Int, teamID: Int, totals: PlayerSeasonTotals) {
+    public init(
+        playerID: Int,
+        teamID: Int,
+        totals: PlayerSeasonTotals,
+        highs: PlayerSingleGameHighs? = nil
+    ) {
         self.playerID = playerID
         self.teamID = teamID
         self.totals = totals
+        self.highs = highs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case playerID, teamID, totals, highs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        playerID = try container.decode(Int.self, forKey: .playerID)
+        teamID = try container.decode(Int.self, forKey: .teamID)
+        totals = try container.decode(PlayerSeasonTotals.self, forKey: .totals)
+        highs = try container.decodeIfPresent(PlayerSingleGameHighs.self, forKey: .highs)
     }
 }
 
@@ -19,6 +87,7 @@ public struct SeasonArchive: Codable, Sendable {
     public let salaryCap: Int
     public let injuryLog: [InjuryRecord]
     public let champion: Int?
+    public let championCoachID: Int?
     public let playerLines: [SeasonPlayerLine]
     public let awards: SeasonAwards?
     public let summary: SeasonSummary?
@@ -31,6 +100,7 @@ public struct SeasonArchive: Codable, Sendable {
         salaryCap: Int,
         injuryLog: [InjuryRecord],
         champion: Int?,
+        championCoachID: Int? = nil,
         playerLines: [SeasonPlayerLine],
         awards: SeasonAwards? = nil,
         summary: SeasonSummary? = nil,
@@ -42,6 +112,7 @@ public struct SeasonArchive: Codable, Sendable {
         self.salaryCap = salaryCap
         self.injuryLog = injuryLog
         self.champion = champion
+        self.championCoachID = championCoachID
         self.playerLines = playerLines
         self.awards = awards
         self.summary = summary
@@ -59,14 +130,19 @@ public struct SeasonArchive: Codable, Sendable {
         salaryCap = season.salaryCap
         injuryLog = season.injuryLog
         champion = season.postseason?.championID
+        championCoachID = champion.flatMap { cid in
+            season.coaches.first { $0.teamID == cid && !$0.retired }?.id
+        }
         awards = season.awards
         summary = season.summary
         transitionReport = season.seasonTransitionReport
         playerLines = season.players.sorted { $0.id < $1.id }.map { player in
-            SeasonPlayerLine(
+            let pLines = linesByPlayer[player.id, default: []]
+            return SeasonPlayerLine(
                 playerID: player.id,
                 teamID: player.teamID,
-                totals: PlayerSeasonTotals(lines: linesByPlayer[player.id, default: []])
+                totals: PlayerSeasonTotals(lines: pLines),
+                highs: pLines.isEmpty ? nil : PlayerSingleGameHighs(lines: pLines)
             )
         }
     }

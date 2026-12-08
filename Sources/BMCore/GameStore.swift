@@ -109,6 +109,15 @@ public actor GameStore {
         return season
     }
 
+    public func toggleWatchlist(_ playerID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = season.toggleWatchlist(playerID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     public func editPlayer(_ id: Int, _ edit: PlayerEdit) throws -> Season {
         var league = try loadLeague()
         var season = league.season
@@ -387,6 +396,287 @@ public actor GameStore {
             try persist(league)
         }
         return season
+    }
+
+    public func startNewLeague(options: NewLeagueOptions) throws -> League {
+        let season = try Season(roster: .bundled(), options: options)
+        let league = League(season: season)
+        try persist(league)
+        return league
+    }
+
+    public func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.setDifficulty(difficulty)
+        season.setSalaryCap(salaryCap)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func updateTeam(_ draft: TeamEditDraft) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.updateTeam(draft)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func resetTeamToDefault(_ teamID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.resetTeamToDefault(teamID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func switchUserTeam(to teamID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.switchUserTeam(to: teamID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func setInjuriesEnabled(_ enabled: Bool) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.setInjuriesEnabled(enabled)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func setStaminaEnabled(_ enabled: Bool) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.setStaminaEnabled(enabled)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public static let maxSnapshots = 5
+
+    public func exportSaveData() throws -> Data {
+        let league = try loadLeague()
+        return try JSONEncoder().encode(Save(version: 5, league: league))
+    }
+
+    public func currentSavePreview() throws -> SavePreview {
+        let league = try loadLeague()
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+            ?? (try? JSONEncoder().encode(Save(version: 5, league: league)).count)
+            ?? 0
+        return SavePreview(version: 5, league: league, byteCount: bytes)
+    }
+
+    public func inspectSaveData(_ data: Data) throws -> SavePreview {
+        let (version, league) = try Self.decodeSave(from: data)
+        return SavePreview(version: version, league: league, byteCount: data.count)
+    }
+
+    public func importSaveData(_ data: Data, backupTitle: String? = nil) throws -> League {
+        let (_, imported) = try Self.decodeSave(from: data)
+        if let backupTitle, !backupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            _ = try? createSnapshot(title: backupTitle)
+        }
+        try persist(imported)
+        return imported
+    }
+
+    public func listSnapshots() throws -> [SaveSnapshot] {
+        let indexURL = snapshotsDirectory.appendingPathComponent("index.json")
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return [] }
+        let data = try Data(contentsOf: indexURL)
+        let list = try JSONDecoder().decode([SaveSnapshot].self, from: data)
+        return list.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    @discardableResult
+    public func createSnapshot(title: String) throws -> SaveSnapshot {
+        let league = try loadLeague()
+        let data = try JSONEncoder().encode(Save(version: 5, league: league))
+        let preview = SavePreview(version: 5, league: league, byteCount: data.count)
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = trimmed.isEmpty ? "\(preview.teamName) · \(preview.wins)胜\(preview.losses)负" : trimmed
+
+        let dir = snapshotsDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let fileName = "\(id).bm2027"
+        try data.write(to: dir.appendingPathComponent(fileName), options: .atomic)
+
+        let snap = SaveSnapshot(
+            id: id,
+            title: finalTitle,
+            createdAt: Date(),
+            preview: preview,
+            fileName: fileName
+        )
+
+        var list = (try? listSnapshots()) ?? []
+        list.insert(snap, at: 0)
+        if list.count > Self.maxSnapshots {
+            let overflow = list[Self.maxSnapshots...]
+            for old in overflow {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(old.fileName))
+            }
+            list = Array(list.prefix(Self.maxSnapshots))
+        }
+        try persistSnapshotIndex(list)
+        return snap
+    }
+
+    public func loadSnapshot(id: String) throws -> League {
+        let list = try listSnapshots()
+        guard let snap = list.first(where: { $0.id == id }) else {
+            throw GameError.unsupportedSave
+        }
+        let fileURL = snapshotsDirectory.appendingPathComponent(snap.fileName)
+        let data = try Data(contentsOf: fileURL)
+        let (_, league) = try Self.decodeSave(from: data)
+        try persist(league)
+        return league
+    }
+
+    public func deleteSnapshot(id: String) throws {
+        var list = try listSnapshots()
+        if let idx = list.firstIndex(where: { $0.id == id }) {
+            let removed = list.remove(at: idx)
+            try? FileManager.default.removeItem(at: snapshotsDirectory.appendingPathComponent(removed.fileName))
+            try persistSnapshotIndex(list)
+        }
+    }
+
+    private var snapshotsDirectory: URL {
+        url.deletingLastPathComponent().appendingPathComponent("snapshots", isDirectory: true)
+    }
+
+    private var playerLibraryURL: URL {
+        url.deletingLastPathComponent().appendingPathComponent("player-library.json")
+    }
+
+    // MARK: - Permanent Cross-Save Custom Player Library
+
+    public func loadCustomLibrary() -> [LibraryPlayer] {
+        guard let data = try? Data(contentsOf: playerLibraryURL),
+              let list = try? JSONDecoder().decode([LibraryPlayer].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    @discardableResult
+    public func saveCustomLibraryPlayer(_ player: LibraryPlayer) throws -> [LibraryPlayer] {
+        var list = loadCustomLibrary()
+        var normalized = player
+        normalized.pack = .custom
+        if let idx = list.firstIndex(where: { $0.id == normalized.id }) {
+            list[idx] = normalized
+        } else {
+            list.insert(normalized, at: 0)
+        }
+        try FileManager.default.createDirectory(at: playerLibraryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(list)
+        try data.write(to: playerLibraryURL, options: .atomic)
+        return list
+    }
+
+    @discardableResult
+    public func deleteCustomLibraryPlayer(_ id: UUID) throws -> [LibraryPlayer] {
+        var list = loadCustomLibrary()
+        list.removeAll { $0.id == id }
+        try FileManager.default.createDirectory(at: playerLibraryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(list)
+        try data.write(to: playerLibraryURL, options: .atomic)
+        return list
+    }
+
+    // MARK: - God Mode Roster & Draft Class Operations
+
+    public func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = try season.addLibraryPlayer(item, to: destination)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) throws -> (Season, Int) {
+        var league = try loadLeague()
+        var season = league.season
+        var added = 0
+        for item in items {
+            if (try? season.addLibraryPlayer(item, to: .draftClass)) != nil {
+                added += 1
+            }
+        }
+        league.season = season
+        try persist(league)
+        return (season, added)
+    }
+
+    public func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.godMovePlayer(playerID, toTeamID: targetTeamID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func removeDraftProspect(_ playerID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = season.removeDraftProspect(playerID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) throws -> (Season, Int) {
+        var league = try loadLeague()
+        var season = league.season
+        let added = season.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
+        league.season = season
+        try persist(league)
+        return (season, added)
+    }
+
+    public func regenerateDraftClassKeepingCustom() throws -> (Season, Int) {
+        var league = try loadLeague()
+        var season = league.season
+        let added = season.regenerateDraftClassKeepingCustom()
+        league.season = season
+        try persist(league)
+        return (season, added)
+    }
+
+    private func persistSnapshotIndex(_ list: [SaveSnapshot]) throws {
+        let dir = snapshotsDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(list)
+        try data.write(to: dir.appendingPathComponent("index.json"), options: .atomic)
+    }
+
+    private static func decodeSave(from data: Data) throws -> (version: Int, league: League) {
+        let header = try JSONDecoder().decode(SaveHeader.self, from: data)
+        switch header.version {
+        case 5:
+            let save = try JSONDecoder().decode(Save.self, from: data)
+            return (5, save.league)
+        case 4:
+            let legacy = try JSONDecoder().decode(LegacySave.self, from: data)
+            return (4, League(season: legacy.season))
+        default:
+            throw GameError.unsupportedSave
+        }
     }
 
     private func persist(_ league: League) throws {

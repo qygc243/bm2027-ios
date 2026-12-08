@@ -30,6 +30,72 @@ public struct PlayerSeasonTotals: Codable, Equatable, Sendable {
         return Double(points) / (2 * attempts)
     }
 
+    public init(
+        games: Int = 0,
+        starts: Int = 0,
+        minutes: Int = 0,
+        points: Int = 0,
+        insideMade: Int = 0,
+        insideAttempted: Int = 0,
+        midMade: Int = 0,
+        midAttempted: Int = 0,
+        threeMade: Int = 0,
+        threeAttempted: Int = 0,
+        freeThrowsMade: Int = 0,
+        freeThrowsAttempted: Int = 0,
+        offensiveRebounds: Int = 0,
+        defensiveRebounds: Int = 0,
+        assists: Int = 0,
+        steals: Int = 0,
+        blocks: Int = 0,
+        turnovers: Int = 0,
+        fouls: Int = 0
+    ) {
+        self.games = games
+        self.starts = starts
+        self.minutes = minutes
+        self.points = points
+        self.insideMade = insideMade
+        self.insideAttempted = insideAttempted
+        self.midMade = midMade
+        self.midAttempted = midAttempted
+        self.threeMade = threeMade
+        self.threeAttempted = threeAttempted
+        self.freeThrowsMade = freeThrowsMade
+        self.freeThrowsAttempted = freeThrowsAttempted
+        self.offensiveRebounds = offensiveRebounds
+        self.defensiveRebounds = defensiveRebounds
+        self.assists = assists
+        self.steals = steals
+        self.blocks = blocks
+        self.turnovers = turnovers
+        self.fouls = fouls
+    }
+
+    public static func sum(_ list: [PlayerSeasonTotals]) -> PlayerSeasonTotals {
+        PlayerSeasonTotals(
+            games: list.reduce(0) { $0 + $1.games },
+            starts: list.reduce(0) { $0 + $1.starts },
+            minutes: list.reduce(0) { $0 + $1.minutes },
+            points: list.reduce(0) { $0 + $1.points },
+            insideMade: list.reduce(0) { $0 + $1.insideMade },
+            insideAttempted: list.reduce(0) { $0 + $1.insideAttempted },
+            midMade: list.reduce(0) { $0 + $1.midMade },
+            midAttempted: list.reduce(0) { $0 + $1.midAttempted },
+            threeMade: list.reduce(0) { $0 + $1.threeMade },
+            threeAttempted: list.reduce(0) { $0 + $1.threeAttempted },
+            freeThrowsMade: list.reduce(0) { $0 + $1.freeThrowsMade },
+            freeThrowsAttempted: list.reduce(0) { $0 + $1.freeThrowsAttempted },
+            offensiveRebounds: list.reduce(0) { $0 + $1.offensiveRebounds },
+            defensiveRebounds: list.reduce(0) { $0 + $1.defensiveRebounds },
+            assists: list.reduce(0) { $0 + $1.assists },
+            steals: list.reduce(0) { $0 + $1.steals },
+            blocks: list.reduce(0) { $0 + $1.blocks },
+            turnovers: list.reduce(0) { $0 + $1.turnovers },
+            fouls: list.reduce(0) { $0 + $1.fouls }
+        )
+    }
+
     init(lines: [PlayerLine]) {
         games = lines.count
         starts = lines.filter { $0.starter == true }.count
@@ -88,10 +154,39 @@ public enum PotentialGrade {
         switch potential {
         case 11...: "S+"
         case 10: "S"
-        case 9: "A"
-        case 7...8: "B"
+        case 8...9: "A"
+        case 7: "B"
         case 6: "C"
-        default: "D"
+        case 5: "D"
+        default: "E"
+        }
+    }
+}
+
+public enum CoachSkillGrade {
+    public static func label(for value: Int) -> String {
+        switch value {
+        case 3...: "S+"
+        case 2: "S"
+        case 1: "A"
+        case 0: "B"
+        case -1: "C"
+        case -2: "D"
+        default: "E"
+        }
+    }
+}
+
+public enum LoyaltyGrade {
+    public static func label(for loyalty: Int) -> String {
+        switch loyalty {
+        case 6...: "S+"
+        case 5: "S"
+        case 4: "A"
+        case 3: "B"
+        case 2: "C"
+        case 1: "D"
+        default: "E"
         }
     }
 }
