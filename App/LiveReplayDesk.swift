@@ -178,41 +178,41 @@ struct LiveReplaySheet: View {
     private struct LivePlayerInspect: Identifiable { let id: Int }
 
     private var topBar: some View {
-        HStack {
-            Button {
-                isPlaying = false
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 34, height: 34)
-                    .background(Theme.chip, in: Circle())
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
-
+        ZStack {
             Text(startLive && !isFinished ? "文字直播" : "逐回合回放")
                 .font(.system(size: 16, weight: .heavy))
                 .foregroundStyle(Theme.ink)
 
-            Spacer()
-
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                    showStatsTab.toggle()
+            HStack {
+                Button {
+                    isPlaying = false
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.chip, in: Circle())
                 }
-            } label: {
-                Text(showStatsTab ? "文字流" : "实时数据")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Theme.mint)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Theme.active, in: Capsule())
-                    .overlay { Capsule().strokeBorder(Theme.mint.opacity(0.30)) }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        showStatsTab.toggle()
+                    }
+                } label: {
+                    Text(showStatsTab ? "文字流" : "实时数据")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.mint)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Theme.active, in: Capsule())
+                        .overlay { Capsule().strokeBorder(Theme.mint.opacity(0.30)) }
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
     }
 
