@@ -95,6 +95,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var openingSkills: [Int: PlayerSkills] = [:]
     public internal(set) var trainingPlans: [Int: TrainingPlan] = [:]
     public internal(set) var teamCoachPlan: TeamCoachPlan? = nil
+    public internal(set) var watchlist: [Int] = []
     public internal(set) var pickOwners: [String: Int] = [:]
     public internal(set) var tradeOffers: [IncomingTradeOffer] = []
     public internal(set) var tradeHistory: [TradeRecord] = []
@@ -263,6 +264,8 @@ public struct Season: Codable, Sendable {
             let nextUserRoster = nextPlayers.filter { $0.teamID == nextUserTeamID && !$0.retired }
             teamCoachPlan = prevPlan.sanitized(roster: nextUserRoster)
         }
+        let activeNextPlayerIDs = Set(nextPlayers.filter { !$0.retired }.map(\.id))
+        watchlist = previous.watchlist.filter { activeNextPlayerIDs.contains($0) }
         pickOwners = previous.pickOwners.filter {
             let draftYear = Int($0.key.split(separator: "-").first ?? "") ?? 0
             return draftYear > previous.leagueCalendar.startYear + 1
@@ -1773,7 +1776,7 @@ public struct Season: Codable, Sendable {
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
-        case foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, seasonEndProcessed, seasonTransitionReport
+        case foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, watchlist, seasonEndProcessed, seasonTransitionReport
         case pickOwners, tradeOffers, tradeHistory, tradePatience, tradePatienceRestoredDay, recentlyTradedDay
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
@@ -1804,6 +1807,7 @@ public struct Season: Codable, Sendable {
         openingSkills = try container.decodeIfPresent([Int: PlayerSkills].self, forKey: .openingSkills) ?? [:]
         trainingPlans = try container.decodeIfPresent([Int: TrainingPlan].self, forKey: .trainingPlans) ?? [:]
         teamCoachPlan = try container.decodeIfPresent(TeamCoachPlan.self, forKey: .teamCoachPlan)
+        watchlist = try container.decodeIfPresent([Int].self, forKey: .watchlist) ?? []
         pickOwners = try container.decodeIfPresent([String: Int].self, forKey: .pickOwners) ?? [:]
         tradeOffers = try container.decodeIfPresent([IncomingTradeOffer].self, forKey: .tradeOffers) ?? []
         tradeHistory = Array((try container.decodeIfPresent([TradeRecord].self, forKey: .tradeHistory) ?? []).suffix(300))

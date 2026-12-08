@@ -114,6 +114,10 @@ final class GameController: ObservableObject {
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
     @Published var openLeagueLeaders = false
+    @Published var openLeaguePlayers = false
+    @Published var openWatchlist = false
+    @Published var pendingTradePartnerID: Int?
+    @Published var pendingTradeTargetPlayerID: Int?
     @Published var showRenewals = false
     @Published var renewalGate: RenewalGateState?
     @Published var showFreeAgency = false
@@ -726,6 +730,25 @@ final class GameController: ObservableObject {
         }
     }
 
+    func toggleWatchlist(_ playerID: Int) async {
+        do {
+            season = try await store.toggleWatchlist(playerID)
+        } catch {
+            handle(error)
+        }
+    }
+
+    func openPlayerDirectory() {
+        desk = .league
+        openLeaguePlayers = true
+    }
+
+    func initiateTrade(partnerTeamID: Int, targetPlayerID: Int) {
+        pendingTradePartnerID = partnerTeamID
+        pendingTradeTargetPlayerID = targetPlayerID
+        desk = .trade
+    }
+
     func editPlayer(_ id: Int, _ edit: PlayerEdit) async -> Bool {
         guard !busy else { return false }
         status = "正在保存球员…"
@@ -1307,6 +1330,34 @@ struct Dashboard: View {
         if arguments.contains("-debugLeagueLeaders") {
             game.desk = .league
             game.openLeagueLeaders = true
+        }
+        if arguments.contains("-debugPlayers") || arguments.contains("-debugPlayersFilter") {
+            game.desk = .league
+            game.openLeaguePlayers = true
+        }
+        if arguments.contains("-debugWatchlist") {
+            if season.watchlist.isEmpty {
+                var seedIDs: [Int] = []
+                if let p = season.players.first(where: { !$0.retired && $0.teamID != 0 && $0.teamID != season.userTeamID && $0.contractYears <= 1 && $0.rating >= 85 }) {
+                    seedIDs.append(p.id)
+                }
+                if let p = season.players.first(where: { !$0.retired && $0.teamID != 0 && $0.teamID != season.userTeamID && $0.rating >= 90 && !seedIDs.contains($0.id) }) {
+                    seedIDs.append(p.id)
+                }
+                if let p = season.players.first(where: { !$0.retired && $0.teamID == 0 && !seedIDs.contains($0.id) }) {
+                    seedIDs.append(p.id)
+                }
+                if let p = season.players.first(where: { !$0.retired && $0.injuryState > 0 && !seedIDs.contains($0.id) }) {
+                    seedIDs.append(p.id)
+                }
+                Task {
+                    for pid in seedIDs {
+                        await game.toggleWatchlist(pid)
+                    }
+                }
+            }
+            game.desk = .more
+            game.openWatchlist = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

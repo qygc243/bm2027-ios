@@ -109,6 +109,15 @@ public actor GameStore {
         return season
     }
 
+    public func toggleWatchlist(_ playerID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = season.toggleWatchlist(playerID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     public func editPlayer(_ id: Int, _ edit: PlayerEdit) throws -> Season {
         var league = try loadLeague()
         var season = league.season

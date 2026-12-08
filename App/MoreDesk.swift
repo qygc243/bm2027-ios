@@ -24,7 +24,7 @@ struct MoreDesk: View {
         MoreItem(title: "赛季总结", icon: "star.fill", milestone: "M3"),
         MoreItem(title: "退役与成长", icon: "arrow.up.forward.circle.fill", milestone: "M3.6"),
         MoreItem(title: "成长履历", icon: "arrow.up.right", milestone: "M4"),
-        MoreItem(title: "我的关注", icon: "clock", milestone: "M5")
+        MoreItem(title: "我的关注", icon: "star.fill", milestone: "M5")
     ]
     private let offseasonItems = [
         MoreItem(title: "续约", icon: "pencil", milestone: "M3"),
@@ -53,6 +53,11 @@ struct MoreDesk: View {
             group("联盟与存档", items: archiveItems)
         }
         .accessibilityIdentifier("more-\(themeStore.revision)")
+        .navigationDestination(isPresented: $game.openWatchlist) {
+            WatchlistDesk(season: season, team: team, game: game)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+        }
     }
 
     private func group(_ title: String, items: [MoreItem]) -> some View {
@@ -118,6 +123,15 @@ struct MoreDesk: View {
             NavigationLink {
                 SeasonTransitionDesk(season: season, archives: archives, team: team)
                     .environmentObject(game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "我的关注" {
+            NavigationLink {
+                WatchlistDesk(season: season, team: team, game: game)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             } label: {

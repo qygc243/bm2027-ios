@@ -169,6 +169,23 @@ struct TradeDesk: View {
             .environmentObject(themeStore)
             .environmentObject(assets)
         }
+        .onAppear(perform: consumePendingTradeTarget)
+        .onChange(of: game.pendingTradeTargetPlayerID) { _ in consumePendingTradeTarget() }
+    }
+
+    private func consumePendingTradeTarget() {
+        guard let targetPartner = game.pendingTradePartnerID,
+              let targetPlayer = game.pendingTradeTargetPlayerID else { return }
+        tab = .desk
+        if partnerID != targetPartner {
+            partnerID = targetPartner
+            incomingIDs = [targetPlayer]
+            incomingPicks = []
+        } else {
+            incomingIDs.insert(targetPlayer)
+        }
+        game.pendingTradePartnerID = nil
+        game.pendingTradeTargetPlayerID = nil
     }
 
     private var header: some View {

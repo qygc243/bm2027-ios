@@ -183,8 +183,23 @@ struct PlayerDetailSheet: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.ink)
             Spacer()
-            if let player = (game.season ?? season).players.first(where: { $0.id == playerID }),
+            if let currentSeason = game.season ?? Optional(season),
+               let player = currentSeason.players.first(where: { $0.id == playerID }),
                !player.retired {
+                let watched = currentSeason.isWatched(playerID)
+                Button {
+                    Task { await game.toggleWatchlist(playerID) }
+                } label: {
+                    Image(systemName: watched ? "star.fill" : "star")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(watched ? Color(red: 0.94, green: 0.71, blue: 0.16) : Theme.muted)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.panel, in: Circle())
+                        .overlay { Circle().strokeBorder(Theme.line) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(watched ? "取消关注" : "关注球员")
+
                 Button("编辑") { editing = true }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.mint)
