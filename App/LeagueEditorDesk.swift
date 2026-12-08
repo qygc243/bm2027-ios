@@ -846,7 +846,12 @@ struct NewCareerDesk: View {
                 HStack(spacing: 6) {
                     ForEach(stars) { p in
                         HStack(spacing: 4) {
-                            PlayerCard(playerID: p.id, name: p.name, imageID: p.imageID, width: 18)
+                            PlayerCard(
+                                playerID: p.id,
+                                name: p.name,
+                                imageID: selectedScenario.id == EraScenarioCatalog.defaultScenarioID ? nil : (p.imageID ?? 0),
+                                width: 18
+                            )
                             Text("\(shortPlayerName(p.name)) \(p.rating)")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Theme.ink)

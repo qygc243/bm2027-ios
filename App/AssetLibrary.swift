@@ -32,6 +32,8 @@ final class AssetLibrary: ObservableObject {
     private let root: URL
     private let store: AssetPackStore
     private let imageCache = NSCache<NSString, UIImage>()
+    private var seasonImageIDs: [Int: Int] = [:]
+    private var seasonUsesLegacy2025IDs = true
     private var token: String?
     private var syncTask: Task<Void, Never>?
 
@@ -132,14 +134,41 @@ final class AssetLibrary: ObservableObject {
         return image(at: path)
     }
 
-    func playerImage(_ id: Int, imageID: Int? = nil) -> UIImage? {
-        if let imageID, let img = playerImageByCode(imageID) {
+    func bindSeason(_ season: Season?) {
+        let map: [Int: Int]
+        let isLegacy: Bool
+        if let season {
+            var next: [Int: Int] = [:]
+            next.reserveCapacity(season.players.count)
+            for p in season.players {
+                if let im = p.imageID {
+                    next[p.id] = im
+                }
+            }
+            map = next
+            isLegacy = (season.scenarioID == EraScenarioCatalog.defaultScenarioID)
+        } else {
+            map = [:]
+            isLegacy = true
+        }
+        if seasonImageIDs != map || seasonUsesLegacy2025IDs != isLegacy {
+            seasonImageIDs = map
+            seasonUsesLegacy2025IDs = isLegacy
+            objectWillChange.send()
+        }
+    }
+
+    func playerImage(_ id: Int, imageID explicitImageID: Int? = nil) -> UIImage? {
+        if let explicitImageID {
+            return playerImageByCode(explicitImageID)
+        }
+        if let mapped = seasonImageIDs[id] {
+            return playerImageByCode(mapped)
+        }
+        if seasonUsesLegacy2025IDs, let path = manifest?.players[String(id)], let img = image(at: path) {
             return img
         }
-        if let path = manifest?.players[String(id)], let img = image(at: path) {
-            return img
-        }
-        return playerImageByCode(id)
+        return nil
     }
 
     func playerImageByCode(_ imageCode: Int) -> UIImage? {

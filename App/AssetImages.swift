@@ -11,7 +11,7 @@ struct PlayerThumb: View {
 
     var body: some View {
         Group {
-            if let image = avatars.image(for: playerID, assets: assets) ?? imageID.flatMap({ assets.playerImageByCode($0) }) {
+            if let image = avatars.image(for: playerID, imageID: imageID, assets: assets) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
@@ -74,7 +74,7 @@ struct PlayerCard: View {
 
     var body: some View {
         Group {
-            if let image = avatars.image(for: playerID, assets: assets) ?? imageID.flatMap({ assets.playerImageByCode($0) }) {
+            if let image = avatars.image(for: playerID, imageID: imageID, assets: assets) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
