@@ -3,10 +3,19 @@ import SwiftUI
 
 private enum LeagueEditorTab: Int, CaseIterable, Identifiable {
     case rulesAndTeams
+    case playerLibrary
+    case draftClass
     case payrollOverview
 
     var id: Int { rawValue }
-    var title: String { self == .rulesAndTeams ? "球队与规则" : "联盟薪资总览" }
+    var title: String {
+        switch self {
+        case .rulesAndTeams: return "球队规则"
+        case .playerLibrary: return "球员库"
+        case .draftClass: return "选秀名单"
+        case .payrollOverview: return "薪资"
+        }
+    }
 }
 
 private enum ConferenceFilter: Int, CaseIterable, Identifiable {
@@ -101,10 +110,15 @@ struct LeagueEditorDesk: View {
                 tabBar
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
-                        if tab == .rulesAndTeams {
+                        switch tab {
+                        case .rulesAndTeams:
                             globalRulesCard
                             teamsEditorCard
-                        } else {
+                        case .playerLibrary:
+                            PlayerLibrarySection(season: currentSeason)
+                        case .draftClass:
+                            DraftClassEditorSection(season: currentSeason)
+                        case .payrollOverview:
                             payrollKpiCard
                             payrollSortBar
                             payrollListCard
@@ -152,7 +166,11 @@ struct LeagueEditorDesk: View {
             selectedDifficulty = newDiff
         }
         .fullScreenCover(item: $editingTeam) { target in
-            TeamEditDesk(season: currentSeason, team: target)
+            TeamEditDesk(
+                season: currentSeason,
+                team: target,
+                initialTab: ProcessInfo.processInfo.arguments.contains("-debugTeamRosterEdit") ? 1 : 0
+            )
                 .environmentObject(assets)
                 .environmentObject(avatars)
                 .environmentObject(themeStore)
@@ -922,14 +940,16 @@ struct TeamEditDesk: View {
     @State private var code: String
     @State private var conference: Conference
     @State private var confirmTakeover = false
+    @State private var editorTab: Int
 
-    init(season: Season, team: Team) {
+    init(season: Season, team: Team, initialTab: Int = 0) {
         self.season = season
         self.team = team
         _city = State(initialValue: team.city)
         _name = State(initialValue: team.name)
         _code = State(initialValue: team.code)
         _conference = State(initialValue: team.conference)
+        _editorTab = State(initialValue: initialTab)
     }
 
     private var canSave: Bool {
@@ -988,8 +1008,33 @@ struct TeamEditDesk: View {
                 .padding(.top, 8)
                 .padding(.bottom, 10)
 
+                HStack(spacing: 0) {
+                    ForEach([(0, "基本信息"), (1, "阵容调动")], id: \.0) { idx, label in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) { editorTab = idx }
+                        } label: {
+                            VStack(spacing: 7) {
+                                Text(label)
+                                    .font(.system(size: 14, weight: editorTab == idx ? .bold : .medium))
+                                    .foregroundStyle(editorTab == idx ? Theme.mint : Theme.muted)
+                                Rectangle()
+                                    .fill(editorTab == idx ? Theme.mint : Color.clear)
+                                    .frame(width: 44, height: 2.5)
+                                    .clipShape(Capsule())
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .overlay(alignment: .bottom) { Divider().overlay(Theme.line) }
+
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
+                        if editorTab == 1 {
+                            TeamRosterEditorSection(team: team, season: season)
+                        } else {
                         VStack(spacing: 6) {
                             TeamMark(team: team, warm: false, size: 56, bare: true)
                             Text("\(city) \(name)")
@@ -1081,8 +1126,10 @@ struct TeamEditDesk: View {
                         }
                         .padding(14)
                         .deskCard()
+                        }
                     }
                     .padding(.horizontal, 14)
+                    .padding(.top, 10)
                     .padding(.bottom, 24)
                 }
             }

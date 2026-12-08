@@ -141,6 +141,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var midLevelExceptionUsedTeamIDs: Set<Int> = []
     public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
+    public internal(set) var customProspectIDs: Set<Int> = []
     public internal(set) var draftNews: [String] = []
     public internal(set) var lotteryResult: LotteryResult? = nil
     var rotations: [Int: [RotationSlot]]
@@ -1789,7 +1790,7 @@ public struct Season: Codable, Sendable {
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
         case releasedPlayerIDs
-        case draftState, draftNews, lotteryResult
+        case draftState, draftNews, lotteryResult, customProspectIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -1856,6 +1857,7 @@ public struct Season: Codable, Sendable {
         ) ?? []
         releasedPlayerIDs = try container.decodeIfPresent([Int].self, forKey: .releasedPlayerIDs) ?? []
         draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
+        customProspectIDs = try container.decodeIfPresent(Set<Int>.self, forKey: .customProspectIDs) ?? []
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         lotteryResult = try container.decodeIfPresent(LotteryResult.self, forKey: .lotteryResult)
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)

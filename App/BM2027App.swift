@@ -114,6 +114,7 @@ final class GameController: ObservableObject {
     @Published var incompleteLineupAlert = false
     @Published var desk: Desk = .home
     @Published var showLaunchHome: Bool = !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-debug") && $0 != "-debugLaunchHome" })
+    @Published var customLibrary: [LibraryPlayer] = []
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
@@ -151,6 +152,7 @@ final class GameController: ObservableObject {
             let league = try await store.loadLeague()
             season = league.season
             archives = league.history
+            customLibrary = await store.loadCustomLibrary()
             if league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented {
                 showFreeAgencyReport = true
             }
@@ -930,6 +932,91 @@ final class GameController: ObservableObject {
         }
     }
 
+    // MARK: - Permanent Player Library & God Mode Roster / Draft Actions
+
+    func saveCustomLibraryPlayer(_ player: LibraryPlayer) {
+        Task {
+            do {
+                customLibrary = try await store.saveCustomLibraryPlayer(player)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func deleteCustomLibraryPlayer(_ id: UUID) {
+        Task {
+            do {
+                customLibrary = try await store.deleteCustomLibraryPlayer(id)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) {
+        Task {
+            do {
+                season = try await store.addLibraryPlayer(item, to: destination)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) {
+        Task {
+            do {
+                let (updated, _) = try await store.addLibraryPlayersToDraft(items)
+                season = updated
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) {
+        Task {
+            do {
+                season = try await store.godMovePlayer(playerID, toTeamID: targetTeamID)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func removeDraftProspect(_ playerID: Int) {
+        Task {
+            do {
+                season = try await store.removeDraftProspect(playerID)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) {
+        Task {
+            do {
+                let (updated, _) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
+                season = updated
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func regenerateDraftClassKeepingCustom() {
+        Task {
+            do {
+                let (updated, _) = try await store.regenerateDraftClassKeepingCustom()
+                season = updated
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
     func fetchSavePreview() async -> SavePreview? {
         try? await store.currentSavePreview()
     }
@@ -1298,14 +1385,27 @@ struct Dashboard: View {
         .fullScreenCover(isPresented: $debugLeagueEditorPresented) {
             if let season = game.season, let team = season.team(season.userTeamID) {
                 let args = ProcessInfo.processInfo.arguments
-                let editTeamID = args.contains("-debugEditTeam")
-                    ? (season.teams.first(where: { $0.code == "OKC" })?.id ?? season.teams.first(where: { $0.id != team.id })?.id)
-                    : nil
+                let editTeamID: Int? = if args.contains("-debugTeamRosterEdit") {
+                    team.id
+                } else if args.contains("-debugEditTeam") {
+                    season.teams.first(where: { $0.code == "OKC" })?.id ?? season.teams.first(where: { $0.id != team.id })?.id
+                } else {
+                    nil
+                }
+                let tabIdx: Int = if args.contains("-debugPlayerLibrary") {
+                    1
+                } else if args.contains("-debugDraftEditor") {
+                    2
+                } else if args.contains("-debugLeaguePayroll") {
+                    3
+                } else {
+                    0
+                }
                 LeagueEditorDesk(
                     season: season,
                     team: team,
                     isModal: true,
-                    initialTab: args.contains("-debugLeaguePayroll") ? 1 : 0,
+                    initialTab: tabIdx,
                     initialEditTeamID: editTeamID,
                     openNewCareerOnAppear: args.contains("-debugNewCareer")
                 )
@@ -1707,7 +1807,10 @@ struct Dashboard: View {
         if arguments.contains("-debugNewCareer")
             || arguments.contains("-debugLeagueEditor")
             || arguments.contains("-debugLeaguePayroll")
-            || arguments.contains("-debugEditTeam") {
+            || arguments.contains("-debugPlayerLibrary")
+            || arguments.contains("-debugDraftEditor")
+            || arguments.contains("-debugEditTeam")
+            || arguments.contains("-debugTeamRosterEdit") {
             debugLeagueEditorPresented = true
         }
         if arguments.contains("-debugSaveManager")

@@ -557,6 +557,107 @@ public actor GameStore {
         url.deletingLastPathComponent().appendingPathComponent("snapshots", isDirectory: true)
     }
 
+    private var playerLibraryURL: URL {
+        url.deletingLastPathComponent().appendingPathComponent("player-library.json")
+    }
+
+    // MARK: - Permanent Cross-Save Custom Player Library
+
+    public func loadCustomLibrary() -> [LibraryPlayer] {
+        guard let data = try? Data(contentsOf: playerLibraryURL),
+              let list = try? JSONDecoder().decode([LibraryPlayer].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    @discardableResult
+    public func saveCustomLibraryPlayer(_ player: LibraryPlayer) throws -> [LibraryPlayer] {
+        var list = loadCustomLibrary()
+        var normalized = player
+        normalized.pack = .custom
+        if let idx = list.firstIndex(where: { $0.id == normalized.id }) {
+            list[idx] = normalized
+        } else {
+            list.insert(normalized, at: 0)
+        }
+        try FileManager.default.createDirectory(at: playerLibraryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(list)
+        try data.write(to: playerLibraryURL, options: .atomic)
+        return list
+    }
+
+    @discardableResult
+    public func deleteCustomLibraryPlayer(_ id: UUID) throws -> [LibraryPlayer] {
+        var list = loadCustomLibrary()
+        list.removeAll { $0.id == id }
+        try FileManager.default.createDirectory(at: playerLibraryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(list)
+        try data.write(to: playerLibraryURL, options: .atomic)
+        return list
+    }
+
+    // MARK: - God Mode Roster & Draft Class Operations
+
+    public func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = try season.addLibraryPlayer(item, to: destination)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) throws -> (Season, Int) {
+        var league = try loadLeague()
+        var season = league.season
+        var added = 0
+        for item in items {
+            if (try? season.addLibraryPlayer(item, to: .draftClass)) != nil {
+                added += 1
+            }
+        }
+        league.season = season
+        try persist(league)
+        return (season, added)
+    }
+
+    public func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.godMovePlayer(playerID, toTeamID: targetTeamID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func removeDraftProspect(_ playerID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        _ = season.removeDraftProspect(playerID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) throws -> (Season, Int) {
+        var league = try loadLeague()
+        var season = league.season
+        let added = season.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
+        league.season = season
+        try persist(league)
+        return (season, added)
+    }
+
+    public func regenerateDraftClassKeepingCustom() throws -> (Season, Int) {
+        var league = try loadLeague()
+        var season = league.season
+        let added = season.regenerateDraftClassKeepingCustom()
+        league.season = season
+        try persist(league)
+        return (season, added)
+    }
+
     private func persistSnapshotIndex(_ list: [SaveSnapshot]) throws {
         let dir = snapshotsDirectory
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

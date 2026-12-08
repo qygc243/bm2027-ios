@@ -13,7 +13,7 @@ public struct DraftPick: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct DraftState: Codable, Equatable, Sendable {
-    public let prospectIDs: [Int]
+    public internal(set) var prospectIDs: [Int]
     public var order: [Int]
     public var picks: [DraftPick]
     public var orderAnnounced: Bool

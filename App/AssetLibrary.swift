@@ -132,9 +132,22 @@ final class AssetLibrary: ObservableObject {
         return image(at: path)
     }
 
-    func playerImage(_ id: Int) -> UIImage? {
-        guard let path = manifest?.players[String(id)] else { return nil }
-        return image(at: path)
+    func playerImage(_ id: Int, imageID: Int? = nil) -> UIImage? {
+        if let imageID, let img = playerImageByCode(imageID) {
+            return img
+        }
+        if let path = manifest?.players[String(id)], let img = image(at: path) {
+            return img
+        }
+        return playerImageByCode(id)
+    }
+
+    func playerImageByCode(_ imageCode: Int) -> UIImage? {
+        guard imageCode > 0, imageCode != 5001 else { return nil }
+        let padded = String(format: "players/IMG%04d.png", imageCode)
+        if let img = image(at: padded) { return img }
+        let raw = "players/IMG\(imageCode).png"
+        return image(at: raw)
     }
 
     func rookieImage(_ path: String) -> UIImage? {
