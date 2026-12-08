@@ -36,6 +36,7 @@ struct MoreDesk: View {
     private let archiveItems = [
         MoreItem(title: "名人堂 · 历史", icon: "crown.fill", milestone: "M6"),
         MoreItem(title: "联盟编辑", icon: "slider.horizontal.3", milestone: "M6"),
+        MoreItem(title: "存档管理与导入导出", icon: "externaldrive.fill", milestone: "M6"),
         MoreItem(title: "素材包导入", icon: "square.stack.3d.up.fill", milestone: "M2"),
         MoreItem(title: "外观", icon: "paintpalette.fill", milestone: "M2"),
         MoreItem(title: "设置：伤病 / 体能开关、存档", icon: "flag.fill", milestone: "M2")
@@ -166,6 +167,15 @@ struct MoreDesk: View {
         } else if item.title == "联盟编辑" {
             NavigationLink {
                 LeagueEditorDesk(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "存档管理与导入导出" {
+            NavigationLink {
+                SaveManagerDesk(season: season, team: team)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             } label: {

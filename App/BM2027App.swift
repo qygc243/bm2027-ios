@@ -908,6 +908,69 @@ final class GameController: ObservableObject {
         }
     }
 
+    func fetchSavePreview() async -> SavePreview? {
+        try? await store.currentSavePreview()
+    }
+
+    func fetchSaveSnapshots() async -> [SaveSnapshot] {
+        (try? await store.listSnapshots()) ?? []
+    }
+
+    func exportSavePayload() async -> (Data, String)? {
+        do {
+            let data = try await store.exportSaveData()
+            let preview = try await store.inspectSaveData(data)
+            return (data, preview.defaultFileName)
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func inspectSaveData(_ data: Data) async throws -> SavePreview {
+        try await store.inspectSaveData(data)
+    }
+
+    func importSaveData(_ data: Data, backupTitle: String?) async -> String? {
+        do {
+            let league = try await store.importSaveData(data, backupTitle: backupTitle)
+            season = league.season
+            archives = league.history
+            selectedResult = nil
+            liveReplayResult = nil
+            return league.season.team(league.season.userTeamID)?.code
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func createSaveSnapshot(title: String) async {
+        do {
+            _ = try await store.createSnapshot(title: title)
+        } catch {
+            handle(error)
+        }
+    }
+
+    func loadSaveSnapshot(id: String) async -> String? {
+        do {
+            let league = try await store.loadSnapshot(id: id)
+            season = league.season
+            archives = league.history
+            selectedResult = nil
+            liveReplayResult = nil
+            return league.season.team(league.season.userTeamID)?.code
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func deleteSaveSnapshot(id: String) async {
+        try? await store.deleteSnapshot(id: id)
+    }
+
     private func perform(_ status: String, _ action: () async throws -> Void) async {
         guard !busy else { return }
         self.status = status
@@ -943,6 +1006,7 @@ struct Dashboard: View {
     @State private var debugPlayerEditor: PlayerEditorRequest?
     @State private var debugComparePresented = false
     @State private var debugLeagueEditorPresented = false
+    @State private var debugSaveManagerPresented = false
     @State private var inspectedDebugPlayerArguments = false
     @State private var tabPageScrollOffset: CGFloat = 0
     @State private var tabPageScrollOrigin: CGFloat?
@@ -1208,6 +1272,19 @@ struct Dashboard: View {
                     initialTab: args.contains("-debugLeaguePayroll") ? 1 : 0,
                     initialEditTeamID: editTeamID,
                     openNewCareerOnAppear: args.contains("-debugNewCareer")
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugSaveManagerPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                SaveManagerDesk(
+                    season: season,
+                    team: team,
+                    isModal: true,
+                    debugShowImportPreview: args.contains("-debugImportPreview")
                 )
                 .environmentObject(themeStore)
                 .environmentObject(game)
@@ -1573,6 +1650,16 @@ struct Dashboard: View {
             || arguments.contains("-debugLeaguePayroll")
             || arguments.contains("-debugEditTeam") {
             debugLeagueEditorPresented = true
+        }
+        if arguments.contains("-debugSaveManager")
+            || arguments.contains("-debugImportPreview") {
+            Task {
+                if (await game.fetchSaveSnapshots()).isEmpty {
+                    await game.createSaveSnapshot(title: "交易截止日前备份")
+                    await game.createSaveSnapshot(title: "全明星周末留档")
+                }
+                debugSaveManagerPresented = true
+            }
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

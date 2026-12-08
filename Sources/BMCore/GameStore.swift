@@ -442,6 +442,124 @@ public actor GameStore {
         return season
     }
 
+    public static let maxSnapshots = 5
+
+    public func exportSaveData() throws -> Data {
+        let league = try loadLeague()
+        return try JSONEncoder().encode(Save(version: 5, league: league))
+    }
+
+    public func currentSavePreview() throws -> SavePreview {
+        let league = try loadLeague()
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+            ?? (try? JSONEncoder().encode(Save(version: 5, league: league)).count)
+            ?? 0
+        return SavePreview(version: 5, league: league, byteCount: bytes)
+    }
+
+    public func inspectSaveData(_ data: Data) throws -> SavePreview {
+        let (version, league) = try Self.decodeSave(from: data)
+        return SavePreview(version: version, league: league, byteCount: data.count)
+    }
+
+    public func importSaveData(_ data: Data, backupTitle: String? = nil) throws -> League {
+        let (_, imported) = try Self.decodeSave(from: data)
+        if let backupTitle, !backupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            _ = try? createSnapshot(title: backupTitle)
+        }
+        try persist(imported)
+        return imported
+    }
+
+    public func listSnapshots() throws -> [SaveSnapshot] {
+        let indexURL = snapshotsDirectory.appendingPathComponent("index.json")
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return [] }
+        let data = try Data(contentsOf: indexURL)
+        let list = try JSONDecoder().decode([SaveSnapshot].self, from: data)
+        return list.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    @discardableResult
+    public func createSnapshot(title: String) throws -> SaveSnapshot {
+        let league = try loadLeague()
+        let data = try JSONEncoder().encode(Save(version: 5, league: league))
+        let preview = SavePreview(version: 5, league: league, byteCount: data.count)
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = trimmed.isEmpty ? "\(preview.teamName) · \(preview.wins)胜\(preview.losses)负" : trimmed
+
+        let dir = snapshotsDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let fileName = "\(id).bm2027"
+        try data.write(to: dir.appendingPathComponent(fileName), options: .atomic)
+
+        let snap = SaveSnapshot(
+            id: id,
+            title: finalTitle,
+            createdAt: Date(),
+            preview: preview,
+            fileName: fileName
+        )
+
+        var list = (try? listSnapshots()) ?? []
+        list.insert(snap, at: 0)
+        if list.count > Self.maxSnapshots {
+            let overflow = list[Self.maxSnapshots...]
+            for old in overflow {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(old.fileName))
+            }
+            list = Array(list.prefix(Self.maxSnapshots))
+        }
+        try persistSnapshotIndex(list)
+        return snap
+    }
+
+    public func loadSnapshot(id: String) throws -> League {
+        let list = try listSnapshots()
+        guard let snap = list.first(where: { $0.id == id }) else {
+            throw GameError.unsupportedSave
+        }
+        let fileURL = snapshotsDirectory.appendingPathComponent(snap.fileName)
+        let data = try Data(contentsOf: fileURL)
+        let (_, league) = try Self.decodeSave(from: data)
+        try persist(league)
+        return league
+    }
+
+    public func deleteSnapshot(id: String) throws {
+        var list = try listSnapshots()
+        if let idx = list.firstIndex(where: { $0.id == id }) {
+            let removed = list.remove(at: idx)
+            try? FileManager.default.removeItem(at: snapshotsDirectory.appendingPathComponent(removed.fileName))
+            try persistSnapshotIndex(list)
+        }
+    }
+
+    private var snapshotsDirectory: URL {
+        url.deletingLastPathComponent().appendingPathComponent("snapshots", isDirectory: true)
+    }
+
+    private func persistSnapshotIndex(_ list: [SaveSnapshot]) throws {
+        let dir = snapshotsDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(list)
+        try data.write(to: dir.appendingPathComponent("index.json"), options: .atomic)
+    }
+
+    private static func decodeSave(from data: Data) throws -> (version: Int, league: League) {
+        let header = try JSONDecoder().decode(SaveHeader.self, from: data)
+        switch header.version {
+        case 5:
+            let save = try JSONDecoder().decode(Save.self, from: data)
+            return (5, save.league)
+        case 4:
+            let legacy = try JSONDecoder().decode(LegacySave.self, from: data)
+            return (4, League(season: legacy.season))
+        default:
+            throw GameError.unsupportedSave
+        }
+    }
+
     private func persist(_ league: League) throws {
         let data = try JSONEncoder().encode(Save(version: 5, league: league))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
