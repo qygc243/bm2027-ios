@@ -677,24 +677,32 @@ struct ScheduleDesk: View {
     }
 
     private var newsSection: some View {
-        let news = Array(season.userNews().prefix(3))
+        let news = Array(season.newsCenterEntries(filter: .all).prefix(3))
         return VStack(alignment: .leading, spacing: 8) {
             SectionBar(title: "新闻", detail: "全部 ›") { showNews = true }
             if news.isEmpty {
-                Text("还没有新闻，模拟比赛后这里会显示赛果和伤病。")
-                    .font(.system(size: 12, weight: .medium))
+                Text("还没有新闻，模拟比赛后这里会显示赛果、伤病和联盟动态。")
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
                     .padding(.horizontal, 13)
                     .deskCard()
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(news.enumerated()), id: \.element.id) { index, item in
-                        NewsItemRow(item: item, season: season, team: team) {
-                            if case .game(let result) = item.kind {
+                    ForEach(Array(news.enumerated()), id: \.element.id) { index, entry in
+                        NewsCenterEntryRow(
+                            entry: entry,
+                            season: season,
+                            team: team,
+                            compact: true
+                        ) {
+                            switch entry.payload {
+                            case .game(let result, _), .highlight(let result, _):
                                 game.selectedResult = result
-                            } else if case .story(let text) = item.kind, text.contains("选秀") {
+                            case .draft:
                                 Task { await game.openDraft() }
+                            default:
+                                showNews = true
                             }
                         }
                         if index < news.count - 1 {
@@ -702,7 +710,7 @@ struct ScheduleDesk: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 13)
                 .deskCard()
             }
         }
