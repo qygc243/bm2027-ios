@@ -117,6 +117,7 @@ final class GameController: ObservableObject {
     @Published var openLeaguePlayers = false
     @Published var openLeagueCoaches = false
     @Published var openWatchlist = false
+    @Published var openDraftPreview = false
     @Published var pendingTradePartnerID: Int?
     @Published var pendingTradeTargetPlayerID: Int?
     @Published var showRenewals = false
@@ -1363,6 +1364,12 @@ struct Dashboard: View {
             }
             game.desk = .more
             game.openWatchlist = true
+        }
+        if arguments.contains("-debugDraftPreview")
+            || arguments.contains("-debugDraftPreviewFilter")
+            || arguments.contains("-debugDraftPreviewMock") {
+            game.desk = .more
+            game.openDraftPreview = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

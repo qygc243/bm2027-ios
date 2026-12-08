@@ -24,7 +24,8 @@ struct MoreDesk: View {
         MoreItem(title: "赛季总结", icon: "star.fill", milestone: "M3"),
         MoreItem(title: "退役与成长", icon: "arrow.up.forward.circle.fill", milestone: "M3.6"),
         MoreItem(title: "成长履历", icon: "arrow.up.right", milestone: "M4"),
-        MoreItem(title: "我的关注", icon: "star.fill", milestone: "M5")
+        MoreItem(title: "我的关注", icon: "star.fill", milestone: "M5"),
+        MoreItem(title: "选秀前瞻", icon: "sparkles", milestone: "M5")
     ]
     private let offseasonItems = [
         MoreItem(title: "续约", icon: "pencil", milestone: "M3"),
@@ -55,6 +56,11 @@ struct MoreDesk: View {
         .accessibilityIdentifier("more-\(themeStore.revision)")
         .navigationDestination(isPresented: $game.openWatchlist) {
             WatchlistDesk(season: season, team: team, game: game)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+        }
+        .navigationDestination(isPresented: $game.openDraftPreview) {
+            DraftPreviewDesk(season: season, team: team, game: game)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
         }
@@ -132,6 +138,15 @@ struct MoreDesk: View {
         } else if item.title == "我的关注" {
             NavigationLink {
                 WatchlistDesk(season: season, team: team, game: game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "选秀前瞻" {
+            NavigationLink {
+                DraftPreviewDesk(season: season, team: team, game: game)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             } label: {
