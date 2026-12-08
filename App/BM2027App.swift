@@ -115,6 +115,7 @@ final class GameController: ObservableObject {
     @Published var openLeagueHistory = false
     @Published var openLeagueLeaders = false
     @Published var openLeaguePlayers = false
+    @Published var openLeagueCoaches = false
     @Published var openWatchlist = false
     @Published var pendingTradePartnerID: Int?
     @Published var pendingTradeTargetPlayerID: Int?
@@ -1334,6 +1335,10 @@ struct Dashboard: View {
         if arguments.contains("-debugPlayers") || arguments.contains("-debugPlayersFilter") {
             game.desk = .league
             game.openLeaguePlayers = true
+        }
+        if arguments.contains("-debugCoaches") || arguments.contains("-debugCoachesFilter") || arguments.contains("-debugCoachesDetail") {
+            game.desk = .league
+            game.openLeagueCoaches = true
         }
         if arguments.contains("-debugWatchlist") {
             if season.watchlist.isEmpty {

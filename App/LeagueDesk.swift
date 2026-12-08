@@ -73,6 +73,9 @@ struct LeagueDesk: View {
             } else if section == .players {
                 PlayerDirectoryDesk(season: season, team: team, game: game)
                     .frame(maxHeight: .infinity)
+            } else if section == .coaches {
+                CoachDirectoryDesk(season: season, team: team, game: game)
+                    .frame(maxHeight: .infinity)
             } else if section == .history {
                 historyContent
             } else {
@@ -85,6 +88,7 @@ struct LeagueDesk: View {
         .onChange(of: game.openLeagueHistory) { _ in consumeNavigationRequest() }
         .onChange(of: game.openLeagueLeaders) { _ in consumeNavigationRequest() }
         .onChange(of: game.openLeaguePlayers) { _ in consumeNavigationRequest() }
+        .onChange(of: game.openLeagueCoaches) { _ in consumeNavigationRequest() }
     }
 
     private var sectionPicker: some View {
@@ -476,6 +480,10 @@ struct LeagueDesk: View {
         if game.openLeaguePlayers {
             section = .players
             game.openLeaguePlayers = false
+        }
+        if game.openLeagueCoaches {
+            section = .coaches
+            game.openLeagueCoaches = false
         }
     }
 

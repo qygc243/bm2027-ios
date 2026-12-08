@@ -346,7 +346,7 @@ struct PlayerDirectoryDesk: View {
     private func primaryMetricValue(_ entry: PlayerDirectoryEntry) -> String {
         switch sort {
         case .overall: return "\(entry.player.rating)"
-        case .potential: return "\(entry.player.potential)"
+        case .potential: return PotentialGrade.label(for: entry.player.potential)
         case .age: return "\(entry.player.age)"
         case .salary: return PlayerDirectoryEntry.formatWan(entry.effectiveSalary)
         case .points: return entry.gamesPlayed > 0 ? String(format: "%.1f", entry.pointsPerGame) : "—"
@@ -357,7 +357,7 @@ struct PlayerDirectoryDesk: View {
 
     private func secondaryMetricValue(_ entry: PlayerDirectoryEntry) -> String {
         switch sort {
-        case .overall: return "潜 \(entry.player.potential)"
+        case .overall: return "潜 \(PotentialGrade.label(for: entry.player.potential))"
         default: return "综 \(entry.player.rating)"
         }
     }
@@ -611,7 +611,7 @@ struct WatchlistDesk: View {
                         .accessibilityLabel("取消关注")
                     }
 
-                    Text("\(entry.teamName) · \(entry.player.position.code) · \(entry.player.age)岁 · 综评 \(entry.player.rating) / 潜 \(entry.player.potential)")
+                    Text("\(entry.teamName) · \(entry.player.position.code) · \(entry.player.age)岁 · 综评 \(entry.player.rating) / 潜 \(PotentialGrade.label(for: entry.player.potential))")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)

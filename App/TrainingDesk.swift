@@ -182,7 +182,7 @@ struct TrainingDesk: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(player.potential)")
+                Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(PotentialGrade.label(for: player.potential))")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -396,7 +396,7 @@ private struct TrainingPlanSheet: View {
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                 let ratingChange = player.rating - season.openingRatings[player.id, default: player.rating]
-                Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(player.potential) · 综评 \(player.rating)（本季 \(signedValue(ratingChange))）")
+                Text("\(player.position.code) · \(player.age) 岁 · 潜力 \(PotentialGrade.label(for: player.potential)) · 综评 \(player.rating)（本季 \(signedValue(ratingChange))）")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(2)

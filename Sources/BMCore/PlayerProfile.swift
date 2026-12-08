@@ -88,10 +88,39 @@ public enum PotentialGrade {
         switch potential {
         case 11...: "S+"
         case 10: "S"
-        case 9: "A"
-        case 7...8: "B"
+        case 8...9: "A"
+        case 7: "B"
         case 6: "C"
-        default: "D"
+        case 5: "D"
+        default: "E"
+        }
+    }
+}
+
+public enum CoachSkillGrade {
+    public static func label(for value: Int) -> String {
+        switch value {
+        case 3...: "S+"
+        case 2: "S"
+        case 1: "A"
+        case 0: "B"
+        case -1: "C"
+        case -2: "D"
+        default: "E"
+        }
+    }
+}
+
+public enum LoyaltyGrade {
+    public static func label(for loyalty: Int) -> String {
+        switch loyalty {
+        case 6...: "S+"
+        case 5: "S"
+        case 4: "A"
+        case 3: "B"
+        case 2: "C"
+        case 1: "D"
+        default: "E"
         }
     }
 }

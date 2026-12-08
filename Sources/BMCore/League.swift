@@ -19,6 +19,7 @@ public struct SeasonArchive: Codable, Sendable {
     public let salaryCap: Int
     public let injuryLog: [InjuryRecord]
     public let champion: Int?
+    public let championCoachID: Int?
     public let playerLines: [SeasonPlayerLine]
     public let awards: SeasonAwards?
     public let summary: SeasonSummary?
@@ -31,6 +32,7 @@ public struct SeasonArchive: Codable, Sendable {
         salaryCap: Int,
         injuryLog: [InjuryRecord],
         champion: Int?,
+        championCoachID: Int? = nil,
         playerLines: [SeasonPlayerLine],
         awards: SeasonAwards? = nil,
         summary: SeasonSummary? = nil,
@@ -42,6 +44,7 @@ public struct SeasonArchive: Codable, Sendable {
         self.salaryCap = salaryCap
         self.injuryLog = injuryLog
         self.champion = champion
+        self.championCoachID = championCoachID
         self.playerLines = playerLines
         self.awards = awards
         self.summary = summary
@@ -59,6 +62,9 @@ public struct SeasonArchive: Codable, Sendable {
         salaryCap = season.salaryCap
         injuryLog = season.injuryLog
         champion = season.postseason?.championID
+        championCoachID = champion.flatMap { cid in
+            season.coaches.first { $0.teamID == cid && !$0.retired }?.id
+        }
         awards = season.awards
         summary = season.summary
         transitionReport = season.seasonTransitionReport

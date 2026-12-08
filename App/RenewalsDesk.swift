@@ -305,7 +305,7 @@ struct RenewalDesk: View {
     }
 
     private func loyaltyLabel(_ value: Int) -> String {
-        ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
+        LoyaltyGrade.label(for: value)
     }
 
 }
@@ -544,7 +544,7 @@ private struct RenewalNegotiationSheet: View {
     }
 
     private func loyaltyLabel(_ value: Int) -> String {
-        ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
+        LoyaltyGrade.label(for: value)
     }
 
     private var summaryCard: some View {

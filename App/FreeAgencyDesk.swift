@@ -459,7 +459,7 @@ struct FreeAgencyDesk: View {
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(Theme.gold)
                 }
-                Text("主教练 · \(coach.age) 岁 · 开发 \(coach.techDev) · 忠诚 \(loyaltyLabel(coach.loyalty))")
+                Text("主教练 · \(coach.age) 岁 · 执教 \(CoachSkillGrade.label(for: coach.techLevel)) · 培养 \(CoachSkillGrade.label(for: coach.techDev)) · 忠诚 \(LoyaltyGrade.label(for: coach.loyalty))")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -792,7 +792,7 @@ struct FreeAgencyDesk: View {
     }
 
     private func loyaltyLabel(_ value: Int) -> String {
-        ["D", "C", "B", "A", "S", "S+"][min(5, max(0, value - 1))]
+        LoyaltyGrade.label(for: value)
     }
 
     private enum Section: String, CaseIterable, Hashable {
