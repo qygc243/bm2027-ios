@@ -398,6 +398,50 @@ public actor GameStore {
         return season
     }
 
+    public func startNewLeague(options: NewLeagueOptions) throws -> League {
+        let season = try Season(roster: .bundled(), options: options)
+        let league = League(season: season)
+        try persist(league)
+        return league
+    }
+
+    public func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.setDifficulty(difficulty)
+        season.setSalaryCap(salaryCap)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func updateTeam(_ draft: TeamEditDraft) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.updateTeam(draft)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func resetTeamToDefault(_ teamID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.resetTeamToDefault(teamID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func switchUserTeam(to teamID: Int) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        try season.switchUserTeam(to: teamID)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     private func persist(_ league: League) throws {
         let data = try JSONEncoder().encode(Save(version: 5, league: league))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

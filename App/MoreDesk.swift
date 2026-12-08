@@ -163,6 +163,15 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+        } else if item.title == "联盟编辑" {
+            NavigationLink {
+                LeagueEditorDesk(season: season, team: team)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
         } else if item.title == "续约" {
             Button {
                 game.showRenewals = true

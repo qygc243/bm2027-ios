@@ -857,6 +857,57 @@ final class GameController: ObservableObject {
         }
     }
 
+    func startNewLeague(options: NewLeagueOptions) {
+        Task {
+            await perform("正在开启新存档…") {
+                let league = try await store.startNewLeague(options: options)
+                season = league.season
+                archives = league.history
+                selectedResult = nil
+                liveReplayResult = nil
+                desk = .home
+            }
+        }
+    }
+
+    func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) {
+        Task {
+            do {
+                season = try await store.updateLeagueRules(difficulty: difficulty, salaryCap: salaryCap)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func updateTeam(_ draft: TeamEditDraft) {
+        Task {
+            do {
+                season = try await store.updateTeam(draft)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func resetTeamToDefault(_ teamID: Int) {
+        Task {
+            do {
+                season = try await store.resetTeamToDefault(teamID)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func switchUserTeam(to teamID: Int) {
+        Task {
+            await perform("正在切换执教球队…") {
+                season = try await store.switchUserTeam(to: teamID)
+            }
+        }
+    }
+
     private func perform(_ status: String, _ action: () async throws -> Void) async {
         guard !busy else { return }
         self.status = status
@@ -891,6 +942,7 @@ struct Dashboard: View {
     @State private var debugPlayerDetail: PlayerDetailRequest?
     @State private var debugPlayerEditor: PlayerEditorRequest?
     @State private var debugComparePresented = false
+    @State private var debugLeagueEditorPresented = false
     @State private var inspectedDebugPlayerArguments = false
     @State private var tabPageScrollOffset: CGFloat = 0
     @State private var tabPageScrollOrigin: CGFloat?
@@ -1138,6 +1190,24 @@ struct Dashboard: View {
                     initialRightID: rightID,
                     initialTab: args.contains("-debugPlayerCompareStats") ? 1 : 0,
                     openPickerOnAppear: args.contains("-debugPlayerComparePicker")
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugLeagueEditorPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                let editTeamID = args.contains("-debugEditTeam")
+                    ? (season.teams.first(where: { $0.code == "OKC" })?.id ?? season.teams.first(where: { $0.id != team.id })?.id)
+                    : nil
+                LeagueEditorDesk(
+                    season: season,
+                    team: team,
+                    isModal: true,
+                    initialTab: args.contains("-debugLeaguePayroll") ? 1 : 0,
+                    initialEditTeamID: editTeamID,
+                    openNewCareerOnAppear: args.contains("-debugNewCareer")
                 )
                 .environmentObject(themeStore)
                 .environmentObject(game)
@@ -1497,6 +1567,12 @@ struct Dashboard: View {
             || arguments.contains("-debugPlayerCompareStats")
             || arguments.contains("-debugPlayerComparePicker") {
             debugComparePresented = true
+        }
+        if arguments.contains("-debugNewCareer")
+            || arguments.contains("-debugLeagueEditor")
+            || arguments.contains("-debugLeaguePayroll")
+            || arguments.contains("-debugEditTeam") {
+            debugLeagueEditorPresented = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

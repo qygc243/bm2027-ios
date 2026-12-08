@@ -20,11 +20,20 @@ public enum Position: Int, Codable, CaseIterable, Equatable, Hashable, Sendable 
 
 public struct Team: Codable, Identifiable, Sendable {
     public let id: Int
-    public let code: String
-    public let city: String
-    public let name: String
-    public let conference: Conference
+    public internal(set) var code: String
+    public internal(set) var city: String
+    public internal(set) var name: String
+    public internal(set) var conference: Conference
     public let division: Int
+
+    public init(id: Int, code: String, city: String, name: String, conference: Conference, division: Int) {
+        self.id = id
+        self.code = code
+        self.city = city
+        self.name = name
+        self.conference = conference
+        self.division = division
+    }
 }
 
 public struct PlayerHonors: Codable, Sendable {

@@ -1,0 +1,1191 @@
+import BMCore
+import SwiftUI
+
+private enum LeagueEditorTab: Int, CaseIterable, Identifiable {
+    case rulesAndTeams
+    case payrollOverview
+
+    var id: Int { rawValue }
+    var title: String { self == .rulesAndTeams ? "球队与规则" : "联盟薪资总览" }
+}
+
+private enum ConferenceFilter: Int, CaseIterable, Identifiable {
+    case all, east, west
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .all: "全部 30 队"
+        case .east: "东部 15"
+        case .west: "西部 15"
+        }
+    }
+}
+
+private func formatBillionSalary(_ amount: Int) -> String {
+    let absVal = abs(amount)
+    let sign = amount < 0 ? "-" : ""
+    if absVal >= 100_000_000 {
+        return String(format: "%@$%.2f亿", sign, Double(absVal) / 100_000_000.0)
+    } else if absVal >= 10_000 {
+        let wan = Int((Double(absVal) / 10_000.0).rounded())
+        return "\(sign)$\(wan.formatted(.number.grouping(.automatic)))万"
+    }
+    return "\(sign)$\(absVal)"
+}
+
+private func formatCapStep(_ amount: Int) -> String {
+    String(format: "$%.2f 亿", Double(amount) / 100_000_000.0)
+}
+
+// MARK: - League Editor Desk
+
+@MainActor
+struct LeagueEditorDesk: View {
+    let season: Season
+    let team: Team
+    let isModal: Bool
+    let initialTab: Int
+    let initialEditTeamID: Int?
+    let openNewCareerOnAppear: Bool
+
+    @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var avatars: AvatarStore
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var game: GameController
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var tab: LeagueEditorTab
+    @State private var selectedDifficulty: LeagueDifficulty
+    @State private var sliderCap: Double
+    @State private var payrollSort: LeaguePayrollSort = .payroll
+    @State private var payrollAscending = false
+    @State private var expandedTeamID: Int? = nil
+    @State private var editingTeam: Team? = nil
+    @State private var showNewCareer = false
+    @State private var inspectPlayer: Player? = nil
+
+    init(
+        season: Season,
+        team: Team,
+        isModal: Bool = false,
+        initialTab: Int = 0,
+        initialEditTeamID: Int? = nil,
+        openNewCareerOnAppear: Bool = false
+    ) {
+        self.season = season
+        self.team = team
+        self.isModal = isModal
+        self.initialTab = initialTab
+        self.initialEditTeamID = initialEditTeamID
+        self.openNewCareerOnAppear = openNewCareerOnAppear
+        _tab = State(initialValue: LeagueEditorTab(rawValue: initialTab) ?? .rulesAndTeams)
+        _selectedDifficulty = State(initialValue: season.difficulty)
+        _sliderCap = State(initialValue: Double(min(max(season.salaryCap, NewLeagueOptions.minSalaryCap), NewLeagueOptions.maxSalaryCap)))
+    }
+
+    private var currentSeason: Season { game.season ?? season }
+    private var currentTeam: Team { currentSeason.team(currentSeason.userTeamID) ?? team }
+
+    private var overview: LeaguePayrollOverview {
+        currentSeason.leaguePayrollOverview(sort: payrollSort, ascending: payrollAscending)
+    }
+
+    var body: some View {
+        let _ = themeStore.revision
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            VStack(spacing: 0) {
+                if isModal {
+                    modalTopBar
+                }
+                tabBar
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 12) {
+                        if tab == .rulesAndTeams {
+                            globalRulesCard
+                            teamsEditorCard
+                        } else {
+                            payrollKpiCard
+                            payrollSortBar
+                            payrollListCard
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+        .navigationTitle(isModal ? "" : "联盟编辑")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if !isModal {
+                    Button {
+                        showNewCareer = true
+                    } label: {
+                        Text("新开档")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.mint)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(Theme.active, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .onAppear {
+            if openNewCareerOnAppear {
+                showNewCareer = true
+            } else if let tid = initialEditTeamID, let found = currentSeason.team(tid) {
+                editingTeam = found
+            }
+        }
+        .onChange(of: currentSeason.salaryCap) { newVal in
+            let clamped = Double(min(max(newVal, NewLeagueOptions.minSalaryCap), NewLeagueOptions.maxSalaryCap))
+            if abs(sliderCap - clamped) > 100_000 {
+                sliderCap = clamped
+            }
+        }
+        .onChange(of: currentSeason.difficulty) { newDiff in
+            selectedDifficulty = newDiff
+        }
+        .fullScreenCover(item: $editingTeam) { target in
+            TeamEditDesk(season: currentSeason, team: target)
+                .environmentObject(assets)
+                .environmentObject(avatars)
+                .environmentObject(themeStore)
+                .environmentObject(game)
+        }
+        .fullScreenCover(isPresented: $showNewCareer) {
+            NewCareerDesk(season: currentSeason)
+                .environmentObject(assets)
+                .environmentObject(avatars)
+                .environmentObject(themeStore)
+                .environmentObject(game)
+        }
+        .fullScreenCover(item: $inspectPlayer) { target in
+            PlayerDetailSheet(
+                playerID: target.id,
+                season: currentSeason,
+                team: currentTeam
+            )
+            .environmentObject(assets)
+            .environmentObject(avatars)
+            .environmentObject(themeStore)
+            .environmentObject(game)
+        }
+    }
+
+    private var modalTopBar: some View {
+        ZStack {
+            Text("联盟编辑")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.ink)
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.chip, in: Circle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Button { showNewCareer = true } label: {
+                    Text("新开档")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(Theme.mint)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Theme.active, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(LeagueEditorTab.allCases) { item in
+                let on = tab == item
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { tab = item }
+                } label: {
+                    VStack(spacing: 7) {
+                        Text(item.title)
+                            .font(.system(size: 14, weight: on ? .bold : .semibold))
+                            .foregroundStyle(on ? Theme.mint : Theme.muted)
+                        Rectangle()
+                            .fill(on ? Theme.mint : Color.clear)
+                            .frame(width: 68, height: 2.5)
+                            .clipShape(Capsule())
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    // MARK: - Tab 1: Rules & Teams
+
+    private var globalRulesCard: some View {
+        let capVal = Int((sliderCap / 1_000_000).rounded()) * 1_000_000
+        let hardVal = SalaryRules.hardCap(for: capVal)
+        let mleVal = SalaryRules.midLevelException(for: capVal)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("联盟全局规则")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("即时生效")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("经营难度")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text(selectedDifficulty.summary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 8)
+                difficultyPicker(selection: selectedDifficulty) { next in
+                    selectedDifficulty = next
+                    game.updateLeagueRules(difficulty: next, salaryCap: capVal)
+                }
+            }
+
+            Divider().overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("联盟工资帽")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Text(formatCapStep(capVal))
+                        .font(.system(size: 14, weight: .heavy).monospacedDigit())
+                        .foregroundStyle(Theme.mint)
+                }
+
+                CapTrackSlider(
+                    value: $sliderCap,
+                    range: Double(NewLeagueOptions.minSalaryCap)...Double(NewLeagueOptions.maxSalaryCap),
+                    step: 5_000_000
+                ) { finalVal in
+                    let rounded = Int((finalVal / 1_000_000).rounded()) * 1_000_000
+                    game.updateLeagueRules(difficulty: selectedDifficulty, salaryCap: rounded)
+                }
+
+                Text("硬工资帽 \(formatCapStep(hardVal)) · 全额中产 \(formatBillionSalary(mleVal))")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(14)
+        .deskCard()
+    }
+
+    private var teamsEditorCard: some View {
+        let sorted = currentSeason.teams.sorted { lhs, rhs in
+            if lhs.id == currentSeason.userTeamID { return true }
+            if rhs.id == currentSeason.userTeamID { return false }
+            let la = currentSeason.teamAverageRating(lhs.id)
+            let ra = currentSeason.teamAverageRating(rhs.id)
+            return la == ra ? lhs.id < rhs.id : la > ra
+        }
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("30 支球队编辑")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("点球队改名或接管执教")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.bottom, 4)
+
+            ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, t in
+                let isUser = t.id == currentSeason.userTeamID
+                let avg = currentSeason.teamAverageRating(t.id)
+                let pay = currentSeason.payroll(t.id)
+                Button {
+                    editingTeam = t
+                } label: {
+                    HStack(spacing: 10) {
+                        TeamMark(team: t, warm: false, size: 32, bare: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text("\(t.city) \(t.name)")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                if isUser {
+                                    Text("本队")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(Theme.mint)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Theme.active, in: RoundedRectangle(cornerRadius: 4))
+                                }
+                            }
+                            Text("\(t.code) · \(t.conference == .east ? "东部" : "西部") · \(currentSeason.roster(t.id).count) 人")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("\(avg)")
+                                .font(.system(size: 15, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(Theme.mint)
+                            Text(formatBillionSalary(pay))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.muted.opacity(0.6))
+                    }
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if idx < sorted.count - 1 {
+                    Divider().overlay(Theme.line)
+                }
+            }
+        }
+        .padding(14)
+        .deskCard()
+    }
+
+    // MARK: - Tab 2: Payroll Overview
+
+    private var payrollKpiCard: some View {
+        let ov = overview
+        return HStack(spacing: 0) {
+            kpiCell(formatBillionSalary(ov.salaryCap), label: "工资帽", color: Theme.mint)
+            kpiCell(formatBillionSalary(ov.hardCap), label: "硬工资帽", color: Theme.ink)
+            kpiCell(formatBillionSalary(ov.averagePayroll), label: "联盟均薪", color: Theme.ink)
+            kpiCell("\(ov.overCapCount) 队", label: "超帽队数", color: Color(red: 0.85, green: 0.47, blue: 0.02))
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .deskCard()
+    }
+
+    private func kpiCell(_ value: String, label: String, color: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.system(size: 15.5, weight: .heavy).monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var payrollSortBar: some View {
+        HStack(spacing: 0) {
+            ForEach(LeaguePayrollSort.allCases) { item in
+                let on = payrollSort == item
+                Button {
+                    if payrollSort == item {
+                        payrollAscending.toggle()
+                    } else {
+                        payrollSort = item
+                        payrollAscending = false
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(item.title)
+                            .font(.system(size: 12.5, weight: on ? .bold : .medium))
+                        if on {
+                            Text(payrollAscending ? "↑" : "↓")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                    }
+                    .foregroundStyle(on ? Theme.mint : Theme.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var payrollListCard: some View {
+        let ov = overview
+        let hardMax = max(Double(ov.hardCap), 1)
+        let capFraction = min(1.0, Double(ov.salaryCap) / hardMax)
+
+        return VStack(spacing: 0) {
+            ForEach(Array(ov.rows.enumerated()), id: \.element.id) { idx, row in
+                let ratio = min(1.0, Double(row.payroll) / hardMax)
+                let barColor: Color = row.isNearHardCap
+                    ? Color(red: 0.86, green: 0.24, blue: 0.24)
+                    : (row.capRoom < 0 ? Color(red: 0.85, green: 0.47, blue: 0.02) : Theme.mint)
+                let statusText: String = row.capRoom >= 0
+                    ? "空间 \(formatBillionSalary(row.capRoom))"
+                    : "超帽 \(formatBillionSalary(-row.capRoom))"
+                let isExpanded = expandedTeamID == row.team.id
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            expandedTeamID = isExpanded ? nil : row.team.id
+                        }
+                    } label: {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text("\(idx + 1)")
+                                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(Theme.muted)
+                                    .frame(width: 18)
+                                TeamMark(team: row.team, warm: false, size: 22, bare: true)
+                                HStack(spacing: 5) {
+                                    Text("\(row.team.city) \(row.team.name)")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(Theme.ink)
+                                        .lineLimit(1)
+                                    if row.isUserTeam {
+                                        Text("本队")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(Theme.mint)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Theme.active, in: RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
+                                Spacer()
+                                Text(formatBillionSalary(row.payroll))
+                                    .font(.system(size: 13, weight: .heavy).monospacedDigit())
+                                    .foregroundStyle(Theme.ink)
+                            }
+
+                            HStack(spacing: 8) {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(Theme.line)
+                                            .frame(height: 6)
+                                        Capsule()
+                                            .fill(barColor)
+                                            .frame(width: max(4, geo.size.width * ratio), height: 6)
+                                        Rectangle()
+                                            .fill(Theme.ink.opacity(0.45))
+                                            .frame(width: 1.5, height: 10)
+                                            .offset(x: geo.size.width * capFraction)
+                                    }
+                                }
+                                .frame(height: 10)
+                                .padding(.leading, 26)
+
+                                Text(statusText)
+                                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(barColor)
+                                    .frame(minWidth: 88, alignment: .trailing)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("队均综评 \(row.avgRating) · 阵容 \(row.rosterCount) 人 · 到期 \(row.expiringCount) 人")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Theme.muted)
+                                Spacer()
+                                Text("长按球员看详情")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            HStack(spacing: 6) {
+                                ForEach(row.topPlayers) { p in
+                                    HStack(spacing: 5) {
+                                        PlayerCard(playerID: p.id, name: p.name, width: 22)
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            Text(p.name)
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundStyle(Theme.ink)
+                                                .lineLimit(1)
+                                            Text("\(formatBillionSalary(p.salary))/\(p.contractYears)年")
+                                                .font(.system(size: 9.5).monospacedDigit())
+                                                .foregroundStyle(Theme.muted)
+                                        }
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 5)
+                                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 9))
+                                    .onLongPressGesture { inspectPlayer = p }
+                                    .onTapGesture { inspectPlayer = p }
+                                }
+                            }
+                        }
+                        .padding(.leading, 26)
+                        .padding(.top, 4)
+                    }
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .background(row.isUserTeam ? Theme.active.opacity(0.45) : Color.clear)
+
+                if idx < ov.rows.count - 1 {
+                    Divider().overlay(Theme.line).padding(.horizontal, 12)
+                }
+            }
+        }
+        .deskCard()
+    }
+}
+
+// MARK: - New Career Desk
+
+@MainActor
+struct NewCareerDesk: View {
+    let season: Season
+
+    @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var avatars: AvatarStore
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var game: GameController
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedTeamID: Int
+    @State private var confFilter: ConferenceFilter = .all
+    @State private var difficulty: LeagueDifficulty = .standard
+    @State private var initialCap: Int = NewLeagueOptions.defaultSalaryCap
+    @State private var injuriesAndStamina = true
+    @State private var confirmOverwrite = false
+    @State private var inspectPlayer: Player? = nil
+
+    init(season: Season) {
+        self.season = season
+        _selectedTeamID = State(initialValue: season.userTeamID)
+    }
+
+    private var selectedTeam: Team {
+        season.team(selectedTeamID) ?? season.teams.first!
+    }
+
+    private var filteredTeams: [Team] {
+        let base: [Team]
+        switch confFilter {
+        case .all: base = season.teams
+        case .east: base = season.teams.filter { $0.conference == .east }
+        case .west: base = season.teams.filter { $0.conference == .west }
+        }
+        return base.sorted { lhs, rhs in
+            let la = season.teamAverageRating(lhs.id)
+            let ra = season.teamAverageRating(rhs.id)
+            return la == ra ? lhs.id < rhs.id : la > ra
+        }
+    }
+
+    var body: some View {
+        let _ = themeStore.revision
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            VStack(spacing: 0) {
+                topBar
+                VStack(spacing: 10) {
+                    selectedHeroCard
+                    conferenceTabs
+                    ScrollView(showsIndicators: false) {
+                        teamGrid
+                            .padding(.vertical, 2)
+                    }
+                    rulesCard
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                bottomCTA
+            }
+        }
+        .alert("确认新建存档？", isPresented: $confirmOverwrite) {
+            Button("取消", role: .cancel) {}
+            Button("覆盖并开档", role: .destructive) {
+                let opts = NewLeagueOptions(
+                    userTeamID: selectedTeam.id,
+                    difficulty: difficulty,
+                    initialSalaryCap: initialCap,
+                    injuriesEnabled: injuriesAndStamina,
+                    staminaEnabled: injuriesAndStamina
+                )
+                game.startNewLeague(options: opts)
+                themeStore.setTeamCode(selectedTeam.code)
+                dismiss()
+            }
+        } message: {
+            Text("将以「\(selectedTeam.city) \(selectedTeam.name)」身份开启新赛季，当前存档进度将被替换。")
+        }
+        .fullScreenCover(item: $inspectPlayer) { target in
+            PlayerDetailSheet(
+                playerID: target.id,
+                season: season,
+                team: selectedTeam
+            )
+            .environmentObject(assets)
+            .environmentObject(avatars)
+            .environmentObject(themeStore)
+            .environmentObject(game)
+        }
+    }
+
+    private var topBar: some View {
+        ZStack {
+            Text("新建存档")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.ink)
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.chip, in: Circle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    private var selectedHeroCard: some View {
+        let t = selectedTeam
+        let avg = season.teamAverageRating(t.id)
+        let pay = season.payroll(t.id)
+        let squad = season.roster(t.id)
+        let tier = season.teamTierLabel(t.id)
+        let stars = Array(squad.sorted { $0.rating > $1.rating }.prefix(2))
+
+        return HStack(spacing: 12) {
+            TeamMark(team: t, warm: false, size: 52, bare: true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("\(t.city) \(t.name)")
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text("\(t.conference == .east ? "东部" : "西部") · \(tier)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Theme.mint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.active, in: RoundedRectangle(cornerRadius: 5))
+                }
+                Text("队均综评 \(avg) · 总薪资 \(formatBillionSalary(pay)) · \(squad.count) 人")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 6) {
+                    ForEach(stars) { p in
+                        HStack(spacing: 4) {
+                            PlayerCard(playerID: p.id, name: p.name, width: 18)
+                            Text("\(shortPlayerName(p.name)) \(p.rating)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Theme.chip, in: Capsule())
+                        .onLongPressGesture { inspectPlayer = p }
+                        .onTapGesture { inspectPlayer = p }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(13)
+        .background(
+            LinearGradient(
+                colors: [Theme.active.opacity(0.65), Theme.panel],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Theme.mint.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private var conferenceTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(ConferenceFilter.allCases) { item in
+                let on = confFilter == item
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { confFilter = item }
+                } label: {
+                    VStack(spacing: 6) {
+                        Text(item.title)
+                            .font(.system(size: 13.5, weight: on ? .bold : .semibold))
+                            .foregroundStyle(on ? Theme.mint : Theme.muted)
+                        Rectangle()
+                            .fill(on ? Theme.mint : Color.clear)
+                            .frame(width: 54, height: 2.5)
+                            .clipShape(Capsule())
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+    }
+
+    private var teamGrid: some View {
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        return LazyVGrid(columns: cols, spacing: 8) {
+            ForEach(filteredTeams) { t in
+                let on = t.id == selectedTeamID
+                let avg = season.teamAverageRating(t.id)
+                let tier = season.teamTierLabel(t.id)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { selectedTeamID = t.id }
+                } label: {
+                    VStack(spacing: 4) {
+                        TeamMark(team: t, warm: false, size: 34, bare: true)
+                        Text(t.name)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text("均评 \(avg) · \(tier)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 6)
+                    .background(
+                        on ? Theme.active.opacity(0.8) : Theme.panel,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(on ? Theme.mint : Theme.line, lineWidth: on ? 1.5 : 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var rulesCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("开档规则")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("可随时在联盟编辑修改")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+            }
+
+            HStack {
+                Text("经营难度")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                difficultyPicker(selection: difficulty) { difficulty = $0 }
+            }
+
+            Divider().overlay(Theme.line)
+
+            HStack {
+                Text("初始工资帽")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                HStack(spacing: 10) {
+                    Button {
+                        initialCap = max(NewLeagueOptions.minSalaryCap, initialCap - 5_000_000)
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 26, height: 26)
+                            .background(Theme.chip, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Text(formatCapStep(initialCap))
+                        .font(.system(size: 13.5, weight: .heavy).monospacedDigit())
+                        .foregroundStyle(Theme.mint)
+                        .frame(minWidth: 68)
+
+                    Button {
+                        initialCap = min(NewLeagueOptions.maxSalaryCap, initialCap + 5_000_000)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 26, height: 26)
+                            .background(Theme.chip, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider().overlay(Theme.line)
+
+            HStack {
+                Text("伤病与体能系统")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                HStack(spacing: 2) {
+                    toggleChip("开启", active: injuriesAndStamina) { injuriesAndStamina = true }
+                    toggleChip("关闭", active: !injuriesAndStamina) { injuriesAndStamina = false }
+                }
+                .padding(2)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(14)
+        .deskCard()
+    }
+
+    private var bottomCTA: some View {
+        Button {
+            confirmOverwrite = true
+        } label: {
+            Text("以\(selectedTeam.name)身份开档")
+                .font(.system(size: 15, weight: .heavy))
+                .foregroundStyle(Color(red: 0.02, green: 0.09, blue: 0.05))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Theme.mint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(Theme.background)
+    }
+
+    private func shortPlayerName(_ full: String) -> String {
+        if let last = full.split(separator: "·").last {
+            return String(last)
+        }
+        return full
+    }
+}
+
+// MARK: - Single Team Edit Desk
+
+@MainActor
+struct TeamEditDesk: View {
+    let season: Season
+    let team: Team
+
+    @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var game: GameController
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var city: String
+    @State private var name: String
+    @State private var code: String
+    @State private var conference: Conference
+    @State private var confirmTakeover = false
+
+    init(season: Season, team: Team) {
+        self.season = season
+        self.team = team
+        _city = State(initialValue: team.city)
+        _name = State(initialValue: team.name)
+        _code = State(initialValue: team.code)
+        _conference = State(initialValue: team.conference)
+    }
+
+    private var canSave: Bool {
+        !city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        let _ = themeStore.revision
+        let isUser = team.id == (game.season?.userTeamID ?? season.userTeamID)
+        let avg = season.teamAverageRating(team.id)
+        let pay = season.payroll(team.id)
+
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            VStack(spacing: 0) {
+                ZStack {
+                    Text("编辑球队")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    HStack {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 34, height: 34)
+                                .background(Theme.chip, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            let draft = TeamEditDraft(
+                                teamID: team.id,
+                                city: city,
+                                name: name,
+                                code: code,
+                                conference: conference
+                            )
+                            game.updateTeam(draft)
+                            dismiss()
+                        } label: {
+                            Text("保存")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(canSave ? Theme.mint : Theme.muted)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Theme.active, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
+                        }
+                        .disabled(!canSave)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 12) {
+                        VStack(spacing: 6) {
+                            TeamMark(team: team, warm: false, size: 56, bare: true)
+                            Text("\(city) \(name)")
+                                .font(.system(size: 18, weight: .heavy))
+                                .foregroundStyle(Theme.ink)
+                            Text("\(conference == .east ? "东部" : "西部") · 队均综评 \(avg) · 总薪资 \(formatBillionSalary(pay))")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .deskCard()
+
+                        VStack(spacing: 0) {
+                            formTextRow("城市名", text: $city)
+                            Divider().overlay(Theme.line)
+                            formTextRow("球队名", text: $name)
+                            Divider().overlay(Theme.line)
+                            formTextRow("3 字缩写", text: $code, monospaced: true)
+                            Divider().overlay(Theme.line)
+                            HStack {
+                                Text("所属分区")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Theme.ink)
+                                Spacer()
+                                HStack(spacing: 2) {
+                                    toggleChip("东部", active: conference == .east) { conference = .east }
+                                    toggleChip("西部", active: conference == .west) { conference = .west }
+                                }
+                                .padding(2)
+                                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .padding(.vertical, 11)
+                        }
+                        .padding(.horizontal, 14)
+                        .deskCard()
+
+                        if !isUser {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("球队接管（上帝模式）")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Theme.ink)
+                                Text("不重开当前存档，直接切换为该队总经理继续执教，原球队交由 AI 自动管理。")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Theme.muted)
+                                Button {
+                                    confirmTakeover = true
+                                } label: {
+                                    Text("切换执教 \(name)")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(Theme.mint)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .background(Theme.active, in: RoundedRectangle(cornerRadius: 12))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .stroke(Theme.mint.opacity(0.28), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(14)
+                            .deskCard()
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("恢复默认")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                            Text("将该队名称、城市与缩写恢复为开档初始设定。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.muted)
+                            Button {
+                                game.resetTeamToDefault(team.id)
+                                dismiss()
+                            } label: {
+                                Text("恢复默认队名与分区")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(Theme.ink)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11)
+                                            .stroke(Theme.line, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(14)
+                        .deskCard()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .alert("切换执教 \(name)？", isPresented: $confirmTakeover) {
+            Button("取消", role: .cancel) {}
+            Button("确认接管") {
+                game.switchUserTeam(to: team.id)
+                themeStore.setTeamCode(team.code)
+                dismiss()
+            }
+        } message: {
+            Text("当前赛季进度和全部数据都将保留，你可以随时再切回其他球队。")
+        }
+    }
+
+    private func formTextRow(_ title: String, text: Binding<String>, monospaced: Bool = false) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+            Spacer()
+            TextField(title, text: text)
+                .multilineTextAlignment(.trailing)
+                .font(monospaced ? .system(size: 14, weight: .bold, design: .monospaced) : .system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: 160)
+        }
+        .padding(.vertical, 9)
+    }
+}
+
+// MARK: - Shared Controls
+
+private func difficultyPicker(
+    selection: LeagueDifficulty,
+    onSelect: @escaping (LeagueDifficulty) -> Void
+) -> some View {
+    HStack(spacing: 2) {
+        ForEach(LeagueDifficulty.allCases) { item in
+            toggleChip(item.title, active: selection == item) {
+                onSelect(item)
+            }
+        }
+    }
+    .padding(2)
+    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+}
+
+private func toggleChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title)
+            .font(.system(size: 11.5, weight: .bold))
+            .foregroundStyle(active ? Color(red: 0.02, green: 0.09, blue: 0.05) : Theme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(active ? Theme.mint : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+    .buttonStyle(.plain)
+}
+
+private struct CapTrackSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let onCommit: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let span = max(1, range.upperBound - range.lowerBound)
+            let frac = CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Theme.line)
+                    .frame(height: 5)
+                Capsule()
+                    .fill(Theme.mint)
+                    .frame(width: w * frac, height: 5)
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Theme.mint, lineWidth: 2.5))
+                    .frame(width: 16, height: 16)
+                    .offset(x: max(0, min(w - 16, w * frac - 8)))
+            }
+            .frame(height: 22)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { g in
+                        let f = min(1, max(0, g.location.x / w))
+                        let raw = range.lowerBound + Double(f) * span
+                        let snapped = (raw / step).rounded() * step
+                        value = min(range.upperBound, max(range.lowerBound, snapped))
+                    }
+                    .onEnded { _ in
+                        onCommit(value)
+                    }
+            )
+        }
+        .frame(height: 22)
+    }
+}

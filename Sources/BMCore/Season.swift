@@ -85,10 +85,11 @@ public struct SeasonMilestone: Identifiable, Equatable, Sendable {
 }
 
 public struct Season: Codable, Sendable {
-    public let teams: [Team]
+    public internal(set) var teams: [Team]
     public internal(set) var players: [Player]
     public internal(set) var coaches: [Coach]
-    public let userTeamID: Int
+    public internal(set) var userTeamID: Int
+    public internal(set) var difficulty: LeagueDifficulty = .standard
     public let leagueCalendar: LeagueCalendar
     public internal(set) var foundingYear: Int
     public internal(set) var openingRatings: [Int: Int] = [:]
@@ -292,6 +293,7 @@ public struct Season: Codable, Sendable {
         })
         injuriesEnabled = previous.injuriesEnabled
         staminaEnabled = previous.staminaEnabled
+        difficulty = previous.difficulty
         injuryLog = []
         salaryIndex = nextSalaryIndex
         salaryPenalties = previous.nextSeasonSalaryPenalties
@@ -1701,7 +1703,10 @@ public struct Season: Codable, Sendable {
                     }
                 } else if minutes > 0 && healthyCounts[teamID, default: 0] > 12 {
                     let injuryCheckMaximum = max(0, 99 - minutes)
-                    let injuryCheck = Self.randomInt(0...injuryCheckMaximum, random: &random) < 5
+                    let baseInjuryTrigger = Self.randomInt(0...injuryCheckMaximum, random: &random) < 5
+                    let injuryCheck = baseInjuryTrigger && (
+                        difficulty != .casual || Self.randomInt(0...99, random: &random) >= 25
+                    )
                     if injuryCheck {
                         let fatigueCheck = Self.randomInt(0...99, random: &random)
                         let threshold = (players[index].energy + players[index].physique) / 2
@@ -1774,7 +1779,7 @@ public struct Season: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case teams, players, coaches, userTeamID, leagueCalendar, calendar, day, results, records
+        case teams, players, coaches, userTeamID, difficulty, leagueCalendar, calendar, day, results, records
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
@@ -1793,6 +1798,7 @@ public struct Season: Codable, Sendable {
         players = try container.decode([Player].self, forKey: .players)
         coaches = try container.decode([Coach].self, forKey: .coaches)
         userTeamID = try container.decode(Int.self, forKey: .userTeamID)
+        difficulty = try container.decodeIfPresent(LeagueDifficulty.self, forKey: .difficulty) ?? .standard
         leagueCalendar = try container.decode(LeagueCalendar.self, forKey: .leagueCalendar)
         calendar = try container.decode([[Fixture]].self, forKey: .calendar)
         day = try container.decode(Int.self, forKey: .day)
