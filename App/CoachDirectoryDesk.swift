@@ -276,7 +276,15 @@ struct CoachDirectoryDesk: View {
         let isTopDev = entry.coach.techDev >= 2
 
         return HStack(spacing: 11) {
-            coachBadge(entry, size: 38)
+            CoachAvatar(
+                coach: entry.coach,
+                team: entry.isFreeAgent ? nil : season.team(entry.coach.teamID),
+                width: 40,
+                height: 44,
+                cornerRadius: 10,
+                showTeamCornerBadge: true
+            )
+            .environmentObject(assets)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -340,26 +348,6 @@ struct CoachDirectoryDesk: View {
         }
         .onLongPressGesture(minimumDuration: 0.38) {
             selectedEntry = entry
-        }
-    }
-
-    @ViewBuilder
-    private func coachBadge(_ entry: CoachDirectoryEntry, size: CGFloat) -> some View {
-        if !entry.isFreeAgent, let coachTeam = season.team(entry.coach.teamID) {
-            TeamMark(team: coachTeam, size: size, bare: true)
-                .environmentObject(assets)
-        } else {
-            ZStack {
-                Circle()
-                    .fill(Color(red: 0.37, green: 0.65, blue: 0.98).opacity(0.16))
-                    .overlay {
-                        Circle().strokeBorder(Color(red: 0.37, green: 0.65, blue: 0.98).opacity(0.32))
-                    }
-                Text("自")
-                    .font(.system(size: size * 0.42, weight: .heavy))
-                    .foregroundStyle(Color(red: 0.37, green: 0.65, blue: 0.98))
-            }
-            .frame(width: size, height: size)
         }
     }
 
@@ -551,22 +539,15 @@ private struct CoachDetailSheet: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                if !entry.isFreeAgent, let coachTeam = season.team(entry.coach.teamID) {
-                    TeamMark(team: coachTeam, size: 50, bare: true)
-                        .environmentObject(assets)
-                } else {
-                    ZStack {
-                        Circle()
-                            .fill(Color(red: 0.37, green: 0.65, blue: 0.98).opacity(0.16))
-                            .overlay {
-                                Circle().strokeBorder(Color(red: 0.37, green: 0.65, blue: 0.98).opacity(0.32))
-                            }
-                        Text("自")
-                            .font(.system(size: 21, weight: .heavy))
-                            .foregroundStyle(Color(red: 0.37, green: 0.65, blue: 0.98))
-                    }
-                    .frame(width: 50, height: 50)
-                }
+                CoachAvatar(
+                    coach: entry.coach,
+                    team: entry.isFreeAgent ? nil : season.team(entry.coach.teamID),
+                    width: 54,
+                    height: 60,
+                    cornerRadius: 12,
+                    showTeamCornerBadge: true
+                )
+                .environmentObject(assets)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.coach.name)
@@ -700,4 +681,59 @@ private func formatCoachWan(_ salary: Int) -> String {
     if salary <= 0 { return "自由身" }
     let wan = Int((Double(salary) / 10_000.0).rounded())
     return "\(wan)万"
+}
+
+struct CoachAvatar: View {
+    @EnvironmentObject private var assets: AssetLibrary
+    let coach: Coach
+    let team: Team?
+    var width: CGFloat = 40
+    var height: CGFloat = 44
+    var cornerRadius: CGFloat = 10
+    var showTeamCornerBadge: Bool = true
+
+    var body: some View {
+        let photo = assets.coachImage(coach.id)
+        ZStack(alignment: .bottomTrailing) {
+            if let photo {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height, alignment: .top)
+                    .background(Theme.chip)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Theme.line)
+                    }
+            } else if let team {
+                TeamMark(team: team, size: width, bare: true)
+                    .environmentObject(assets)
+                    .frame(width: width, height: height)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color(red: 0.37, green: 0.65, blue: 0.98).opacity(0.16))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color(red: 0.37, green: 0.65, blue: 0.98).opacity(0.32))
+                        }
+                    Text("自")
+                        .font(.system(size: width * 0.42, weight: .heavy))
+                        .foregroundStyle(Color(red: 0.37, green: 0.65, blue: 0.98))
+                }
+                .frame(width: width, height: height)
+            }
+
+            if showTeamCornerBadge, photo != nil, let team {
+                TeamMark(team: team, size: max(16, width * 0.38), bare: true)
+                    .environmentObject(assets)
+                    .padding(1.5)
+                    .background(Theme.panel, in: Circle())
+                    .overlay { Circle().strokeBorder(Theme.line, lineWidth: 0.75) }
+                    .offset(x: 4, y: 4)
+            }
+        }
+        .frame(width: width, height: height)
+    }
 }

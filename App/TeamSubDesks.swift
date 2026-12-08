@@ -252,7 +252,16 @@ struct TeamCoachDesk: View {
     private var coachCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let coach {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .center, spacing: 11) {
+                    CoachAvatar(
+                        coach: coach,
+                        team: team,
+                        width: 44,
+                        height: 48,
+                        cornerRadius: 10,
+                        showTeamCornerBadge: false
+                    )
+                    .environmentObject(assets)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(coach.name)
                             .font(.system(size: 18, weight: .bold))
