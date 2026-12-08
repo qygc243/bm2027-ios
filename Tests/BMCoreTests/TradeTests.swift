@@ -15,25 +15,34 @@ final class TradeTests: XCTestCase {
 
         let fair = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
         player.salary = fair / 2
-        let base = pow(Double(85 - 55), 1.6)
+        let base = 100.0 * exp(Double(85 - 78) * 0.16)
         let expectedByYears: [(Int, Double, Double)] = [
-            (1, 1.0625, 0.85),
-            (2, 1.125, 0.95),
-            (3, 1.1875, 1.0)
+            (1, 1.04, 0.88),
+            (2, 1.08, 0.96),
+            (3, 1.12, 1.0)
         ]
         for (years, contractMultiplier, yearsMultiplier) in expectedByYears {
             player.contractYears = years
-            let expected = base * 1.25 * 1.04 * contractMultiplier * yearsMultiplier
+            let expected = base * 1.18 * 1.05 * contractMultiplier * yearsMultiplier
             XCTAssertEqual(season.neutralValue(of: player), expected, accuracy: 1e-9)
             XCTAssertEqual(TradeValuation.playerValue(of: player, in: season), expected, accuracy: 1e-9)
         }
 
         player.contractYears = 2
-        let expected = base * 1.25 * 1.04 * 1.125 * 0.95
+        let expected = base * 1.18 * 1.05 * 1.08 * 0.96
         player.injuryState = 5
         XCTAssertEqual(season.neutralValue(of: player), expected * 0.97, accuracy: 1e-8)
         player.injuryState = 30
         XCTAssertEqual(season.neutralValue(of: player), expected * 0.8, accuracy: 1e-8)
+    }
+
+    func testSuperstarCannotBeBoughtWithBenchRolePlayers() throws {
+        let season = try makeSeason()
+        let jokic = try XCTUnwrap(season.players.first { $0.rating >= 94 })
+        let bench = season.players.filter { $0.teamID > 0 && $0.rating >= 76 && $0.rating <= 79 }.prefix(3)
+        XCTAssertEqual(bench.count, 3)
+        let benchBundle = season.bundleValue(players: Array(bench), picks: [])
+        XCTAssertLessThan(benchBundle * 2.5, season.neutralValue(of: jokic))
     }
 
     func testCorePremiumUsesTopThreeAndDoesNotStack() throws {
@@ -53,9 +62,9 @@ final class TradeTests: XCTestCase {
         let ratedPlayers = ratings.enumerated().map { index, _ in
             season.players.first { $0.id == playerIDs[index] }!
         }
-        XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[0], teamID: teamID, in: season), 0.20, accuracy: 1e-9)
-        XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[1], teamID: teamID, in: season), 0.15, accuracy: 1e-9)
-        XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[2], teamID: teamID, in: season), 0.10, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[0], teamID: teamID, in: season), 0.30, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[1], teamID: teamID, in: season), 0.20, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[2], teamID: teamID, in: season), 0.12, accuracy: 1e-9)
         XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[3], teamID: teamID, in: season), 0, accuracy: 1e-9)
         XCTAssertEqual(TradeValuation.corePremium(for: ratedPlayers[4], teamID: teamID, in: season), 0, accuracy: 1e-9)
 
@@ -63,12 +72,12 @@ final class TradeTests: XCTestCase {
         season.players[youngIndex].age = 22
         season.players[youngIndex].potential = 8
         let young = season.players[youngIndex]
-        XCTAssertEqual(TradeValuation.corePremium(for: young, teamID: teamID, in: season), 0.10, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.corePremium(for: young, teamID: teamID, in: season), 0.12, accuracy: 1e-9)
 
         let topIndex = try XCTUnwrap(season.players.firstIndex { $0.id == playerIDs[0] })
         season.players[topIndex].age = 22
         season.players[topIndex].potential = 8
-        XCTAssertEqual(TradeValuation.corePremium(for: season.players[topIndex], teamID: teamID, in: season), 0.20, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.corePremium(for: season.players[topIndex], teamID: teamID, in: season), 0.30, accuracy: 1e-9)
     }
 
     func testFourthRatedPlayerDoesNotReceiveCorePremium() throws {
@@ -161,7 +170,7 @@ final class TradeTests: XCTestCase {
         ))
         XCTAssertTrue(evaluation.assetNotes.contains("\(userAsset.name)：对方重视 +15%"))
         XCTAssertTrue(evaluation.assetNotes.contains("\(partnerAsset.name)：对方看低 −15%"))
-        XCTAssertTrue(evaluation.assetNotes.contains("\(partnerAsset.name)：核心 +15%"))
+        XCTAssertTrue(evaluation.assetNotes.contains("\(partnerAsset.name)：核心 +20%"))
         XCTAssertTrue(evaluation.assetNotes.contains("\(partnerAsset.name)：伤病 −3%"))
     }
 
@@ -180,7 +189,7 @@ final class TradeTests: XCTestCase {
         let player = try XCTUnwrap(season.roster(userID).first)
         let single = season.bundleValue(players: [player], picks: [])
         let double = season.bundleValue(players: [player, player], picks: [])
-        XCTAssertEqual(double, single * 1.78, accuracy: 1e-9)
+        XCTAssertEqual(double, single * 1.62, accuracy: 1e-9)
     }
 
     func testAIRejectsOneStarForThreeLowRatedPlayers() throws {
@@ -275,7 +284,7 @@ final class TradeTests: XCTestCase {
         player.injuryState = 0
         player.pendingContract = PendingContract(salary: player.salary / 2, years: 2)
 
-        let expected = pow(Double(85 - 55), 1.6) * 1.05 * 1.125 * 0.95
+        let expected = 100.0 * exp(Double(85 - 78) * 0.16) * 1.08 * 1.08 * 0.96
         XCTAssertEqual(TradeValuation.playerValue(of: player, in: season), expected, accuracy: 1e-8)
     }
 
@@ -324,10 +333,10 @@ final class TradeTests: XCTestCase {
         let currentYear = season.leagueCalendar.startYear + 1
         let currentPick = TradePick(draftYear: currentYear, round: 1, originalTeamID: weakestTeamID)
         XCTAssertEqual(TradeValuation.strengthRank(of: weakestTeamID, in: season), 1)
-        XCTAssertEqual(TradeValuation.pickValue(of: currentPick, in: season), 160, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.pickValue(of: currentPick, in: season), 520, accuracy: 1e-9)
 
         let oneYearAhead = TradePick(draftYear: currentYear + 1, round: 1, originalTeamID: weakestTeamID)
-        let expectedOneYear = (160 - 4.5 * (8.25 - 1)) * 0.95
+        let expectedOneYear = (25.0 + 495.0 * pow(0.88, 8.25 - 1)) * 0.95
         XCTAssertEqual(TradeValuation.pickValue(of: oneYearAhead, in: season), expectedOneYear, accuracy: 1e-9)
         let distantPick = TradePick(draftYear: currentYear + 2, round: 1, originalTeamID: weakestTeamID)
         XCTAssertEqual(TradeValuation.pickRange(of: distantPick, in: season), 14...18)
@@ -336,7 +345,7 @@ final class TradeTests: XCTestCase {
         order.insert(weakestTeamID, at: 4)
         season.draftState = DraftState(prospectIDs: [], order: order)
         season = try settingDay(season, day: season.leagueCalendar.draftRound1Day)
-        XCTAssertEqual(TradeValuation.pickValue(of: currentPick, in: season), 142, accuracy: 1e-9)
+        XCTAssertEqual(TradeValuation.pickValue(of: currentPick, in: season), 25.0 + 495.0 * pow(0.88, 4), accuracy: 1e-9)
         XCTAssertEqual(TradeValuation.pickRange(of: currentPick, in: season), 3...7)
     }
 
@@ -892,7 +901,7 @@ final class TradeTests: XCTestCase {
             season.players[index].rating = 40
         }
         for (offset, index) in partnerIndices.enumerated() {
-            season.players[index].rating = offset < 8 ? 89 : (offset < 12 ? 84 : 70)
+            season.players[index].rating = offset < 8 ? 89 : (offset < 12 ? 87 : 70)
             season.players[index].age = offset < 8 ? 30 : (offset < 12 ? 23 : 26)
             season.players[index].potential = 6
             season.players[index].contractYears = 3

@@ -413,28 +413,41 @@ extension TradeStrategy {
     }
 }
 
-private let tradeBundleWeights = [1.0, 0.78, 0.62, 0.5, 0.4, 0.32, 0.26, 0.2, 0.16]
+private let tradeBundleWeights = [1.0, 0.62, 0.42, 0.28, 0.18, 0.12, 0.08, 0.05, 0.04]
+
+public struct TradePartnerSummary: Identifiable, Sendable {
+    public let team: Team
+    public let conferenceRank: Int
+    public let rosterCount: Int
+    public let strategyTitle: String
+    public let patience: Int
+    public var id: Int { team.id }
+}
 
 enum TradeValuation {
     static func playerValue(of player: Player, in season: Season) -> Double {
-        let base = pow(Double(max(0, player.rating - 55)), 1.6)
+        let base = 100.0 * exp(Double(player.rating - 78) * 0.16)
         let ageMultiplier: Double
         switch player.age {
-        case ...22: ageMultiplier = 1.25
-        case 23...24: ageMultiplier = 1.15
-        case 25...27: ageMultiplier = 1.05
-        case 28...30: ageMultiplier = 1
-        case 31: ageMultiplier = 0.92
-        case 32: ageMultiplier = 0.85
-        case 33: ageMultiplier = 0.78
-        case 34: ageMultiplier = 0.70
+        case ...21: ageMultiplier = 1.18
+        case 22...23: ageMultiplier = 1.14
+        case 24...25: ageMultiplier = 1.08
+        case 26...28: ageMultiplier = 1.03
+        case 29...30: ageMultiplier = 1.00
+        case 31: ageMultiplier = 0.94
+        case 32: ageMultiplier = 0.88
+        case 33: ageMultiplier = 0.82
+        case 34: ageMultiplier = 0.76
+        case 35...36: ageMultiplier = 0.68
         default: ageMultiplier = 0.60
         }
         let potentialMultiplier: Double
-        if player.age <= 25 {
-            potentialMultiplier = 1 + Double(player.potential - 6) * 0.04
+        if player.age <= 22 {
+            potentialMultiplier = 1 + min(0.24, max(-0.10, Double(player.potential - 6) * 0.05))
+        } else if player.age <= 25 {
+            potentialMultiplier = 1 + min(0.15, max(-0.06, Double(player.potential - 6) * 0.03))
         } else if player.age <= 28 {
-            potentialMultiplier = 1 + Double(player.potential - 6) * 0.02
+            potentialMultiplier = 1 + min(0.06, max(-0.03, Double(player.potential - 6) * 0.015))
         } else {
             potentialMultiplier = 1
         }
@@ -446,13 +459,13 @@ enum TradeValuation {
         let fair = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
         let salaryValue = min(0.5, max(-0.5, Double(fair - salary) / Double(max(fair, 1))))
         let contractMultiplier = min(
-            1.25,
-            max(0.7, 1 + 0.25 * salaryValue * Double(min(yearsLeft, 3)) / 2)
+            1.15,
+            max(0.82, 1 + 0.16 * salaryValue * Double(min(max(yearsLeft, 1), 3)) / 2)
         )
         let yearsMultiplier: Double
         switch yearsLeft {
-        case 1: yearsMultiplier = 0.85
-        case 2: yearsMultiplier = 0.95
+        case ...1: yearsMultiplier = 0.88
+        case 2: yearsMultiplier = 0.96
         default: yearsMultiplier = 1
         }
         let injuryMultiplier: Double
@@ -481,12 +494,17 @@ enum TradeValuation {
             expectedRank = 15.5
         }
         let rank = min(30, max(1, expectedRank))
-        let base = pick.round == 1 ? 160 - 4.5 * (rank - 1) : 25 - 0.5 * (rank - 1)
+        let base = pick.round == 1
+            ? 25.0 + 495.0 * pow(0.88, rank - 1)
+            : 6.0 + 20.0 * pow(0.94, rank - 1)
         return base * pow(0.95, Double(yearsAhead))
     }
 
     static func pickRange(of pick: TradePick, in season: Season) -> ClosedRange<Int> {
-        let strengthRanks = strengthRanks(in: season)
+        pickRange(of: pick, in: season, strengthRanks: strengthRanks(in: season))
+    }
+
+    static func pickRange(of pick: TradePick, in season: Season, strengthRanks: [Int: Int]) -> ClosedRange<Int> {
         let currentDraftYear = season.leagueCalendar.startYear + 1
         let yearsAhead = max(0, pick.draftYear - currentDraftYear)
         let expectedRank: Double
@@ -503,6 +521,27 @@ enum TradeValuation {
         return (lower + offset)...(upper + offset)
     }
 
+    static func teamStrengths(in season: Season) -> [Int: Double] {
+        var ratingsByTeam: [Int: [Int]] = [:]
+        ratingsByTeam.reserveCapacity(season.teams.count)
+        for player in season.players where player.teamID > 0 && !player.retired {
+            ratingsByTeam[player.teamID, default: []].append(player.rating)
+        }
+        var result: [Int: Double] = [:]
+        result.reserveCapacity(season.teams.count)
+        for team in season.teams {
+            guard var ratings = ratingsByTeam[team.id], !ratings.isEmpty else {
+                result[team.id] = 0
+                continue
+            }
+            ratings.sort(by: >)
+            let count = min(8, ratings.count)
+            let sum = ratings.prefix(count).reduce(0, +)
+            result[team.id] = Double(sum) / Double(count)
+        }
+        return result
+    }
+
     static func strength(of teamID: Int, in season: Season) -> Double {
         let top = season.roster(teamID).sorted {
             if $0.rating != $1.rating { return $0.rating > $1.rating }
@@ -517,9 +556,7 @@ enum TradeValuation {
     }
 
     static func strengthRanks(in season: Season) -> [Int: Int] {
-        let strengths = Dictionary(uniqueKeysWithValues: season.teams.map {
-            ($0.id, strength(of: $0.id, in: season))
-        })
+        let strengths = teamStrengths(in: season)
         let ranked = season.teams.sorted {
             let left = strengths[$0.id, default: 0]
             let right = strengths[$1.id, default: 0]
@@ -529,7 +566,7 @@ enum TradeValuation {
         return Dictionary(uniqueKeysWithValues: ranked.enumerated().map { ($0.element.id, $0.offset + 1) })
     }
 
-    static func strategy(for teamID: Int, in season: Season) -> TradeStrategy {
+    static func strategy(for teamID: Int, in season: Season, strengths precomputed: [Int: Double]? = nil) -> TradeStrategy {
         let record = season.records[teamID]
         let games = (record?.wins ?? 0) + (record?.losses ?? 0)
         let rank: Int
@@ -537,9 +574,10 @@ enum TradeValuation {
             rank = season.conferenceRank(of: teamID)
         } else {
             guard let conference = season.team(teamID)?.conference else { return .neutral }
+            let strengths = precomputed ?? teamStrengths(in: season)
             let ranked = season.teams.filter { $0.conference == conference }.sorted {
-                let left = strength(of: $0.id, in: season)
-                let right = strength(of: $1.id, in: season)
+                let left = strengths[$0.id, default: 0]
+                let right = strengths[$1.id, default: 0]
                 if left != right { return left > right }
                 return $0.id < $1.id
             }
@@ -600,16 +638,16 @@ enum TradeValuation {
         var ratingPremium = 0.0
         if coreIDs.contains(player.id) {
             switch player.rating {
-            case 90...: ratingPremium = 0.20
-            case 86...89: ratingPremium = 0.15
-            case 83...85: ratingPremium = 0.10
-            case 80...82: ratingPremium = 0.05
+            case 90...: ratingPremium = 0.30
+            case 86...89: ratingPremium = 0.20
+            case 83...85: ratingPremium = 0.12
+            case 80...82: ratingPremium = 0.06
             default: break
             }
         }
-        let youngPremium = player.age <= 23 && player.potential >= 8 ? 0.10 : 0
+        let youngPremium = player.age <= 23 && player.potential >= 8 ? 0.12 : 0
         if youngPremium > 0 && youngPremium >= ratingPremium {
-            return (youngPremium, "年轻核心 +10%")
+            return (youngPremium, "年轻核心 +12%")
         }
         if ratingPremium > 0 {
             return (ratingPremium, "核心 +\(Int((ratingPremium * 100).rounded()))%")
@@ -688,6 +726,36 @@ public extension Season {
         TradeValuation.pickRange(of: pick, in: self)
     }
 
+    func tradeValueRanges(for picks: [TradePick]) -> [String: ClosedRange<Int>] {
+        let ranks = TradeValuation.strengthRanks(in: self)
+        var out: [String: ClosedRange<Int>] = [:]
+        out.reserveCapacity(picks.count)
+        for pick in picks {
+            out[pick.key] = TradeValuation.pickRange(of: pick, in: self, strengthRanks: ranks)
+        }
+        return out
+    }
+
+    func tradePartnerSummaries(excluding teamID: Int) -> [TradePartnerSummary] {
+        let strengths = TradeValuation.teamStrengths(in: self)
+        var rosterCounts: [Int: Int] = [:]
+        for p in players where p.teamID > 0 && !p.retired {
+            rosterCounts[p.teamID, default: 0] += 1
+        }
+        return teams
+            .filter { $0.id != teamID }
+            .sorted { $0.name < $1.name }
+            .map { team in
+                TradePartnerSummary(
+                    team: team,
+                    conferenceRank: conferenceRank(of: team.id),
+                    rosterCount: rosterCounts[team.id, default: 0],
+                    strategyTitle: TradeValuation.strategy(for: team.id, in: self, strengths: strengths).title,
+                    patience: tradePatience(for: team.id)
+                )
+            }
+    }
+
     func tradeStrategy(for teamID: Int) -> String {
         TradeValuation.strategy(for: teamID, in: self).title
     }
@@ -696,7 +764,7 @@ public extension Season {
         min(5, max(0, tradePatience[teamID] ?? 5))
     }
 
-    func evaluate(_ offer: TradeOffer) throws -> TradeEvaluation {
+    func evaluate(_ offer: TradeOffer, includeCounter: Bool = true) throws -> TradeEvaluation {
         guard tradeWindowOpen else { throw GameError.tradeWindowClosed }
         guard offer.partnerID != userTeamID, team(offer.partnerID) != nil else {
             throw GameError.invalidTrade
@@ -739,7 +807,7 @@ public extension Season {
         } else {
             verdict = .reject
         }
-        let counter = verdict == .counter ? counterProposal(for: offer) : nil
+        let counter = (includeCounter && verdict == .counter) ? counterProposal(for: offer) : nil
         let userGiven = bundleValue(players: outgoing, picks: Array(offer.outgoingPicks))
         let userReceived = bundleValue(players: incoming, picks: Array(offer.incomingPicks))
         return TradeEvaluation(
