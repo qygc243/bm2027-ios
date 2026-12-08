@@ -104,6 +104,9 @@ struct SecondRoundGateState: Identifiable, Equatable {
 final class GameController: ObservableObject {
     @Published private(set) var season: Season?
     @Published private(set) var archives: [SeasonArchive] = []
+    #if DEBUG
+    func setDebugArchives(_ items: [SeasonArchive]) { archives = items }
+    #endif
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var progress: AdvanceProgress?
@@ -887,6 +890,7 @@ struct Dashboard: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var debugPlayerDetail: PlayerDetailRequest?
     @State private var debugPlayerEditor: PlayerEditorRequest?
+    @State private var debugComparePresented = false
     @State private var inspectedDebugPlayerArguments = false
     @State private var tabPageScrollOffset: CGFloat = 0
     @State private var tabPageScrollOrigin: CGFloat?
@@ -1114,6 +1118,26 @@ struct Dashboard: View {
                     onOpenFullResult: { finished in
                         game.selectedResult = finished
                     }
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugComparePresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                let leftID = season.roster(team.id).sorted { $0.rating > $1.rating }.first?.id
+                let rightID = season.players.first(where: { $0.name.contains("谢伊") })?.id
+                    ?? season.players.filter { !$0.retired && $0.teamID != team.id }.sorted { $0.rating > $1.rating }.first?.id
+                PlayerCompareDesk(
+                    season: season,
+                    team: team,
+                    archives: game.archives,
+                    isModal: true,
+                    initialLeftID: leftID,
+                    initialRightID: rightID,
+                    initialTab: args.contains("-debugPlayerCompareStats") ? 1 : 0,
+                    openPickerOnAppear: args.contains("-debugPlayerComparePicker")
                 )
                 .environmentObject(themeStore)
                 .environmentObject(game)
@@ -1415,6 +1439,64 @@ struct Dashboard: View {
             } else if let next = game.season?.nextFixture {
                 Task { await game.watchLive(through: next.day) }
             }
+        }
+        if arguments.contains("-debugPlayerCareer"), let season = game.season {
+            if let star = season.roster(season.userTeamID).sorted(by: { $0.rating > $1.rating }).first {
+                if game.archives.isEmpty {
+                    let y = season.leagueCalendar.startYear
+                    let a1 = SeasonArchive(
+                        startYear: y - 2,
+                        userTeamID: season.userTeamID,
+                        records: [],
+                        salaryCap: season.salaryCap,
+                        injuryLog: [],
+                        champion: nil,
+                        playerLines: [SeasonPlayerLine(
+                            playerID: star.id,
+                            teamID: star.teamID,
+                            totals: PlayerSeasonTotals(
+                                games: 78, starts: 78, minutes: 2680, points: 2090,
+                                insideMade: 410, insideAttempted: 760,
+                                midMade: 170, midAttempted: 380,
+                                threeMade: 175, threeAttempted: 460,
+                                freeThrowsMade: 390, freeThrowsAttempted: 470,
+                                offensiveRebounds: 95, defensiveRebounds: 381,
+                                assists: 343, steals: 94, blocks: 47, turnovers: 195, fouls: 176
+                            ),
+                            highs: PlayerSingleGameHighs(points: 46, rebounds: 14, assists: 11, steals: 4, blocks: 3, threeMade: 6)
+                        )]
+                    )
+                    let a2 = SeasonArchive(
+                        startYear: y - 1,
+                        userTeamID: season.userTeamID,
+                        records: [],
+                        salaryCap: season.salaryCap,
+                        injuryLog: [],
+                        champion: star.teamID,
+                        playerLines: [SeasonPlayerLine(
+                            playerID: star.id,
+                            teamID: star.teamID,
+                            totals: PlayerSeasonTotals(
+                                games: 82, starts: 82, minutes: 2860, points: 2329,
+                                insideMade: 452, insideAttempted: 820,
+                                midMade: 196, midAttempted: 410,
+                                threeMade: 195, threeAttempted: 495,
+                                freeThrowsMade: 440, freeThrowsAttempted: 520,
+                                offensiveRebounds: 108, defensiveRebounds: 433,
+                                assists: 418, steals: 106, blocks: 52, turnovers: 205, fouls: 184
+                            ),
+                            highs: PlayerSingleGameHighs(points: 52, rebounds: 15, assists: 12, steals: 5, blocks: 4, threeMade: 7)
+                        )]
+                    )
+                    game.setDebugArchives([a1, a2])
+                }
+                debugPlayerDetail = PlayerDetailRequest(playerID: star.id, initialTab: 2)
+            }
+        }
+        if arguments.contains("-debugPlayerCompare")
+            || arguments.contains("-debugPlayerCompareStats")
+            || arguments.contains("-debugPlayerComparePicker") {
+            debugComparePresented = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

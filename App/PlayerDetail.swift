@@ -44,7 +44,7 @@ struct PlayerDetailButton<Label: View>: View {
 }
 
 private enum PlayerDetailTab: Int, CaseIterable, Identifiable {
-    case ability, data, log, honors
+    case ability, data, career, log, honors
 
     var id: Int { rawValue }
 
@@ -52,7 +52,8 @@ private enum PlayerDetailTab: Int, CaseIterable, Identifiable {
         switch self {
         case .ability: return "能力"
         case .data: return "数据"
-        case .log: return "比赛日志"
+        case .career: return "生涯"
+        case .log: return "日志"
         case .honors: return "荣誉"
         }
     }
@@ -86,6 +87,7 @@ struct PlayerDetailSheet: View {
     @State private var selectedTab: PlayerDetailTab
     @State private var shownResult: GameResult?
     @State private var editing = false
+    @State private var comparing = false
     @State private var showPostseasonStats = false
     @State private var showingReleaseConfirmation = false
 
@@ -150,6 +152,19 @@ struct PlayerDetailSheet: View {
                     .environmentObject(themeStore)
             }
         }
+        .fullScreenCover(isPresented: $comparing) {
+            let current = game.season ?? season
+            PlayerCompareDesk(
+                season: current,
+                team: team,
+                archives: game.archives,
+                isModal: true,
+                initialLeftID: playerID
+            )
+            .environmentObject(game)
+            .environmentObject(assets)
+            .environmentObject(themeStore)
+        }
         .confirmationDialog(
             "裁掉 \(currentPlayerName)",
             isPresented: $showingReleaseConfirmation,
@@ -186,6 +201,19 @@ struct PlayerDetailSheet: View {
             if let currentSeason = game.season ?? Optional(season),
                let player = currentSeason.players.first(where: { $0.id == playerID }),
                !player.retired {
+                Button {
+                    comparing = true
+                } label: {
+                    Text("对比")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Theme.mint)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Theme.active, in: Capsule())
+                        .overlay { Capsule().strokeBorder(Theme.mint.opacity(0.30)) }
+                }
+                .buttonStyle(.plain)
+
                 let watched = currentSeason.isWatched(playerID)
                 Button {
                     Task { await game.toggleWatchlist(playerID) }
@@ -398,6 +426,12 @@ struct PlayerDetailSheet: View {
             abilityTab(profile.player)
         case .data:
             dataTab(profile)
+        case .career:
+            PlayerCareerSectionView(
+                player: profile.player,
+                season: game.season ?? season,
+                archives: game.archives
+            )
         case .log:
             gameLogTab(profile)
         case .honors:

@@ -25,7 +25,8 @@ struct MoreDesk: View {
         MoreItem(title: "退役与成长", icon: "arrow.up.forward.circle.fill", milestone: "M3.6"),
         MoreItem(title: "成长履历", icon: "arrow.up.right", milestone: "M4"),
         MoreItem(title: "我的关注", icon: "star.fill", milestone: "M5"),
-        MoreItem(title: "选秀前瞻", icon: "sparkles", milestone: "M5")
+        MoreItem(title: "选秀前瞻", icon: "sparkles", milestone: "M5"),
+        MoreItem(title: "球员对比", icon: "arrow.left.arrow.right", milestone: "M6")
     ]
     private let offseasonItems = [
         MoreItem(title: "续约", icon: "pencil", milestone: "M3"),
@@ -147,6 +148,15 @@ struct MoreDesk: View {
         } else if item.title == "选秀前瞻" {
             NavigationLink {
                 DraftPreviewDesk(season: season, team: team, game: game)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                rowContent(item)
+            }
+            .buttonStyle(.plain)
+        } else if item.title == "球员对比" {
+            NavigationLink {
+                PlayerCompareDesk(season: season, team: team, archives: archives)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
             } label: {
