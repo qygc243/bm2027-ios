@@ -46,6 +46,7 @@ struct TradeDesk: View {
     @State private var playerDetailRequest: PlayerDetailRequest?
     @State private var longPressedPlayerID: Int?
     @State private var historyFilter = "全部"
+    @State private var cachedEvaluation: TradeEvaluation?
 
     private var season: Season { game.season ?? initialSeason }
     private var partner: Team? { partnerID.flatMap(season.team) }
@@ -58,9 +59,26 @@ struct TradeDesk: View {
             incomingPicks: incomingPicks
         )
     }
-    private var evaluation: TradeEvaluation? {
-        guard partnerID != nil else { return nil }
-        return try? season.evaluate(offer)
+    private var evaluation: TradeEvaluation? { cachedEvaluation }
+
+    private var evaluationKey: Int {
+        var h = Hasher()
+        h.combine(partnerID)
+        h.combine(outgoingIDs)
+        h.combine(incomingIDs)
+        h.combine(outgoingPicks)
+        h.combine(incomingPicks)
+        h.combine(season.day)
+        h.combine(season.tradePatience(for: partnerID ?? -1))
+        return h.finalize()
+    }
+
+    private func refreshEvaluation() {
+        guard partnerID != nil else {
+            cachedEvaluation = nil
+            return
+        }
+        cachedEvaluation = try? season.evaluate(offer, includeCounter: false)
     }
     private var outgoingPlayers: [Player] {
         season.players.filter { outgoingIDs.contains($0.id) }.sorted { $0.id < $1.id }
@@ -100,6 +118,8 @@ struct TradeDesk: View {
                 .padding(.bottom, 28)
             }
         }
+        .onAppear { refreshEvaluation() }
+        .onChange(of: evaluationKey) { _ in refreshEvaluation() }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .partners:
@@ -1385,6 +1405,9 @@ private struct TradeAssetPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var players: Set<Int>
     @State private var picks: Set<TradePick>
+    private let roster: [Player]
+    private let tradablePicks: [TradePick]
+    private let pickRangeLabels: [String: String]
 
     init(
         season: Season,
@@ -1404,10 +1427,7 @@ private struct TradeAssetPicker: View {
         self.onPlayerDetail = onPlayerDetail
         _players = State(initialValue: selectedPlayerIDs)
         _picks = State(initialValue: selectedPicks)
-    }
-
-    private var roster: [Player] {
-        season.roster(teamID).filter { player in
+        self.roster = season.roster(teamID).filter { player in
             guard season.day > season.leagueCalendar.tradeDeadlineDay else { return true }
             let salary = player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
             let negotiating = season.renewalNegotiations.contains {
@@ -1419,9 +1439,18 @@ private struct TradeAssetPicker: View {
             if $0.rating != $1.rating { return $0.rating > $1.rating }
             return $0.id < $1.id
         }
+        let picksList = season.tradablePicks(of: teamID)
+        self.tradablePicks = picksList
+        let ranges = season.tradeValueRanges(for: picksList)
+        var labels: [String: String] = [:]
+        labels.reserveCapacity(picksList.count)
+        for pick in picksList {
+            if let r = ranges[pick.key] {
+                labels[pick.key] = "\(r.lowerBound)–\(r.upperBound) 顺位"
+            }
+        }
+        self.pickRangeLabels = labels
     }
-
-    private var tradablePicks: [TradePick] { season.tradablePicks(of: teamID) }
 
     var body: some View {
         NavigationStack {
@@ -1486,7 +1515,7 @@ private struct TradeAssetPicker: View {
                                     Text(tradePickTitle(pick, season: season))
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundStyle(Theme.ink)
-                                    Text("\(tradePickHolder(pick, season: season, holderID: teamID)) · 预计 \(tradePickRange(pick, season: season))")
+                                    Text("\(tradePickHolder(pick, season: season, holderID: teamID)) · 预计 \(pickRangeLabels[pick.key] ?? "")")
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(Theme.muted)
                                 }
@@ -1550,16 +1579,21 @@ private struct TradeAssetPicker: View {
 }
 
 private struct TradePartnerPicker: View {
-    let season: Season
-    let userTeamID: Int
+    let summaries: [TradePartnerSummary]
     let onSelect: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var assets: AssetLibrary
 
+    init(season: Season, userTeamID: Int, onSelect: @escaping (Int) -> Void) {
+        self.summaries = season.tradePartnerSummaries(excluding: userTeamID)
+        self.onSelect = onSelect
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                ForEach(season.teams.filter { $0.id != userTeamID }.sorted { $0.name < $1.name }) { team in
+                ForEach(summaries) { summary in
+                    let team = summary.team
                     Button {
                         onSelect(team.id)
                     } label: {
@@ -1570,12 +1604,12 @@ private struct TradePartnerPicker: View {
                                 Text("\(team.city) \(team.name)")
                                     .font(.system(size: 15, weight: .bold))
                                     .foregroundStyle(Theme.ink)
-                                Text("\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(season.roster(team.id).count) 人 · \(season.tradeStrategy(for: team.id))")
+                                Text("\(team.conference == .east ? "东部" : "西部")第 \(summary.conferenceRank) · \(summary.rosterCount) 人 · \(summary.strategyTitle)")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(Theme.muted)
                             }
                             Spacer()
-                            if season.tradePatience(for: team.id) == 0 {
+                            if summary.patience == 0 {
                                 Text("暂停")
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundStyle(Theme.gold)
