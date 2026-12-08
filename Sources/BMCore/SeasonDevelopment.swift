@@ -150,8 +150,17 @@ enum SeasonDevelopmentRules {
                 increment: increment,
                 season: season
             )
+            let finalProbability: Int
+            if increment,
+               player.teamID == season.userTeamID,
+               player.age < 25,
+               season.effectiveCoachPlan().futureStarID == player.id {
+                finalProbability = Int((Double(adjustedProbability) * 1.25).rounded())
+            } else {
+                finalProbability = adjustedProbability
+            }
             let roll = Season.randomInt(0...150, random: &season.random)
-            guard roll < adjustedProbability else { continue }
+            guard roll < finalProbability else { continue }
 
             let currentSkill = skillValue(player, index: selectedIndex)
             if increment {

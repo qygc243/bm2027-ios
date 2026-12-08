@@ -717,6 +717,14 @@ final class GameController: ObservableObject {
         }
     }
 
+    func updateCoachPlan(_ plan: TeamCoachPlan) async {
+        do {
+            season = try await store.updateCoachPlan(plan)
+        } catch {
+            handle(error)
+        }
+    }
+
     func editPlayer(_ id: Int, _ edit: PlayerEdit) async -> Bool {
         guard !busy else { return false }
         status = "正在保存球员…"
@@ -1294,6 +1302,17 @@ struct Dashboard: View {
            arguments.indices.contains(lineupIndex + 1) {
             game.desk = .team
             game.teamSection = .lineup
+        }
+        if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
+           arguments.indices.contains(sectionIndex + 1) {
+            game.desk = .team
+            switch arguments[sectionIndex + 1] {
+            case "coach": game.teamSection = .coach
+            case "stats": game.teamSection = .stats
+            case "finances": game.teamSection = .finances
+            case "info": game.teamSection = .info
+            default: break
+            }
         }
         if let editorIndex = arguments.firstIndex(of: "-debugPlayerEditor"),
            arguments.indices.contains(editorIndex + 1),
