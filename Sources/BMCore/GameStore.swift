@@ -100,6 +100,15 @@ public actor GameStore {
         return season
     }
 
+    public func updateCoachPlan(_ plan: TeamCoachPlan) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.updateCoachPlan(plan)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     public func editPlayer(_ id: Int, _ edit: PlayerEdit) throws -> Season {
         var league = try loadLeague()
         var season = league.season

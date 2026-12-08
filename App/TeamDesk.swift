@@ -62,11 +62,17 @@ struct TeamDesk: View {
                 TrainingDesk(initialSeason: season, team: team, game: game)
                     .frame(maxHeight: .infinity)
             case .coach:
-                placeholder("将在 M4 做")
+                TeamCoachDesk(season: season, team: team, game: game)
+                    .frame(maxHeight: .infinity)
+            case .stats:
+                TeamStatsDesk(season: season, team: team)
+                    .frame(maxHeight: .infinity)
             case .finances:
-                placeholder("将在 M3 做")
-            case .stats, .info:
-                placeholder("将在 M5 做")
+                TeamFinancesDesk(season: season, team: team, game: game)
+                    .frame(maxHeight: .infinity)
+            case .info:
+                TeamInfoDesk(season: season, team: team, game: game)
+                    .frame(maxHeight: .infinity)
             }
         }
     }

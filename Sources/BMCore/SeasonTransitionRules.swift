@@ -174,9 +174,13 @@ extension Season {
             retirePlayer(at: index, into: &report, allowCoachConversion: true)
         }
 
+        let futureCoachID = effectiveCoachPlan().futureCoachID
         for playerID in retiredPlayerIDs {
-            guard let player = players.first(where: { $0.id == playerID }),
-                  player.passing >= 85 else { continue }
+            guard let player = players.first(where: { $0.id == playerID }) else { continue }
+            let isDesignatedFutureCoach = playerID == futureCoachID && player.age >= 30
+            let qualifies = player.passing >= 85
+                || (isDesignatedFutureCoach && Season.randomInt(0...99, random: &random) < 60)
+            guard qualifies else { continue }
             let newCoach = makeRandomCoach(
                 id: (coaches.map(\.id).max() ?? 0) + 1,
                 name: player.name,

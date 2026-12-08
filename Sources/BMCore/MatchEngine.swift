@@ -47,16 +47,22 @@ enum MatchEngine {
         let isHome: Bool
         let playerForms: [Double]
         let shootingForm: Double
+        let coachPlan: TeamCoachPlan?
         var box: BoxScore
         var score = 0
         var fieldGoalsAttempted = 0
 
-        init(teamID: Int, roster: [Participant], isHome: Bool, random: inout GameRandom) {
+        init(teamID: Int, roster: [Participant], isHome: Bool, coachPlan: TeamCoachPlan? = nil, random: inout GameRandom) {
             self.roster = roster
             self.isHome = isHome
+            self.coachPlan = coachPlan
             let totalMinutes = Double(max(1, roster.reduce(0) { $0 + $1.slot.minutes }))
             let playerEnergyPenalties = roster.map { Double(99 - $0.player.energy) / 4 }
             energyPenalties = playerEnergyPenalties
+            let starSet = Set(coachPlan?.starPlayerIDs ?? [])
+            let playmakerID = coachPlan?.playmakerID
+            let styleDelta = coachPlan.map { (0.5 - $0.overallStyle) * 2.0 } ?? 0.0
+            let defensePerimeterBias = coachPlan.map { ($0.defenseStrategy - 0.5) * 2.0 } ?? 0.0
             usage = roster.map { participant in
                 let player = participant.player
                 let ratingContribution: Double = 0.45 * Double(player.rating)
@@ -67,29 +73,39 @@ enum MatchEngine {
                 let skillBeforeOutside: Double = ratingAndOffense + insideContribution + outsideContribution
                 let skill: Double = skillBeforeOutside / 75
                 let usageExponent: Double = 4.15
-                return Double(participant.slot.minutes) * pow(max(0.1, skill), usageExponent)
+                let baseWeight = Double(participant.slot.minutes) * pow(max(0.1, skill), usageExponent)
+                return starSet.contains(player.id) ? baseWeight * 1.15 : baseWeight
             }
             rebounding = Self.selectionWeights(roster, stat: .rebounding, exponent: 2.5)
-            passing = Self.selectionWeights(roster, stat: .passing, exponent: 4.5)
-            stealing = Self.selectionWeights(roster, stat: .stealing, exponent: 3)
-            blocking = Self.selectionWeights(roster, stat: .blocking, exponent: 8)
-            offenseStrength = roster.indices.reduce(0.0) { total, index in
+            let basePassing = Self.selectionWeights(roster, stat: .passing, exponent: 4.5)
+            passing = zip(roster, basePassing).map { participant, weight in
+                participant.player.id == playmakerID ? weight * 1.20 : weight
+            }
+            stealing = Self.selectionWeights(roster, stat: .stealing, exponent: 3).map {
+                $0 * (1.0 + defensePerimeterBias * 0.08)
+            }
+            blocking = Self.selectionWeights(roster, stat: .blocking, exponent: 8).map {
+                $0 * (1.0 - defensePerimeterBias * 0.08)
+            }
+            let rawOffenseStrength = roster.indices.reduce(0.0) { total, index in
                 let participant = roster[index]
                 let penalty = playerEnergyPenalties[index]
                 let effectiveOffense = Double(participant.player.offense) - penalty
                 let effectiveRating = Double(participant.player.rating) - penalty
                 return total + Double(participant.slot.minutes) * (0.65 * effectiveOffense + 0.35 * effectiveRating)
             } / totalMinutes
+            offenseStrength = rawOffenseStrength + styleDelta * 2.5
             ratingStrength = roster.indices.reduce(0.0) { total, index in
                 let participant = roster[index]
                 let effectiveRating = Double(participant.player.rating) - playerEnergyPenalties[index]
                 return total + Double(participant.slot.minutes) * effectiveRating
             } / totalMinutes
-            defenseStrength = roster.indices.reduce(0.0) { total, index in
+            let rawDefenseStrength = roster.indices.reduce(0.0) { total, index in
                 let participant = roster[index]
                 let effectiveDefense = Double(participant.player.defense) - playerEnergyPenalties[index]
                 return total + Double(participant.slot.minutes) * effectiveDefense
             } / totalMinutes
+            defenseStrength = rawDefenseStrength - styleDelta * 2.5
             reboundingStrength = roster.reduce(0) {
                 $0 + Double($1.slot.minutes * $1.player.rebounding)
             } / totalMinutes
@@ -184,9 +200,16 @@ enum MatchEngine {
         }
     }
 
-    static func play(_ fixture: Fixture, home: [Participant], away: [Participant], random: inout GameRandom) -> GameResult {
-        var local = Side(teamID: fixture.homeID, roster: home, isHome: true, random: &random)
-        var visitor = Side(teamID: fixture.awayID, roster: away, isHome: false, random: &random)
+    static func play(
+        _ fixture: Fixture,
+        home: [Participant],
+        away: [Participant],
+        homeCoachPlan: TeamCoachPlan? = nil,
+        awayCoachPlan: TeamCoachPlan? = nil,
+        random: inout GameRandom
+    ) -> GameResult {
+        var local = Side(teamID: fixture.homeID, roster: home, isHome: true, coachPlan: homeCoachPlan, random: &random)
+        var visitor = Side(teamID: fixture.awayID, roster: away, isHome: false, coachPlan: awayCoachPlan, random: &random)
         let averagePace = (local.paceRating + visitor.paceRating) / 2
         let skillPace = Int(((averagePace - 75) * 0.12).rounded())
         let paceFactor = Int(random.next() % 11) - 5
@@ -233,7 +256,7 @@ enum MatchEngine {
 
         let shooter = chooseShooter(offense: offense, random: &random)
         let player = offense.roster[shooter].player
-        let zone = shotZone(for: player, random: &random)
+        let zone = shotZone(for: player, coachPlan: offense.coachPlan, random: &random)
         let shootingFoulChance = min(0.19, max(0.08, 0.085 + Double(player.insideTendency) * 0.00065))
         let shootingFoul = random.unit() < shootingFoulChance
         recordAttempt(zone, player: shooter, for: &offense)
@@ -285,11 +308,15 @@ enum MatchEngine {
         return offense.choose(weights, random: &random)
     }
 
-    private static func shotZone(for player: Player, random: inout GameRandom) -> ShotZone {
-        let inside = min(0.55, max(0.35, 0.45 + Double(player.insideTendency - 75) * 0.0008))
-        let three = min(0.50, max(0.30, 0.375 + Double(player.outsideTendency - 72) * 0.006))
-        let midBase = max(0.05, 1 - inside - three)
-        let midWeight = midBase * min(1.5, max(0.5, Double(player.midRangeTendency) / 70.5))
+    private static func shotZone(for player: Player, coachPlan: TeamCoachPlan?, random: inout GameRandom) -> ShotZone {
+        let attackBias = coachPlan.map { ($0.attackZone - 0.5) * 2.0 } ?? 0.0
+        let shotBias = coachPlan.map { ($0.shotPreference - 0.5) * 2.0 } ?? 0.0
+        let insideBase = min(0.55, max(0.35, 0.45 + Double(player.insideTendency - 75) * 0.0008))
+        let threeBase = min(0.50, max(0.30, 0.375 + Double(player.outsideTendency - 72) * 0.006))
+        let midBase = max(0.05, 1 - insideBase - threeBase)
+        let inside = insideBase * (1.0 - attackBias * 0.08)
+        let three = threeBase * (1.0 + attackBias * 0.04 + shotBias * 0.08)
+        let midWeight = midBase * min(1.5, max(0.5, Double(player.midRangeTendency) / 70.5)) * (1.0 - shotBias * 0.08)
         let draw = random.unit() * (inside + three + midWeight)
         if draw < inside { return .inside }
         if draw < inside + three { return .three }
