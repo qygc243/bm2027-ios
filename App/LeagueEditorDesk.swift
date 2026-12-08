@@ -599,28 +599,74 @@ struct NewCareerDesk: View {
     @State private var difficulty: LeagueDifficulty = .standard
     @State private var initialCap: Int = NewLeagueOptions.defaultSalaryCap
     @State private var injuriesAndStamina = true
+    @State private var selectedScenario: EraScenario
+    @State private var autoHistoricalDrafts: Bool
+    @State private var previewRoster: Roster? = nil
+    @State private var showScenarioPicker = false
     @State private var confirmOverwrite = false
     @State private var inspectPlayer: Player? = nil
 
     init(season: Season) {
         self.season = season
-        _selectedTeamID = State(initialValue: season.userTeamID)
+        let args = ProcessInfo.processInfo.arguments
+        let initialScenario: EraScenario = args.contains("-debugNewCareer1996")
+            ? EraScenarioCatalog.scenario(id: "1996")
+            : EraScenarioCatalog.scenario(id: EraScenarioCatalog.defaultScenarioID)
+        _selectedScenario = State(initialValue: initialScenario)
+        _autoHistoricalDrafts = State(initialValue: initialScenario.defaultAutoHistoricalDrafts)
+        if args.contains("-debugNewCareer1996"),
+           let chiID = season.teams.first(where: { $0.code == "CHI" })?.id {
+            _selectedTeamID = State(initialValue: chiID)
+        } else {
+            _selectedTeamID = State(initialValue: season.userTeamID)
+        }
+        _showScenarioPicker = State(initialValue: args.contains("-debugEraPicker"))
+    }
+
+    private var previewTeams: [Team] {
+        previewRoster?.teams ?? season.teams
     }
 
     private var selectedTeam: Team {
-        season.team(selectedTeamID) ?? season.teams.first!
+        previewTeams.first(where: { $0.id == selectedTeamID }) ?? previewTeams.first!
+    }
+
+    private func previewSquad(_ teamID: Int) -> [Player] {
+        if let r = previewRoster {
+            return r.players.filter { $0.teamID == teamID && !$0.retired }
+        }
+        return season.roster(teamID)
+    }
+
+    private func previewAvgRating(_ teamID: Int) -> Int {
+        let squad = previewSquad(teamID).sorted { $0.rating > $1.rating }
+        let top = Array(squad.prefix(8))
+        guard !top.isEmpty else { return 65 }
+        return Int((Double(top.reduce(0) { $0 + $1.rating }) / Double(top.count)).rounded())
+    }
+
+    private func previewPayroll(_ teamID: Int) -> Int {
+        previewSquad(teamID).reduce(0) { $0 + $1.salary }
+    }
+
+    private func previewTier(_ teamID: Int) -> String {
+        let avg = previewAvgRating(teamID)
+        if avg >= 81 { return "争冠热门" }
+        if avg >= 77 { return "季后赛" }
+        if avg >= 74 { return "附加赛" }
+        return "重建"
     }
 
     private var filteredTeams: [Team] {
         let base: [Team]
         switch confFilter {
-        case .all: base = season.teams
-        case .east: base = season.teams.filter { $0.conference == .east }
-        case .west: base = season.teams.filter { $0.conference == .west }
+        case .all: base = previewTeams
+        case .east: base = previewTeams.filter { $0.conference == .east }
+        case .west: base = previewTeams.filter { $0.conference == .west }
         }
         return base.sorted { lhs, rhs in
-            let la = season.teamAverageRating(lhs.id)
-            let ra = season.teamAverageRating(rhs.id)
+            let la = previewAvgRating(lhs.id)
+            let ra = previewAvgRating(rhs.id)
             return la == ra ? lhs.id < rhs.id : la > ra
         }
     }
@@ -632,6 +678,7 @@ struct NewCareerDesk: View {
             VStack(spacing: 0) {
                 topBar
                 VStack(spacing: 10) {
+                    scenarioBannerCard
                     selectedHeroCard
                     conferenceTabs
                     ScrollView(showsIndicators: false) {
@@ -641,16 +688,32 @@ struct NewCareerDesk: View {
                     rulesCard
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 8)
+                .padding(.top, 6)
                 .padding(.bottom, 6)
                 bottomCTA
             }
+        }
+        .onAppear {
+            if previewRoster == nil {
+                previewRoster = try? EraScenarioCatalog.roster(for: selectedScenario.id)
+            }
+        }
+        .onChange(of: selectedScenario.id) { newID in
+            previewRoster = try? EraScenarioCatalog.roster(for: newID)
+            let sc = EraScenarioCatalog.scenario(id: newID)
+            autoHistoricalDrafts = sc.defaultAutoHistoricalDrafts
+        }
+        .sheet(isPresented: $showScenarioPicker) {
+            EraScenarioPickerSheet(selectedScenario: $selectedScenario)
+                .environmentObject(themeStore)
         }
         .alert("确认新建存档？", isPresented: $confirmOverwrite) {
             Button("取消", role: .cancel) {}
             Button("覆盖并开档", role: .destructive) {
                 let opts = NewLeagueOptions(
                     userTeamID: selectedTeam.id,
+                    scenarioID: selectedScenario.id,
+                    autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
                     difficulty: difficulty,
                     initialSalaryCap: initialCap,
                     injuriesEnabled: injuriesAndStamina,
@@ -661,7 +724,7 @@ struct NewCareerDesk: View {
                 dismiss()
             }
         } message: {
-            Text("将以「\(selectedTeam.city) \(selectedTeam.name)」身份开启新赛季，当前存档进度将被替换。")
+            Text("将以「\(selectedTeam.city) \(selectedTeam.name)」身份开启「\(selectedScenario.title)」，当前存档进度将被替换。")
         }
         .fullScreenCover(item: $inspectPlayer) { target in
             PlayerDetailSheet(
@@ -674,6 +737,62 @@ struct NewCareerDesk: View {
             .environmentObject(themeStore)
             .environmentObject(game)
         }
+    }
+
+    private var scenarioBannerCard: some View {
+        let isGold = selectedScenario.category != .modern
+        return Button {
+            showScenarioPicker = true
+        } label: {
+            HStack(spacing: 11) {
+                VStack(spacing: 1) {
+                    Text(selectedScenario.badge)
+                        .font(.system(size: 14, weight: .black).monospacedDigit())
+                        .foregroundStyle(isGold ? Theme.gold : Theme.mint)
+                    Text(selectedScenario.category.shortBadge)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle((isGold ? Theme.gold : Theme.mint).opacity(0.85))
+                }
+                .frame(width: 52, height: 42)
+                .background(
+                    (isGold ? Theme.gold.opacity(0.15) : Theme.active),
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(selectedScenario.tag.isEmpty ? selectedScenario.title : "\(selectedScenario.title) · \(selectedScenario.tag)")
+                        .font(.system(size: 14, weight: .heavy))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text("\(selectedScenario.playerCount) 人 · \(selectedScenario.subtitle)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 2) {
+                    Text("切换")
+                        .font(.system(size: 12.5, weight: .bold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .foregroundStyle(Theme.mint)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Theme.active, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Theme.mint.opacity(0.28), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var topBar: some View {
@@ -700,10 +819,10 @@ struct NewCareerDesk: View {
 
     private var selectedHeroCard: some View {
         let t = selectedTeam
-        let avg = season.teamAverageRating(t.id)
-        let pay = season.payroll(t.id)
-        let squad = season.roster(t.id)
-        let tier = season.teamTierLabel(t.id)
+        let avg = previewAvgRating(t.id)
+        let pay = previewPayroll(t.id)
+        let squad = previewSquad(t.id)
+        let tier = previewTier(t.id)
         let stars = Array(squad.sorted { $0.rating > $1.rating }.prefix(2))
 
         return HStack(spacing: 12) {
@@ -727,7 +846,7 @@ struct NewCareerDesk: View {
                 HStack(spacing: 6) {
                     ForEach(stars) { p in
                         HStack(spacing: 4) {
-                            PlayerCard(playerID: p.id, name: p.name, width: 18)
+                            PlayerCard(playerID: p.id, name: p.name, imageID: p.imageID, width: 18)
                             Text("\(shortPlayerName(p.name)) \(p.rating)")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Theme.ink)
@@ -735,8 +854,11 @@ struct NewCareerDesk: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Theme.chip, in: Capsule())
-                        .onLongPressGesture { inspectPlayer = p }
-                        .onTapGesture { inspectPlayer = p }
+                        .onLongPressGesture {
+                            if selectedScenario.id == EraScenarioCatalog.defaultScenarioID {
+                                inspectPlayer = p
+                            }
+                        }
                     }
                 }
             }
@@ -788,8 +910,8 @@ struct NewCareerDesk: View {
         return LazyVGrid(columns: cols, spacing: 8) {
             ForEach(filteredTeams) { t in
                 let on = t.id == selectedTeamID
-                let avg = season.teamAverageRating(t.id)
-                let tier = season.teamTierLabel(t.id)
+                let avg = previewAvgRating(t.id)
+                let tier = previewTier(t.id)
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) { selectedTeamID = t.id }
                 } label: {
@@ -822,15 +944,18 @@ struct NewCareerDesk: View {
     }
 
     private var rulesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("开档规则")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                Text("可随时在联盟编辑修改")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.muted)
+        VStack(alignment: .leading, spacing: 9) {
+            if selectedScenario.category != .alltime && selectedScenario.startYear < 2026 {
+                HStack {
+                    Text("按历史年份自动衔接真实选秀")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Toggle("", isOn: $autoHistoricalDrafts)
+                        .labelsHidden()
+                        .tint(Theme.mint)
+                }
+                Divider().overlay(Theme.line)
             }
 
             HStack {
@@ -893,7 +1018,7 @@ struct NewCareerDesk: View {
                 .background(Theme.chip, in: RoundedRectangle(cornerRadius: 8))
             }
         }
-        .padding(14)
+        .padding(13)
         .deskCard()
     }
 
@@ -901,7 +1026,7 @@ struct NewCareerDesk: View {
         Button {
             confirmOverwrite = true
         } label: {
-            Text("以\(selectedTeam.name)身份开档")
+            Text("以「\(selectedTeam.name)」开启 \(selectedScenario.title)")
                 .font(.system(size: 15, weight: .heavy))
                 .foregroundStyle(Color(red: 0.02, green: 0.09, blue: 0.05))
                 .frame(maxWidth: .infinity)
@@ -916,10 +1041,184 @@ struct NewCareerDesk: View {
     }
 
     private func shortPlayerName(_ full: String) -> String {
-        if let last = full.split(separator: "·").last {
+        if let last = full.split(separator: "·").last, last.count < full.count {
+            return String(last)
+        }
+        if let last = full.split(separator: "-").last, last.count < full.count {
             return String(last)
         }
         return full
+    }
+}
+
+// MARK: - Era Scenario Picker Sheet (20 Scenarios)
+
+@MainActor
+private struct EraScenarioPickerSheet: View {
+    @Binding var selectedScenario: EraScenario
+    @EnvironmentObject private var themeStore: ThemeStore
+    @Environment(\.dismiss) private var dismiss
+
+    private enum Filter: Int, CaseIterable, Identifiable {
+        case all, modern, retro, alltime
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .all: return "全部 (20)"
+            case .modern: return "现代 NBA"
+            case .retro: return "复古传奇"
+            case .alltime: return "历史巅峰"
+            }
+        }
+    }
+
+    @State private var filter: Filter = .all
+
+    private var groupedSections: [(title: String, items: [EraScenario])] {
+        let all = EraScenarioCatalog.all
+        switch filter {
+        case .all:
+            return [
+                ("现代 NBA（12 届 · 2015–2027）", all.filter { $0.category == .modern }),
+                ("经典复古年代（7 届 · 1971–2012）", all.filter { $0.category == .retro }),
+                ("历史巅峰（1 套）", all.filter { $0.category == .alltime }),
+            ]
+        case .modern:
+            return [("现代 NBA（12 届 · 2015–2027）", all.filter { $0.category == .modern })]
+        case .retro:
+            return [("经典复古年代（7 届 · 1971–2012）", all.filter { $0.category == .retro })]
+        case .alltime:
+            return [("历史巅峰（1 套）", all.filter { $0.category == .alltime })]
+        }
+    }
+
+    var body: some View {
+        let _ = themeStore.revision
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            VStack(spacing: 0) {
+                ZStack {
+                    Text("选择开档年份")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    HStack {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 34, height: 34)
+                                .background(Theme.chip, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+                HStack(spacing: 4) {
+                    ForEach(Filter.allCases) { f in
+                        let on = filter == f
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) { filter = f }
+                        } label: {
+                            Text(f.title)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(on ? Theme.mint : Theme.muted)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(on ? Theme.panel : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(groupedSections, id: \.title) { section in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(section.title)
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Theme.muted)
+                                    .padding(.horizontal, 4)
+
+                                ForEach(section.items) { sc in
+                                    scenarioRow(sc)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+    }
+
+    private func scenarioRow(_ sc: EraScenario) -> some View {
+        let on = selectedScenario.id == sc.id
+        let isGold = sc.category != .modern
+        return Button {
+            selectedScenario = sc
+            dismiss()
+        } label: {
+            HStack(spacing: 11) {
+                Text(sc.badge)
+                    .font(.system(size: 14, weight: .black).monospacedDigit())
+                    .foregroundStyle(isGold ? Theme.gold : Theme.mint)
+                    .frame(width: 56, height: 38)
+                    .background(
+                        isGold ? Theme.gold.opacity(0.14) : Theme.chip,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(sc.title)
+                            .font(.system(size: 14, weight: .heavy))
+                            .foregroundStyle(Theme.ink)
+                        if !sc.tag.isEmpty {
+                            Text(sc.tag)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(isGold || sc.id == "2025" ? Theme.gold : Theme.muted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    (isGold || sc.id == "2025") ? Theme.gold.opacity(0.15) : Theme.chip,
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    Text("\(sc.playerCount) 人 · \(sc.starsSummary)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                    Text(sc.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted.opacity(0.85))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if on {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Theme.mint)
+                }
+            }
+            .padding(11)
+            .background(on ? Theme.active : Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(on ? Theme.mint : Theme.line, lineWidth: on ? 1.5 : 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

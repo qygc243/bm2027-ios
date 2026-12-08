@@ -399,7 +399,8 @@ public actor GameStore {
     }
 
     public func startNewLeague(options: NewLeagueOptions) throws -> League {
-        let season = try Season(roster: .bundled(), options: options)
+        let roster = try EraScenarioCatalog.roster(for: options.scenarioID)
+        let season = try Season(roster: roster, options: options)
         let league = League(season: season)
         try persist(league)
         return league

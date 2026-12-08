@@ -142,6 +142,8 @@ public struct Season: Codable, Sendable {
     public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
     public internal(set) var customProspectIDs: Set<Int> = []
+    public internal(set) var scenarioID: String = EraScenarioCatalog.defaultScenarioID
+    public internal(set) var autoHistoricalDrafts: Bool = false
     public internal(set) var draftNews: [String] = []
     public internal(set) var lotteryResult: LotteryResult? = nil
     var rotations: [Int: [RotationSlot]]
@@ -295,6 +297,8 @@ public struct Season: Codable, Sendable {
         injuriesEnabled = previous.injuriesEnabled
         staminaEnabled = previous.staminaEnabled
         difficulty = previous.difficulty
+        scenarioID = previous.scenarioID
+        autoHistoricalDrafts = previous.autoHistoricalDrafts
         injuryLog = []
         salaryIndex = nextSalaryIndex
         salaryPenalties = previous.nextSeasonSalaryPenalties
@@ -302,6 +306,9 @@ public struct Season: Codable, Sendable {
         rotations = nextRotations
         random = GameRandom(state: scheduleSeed)
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
+        if autoHistoricalDrafts {
+            applyAutoHistoricalDraftClass(for: nextLeagueCalendar.startYear + 1, seed: scheduleSeed)
+        }
         draftNews = []
         freeAgencyNews = []
         midLevelExceptionUsedTeamIDs = []
@@ -1790,7 +1797,7 @@ public struct Season: Codable, Sendable {
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
         case releasedPlayerIDs
-        case draftState, draftNews, lotteryResult, customProspectIDs
+        case draftState, draftNews, lotteryResult, customProspectIDs, scenarioID, autoHistoricalDrafts
     }
 
     public init(from decoder: Decoder) throws {
@@ -1858,6 +1865,8 @@ public struct Season: Codable, Sendable {
         releasedPlayerIDs = try container.decodeIfPresent([Int].self, forKey: .releasedPlayerIDs) ?? []
         draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
         customProspectIDs = try container.decodeIfPresent(Set<Int>.self, forKey: .customProspectIDs) ?? []
+        scenarioID = try container.decodeIfPresent(String.self, forKey: .scenarioID) ?? EraScenarioCatalog.defaultScenarioID
+        autoHistoricalDrafts = try container.decodeIfPresent(Bool.self, forKey: .autoHistoricalDrafts) ?? false
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         lotteryResult = try container.decodeIfPresent(LotteryResult.self, forKey: .lotteryResult)
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)

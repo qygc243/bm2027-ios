@@ -56,6 +56,8 @@ public struct NewLeagueOptions: Equatable, Sendable {
     public static let defaultSalaryCap = 155_000_000
 
     public var userTeamID: Int
+    public var scenarioID: String
+    public var autoHistoricalDrafts: Bool?
     public var difficulty: LeagueDifficulty
     public var initialSalaryCap: Int
     public var injuriesEnabled: Bool
@@ -64,6 +66,8 @@ public struct NewLeagueOptions: Equatable, Sendable {
 
     public init(
         userTeamID: Int = 1,
+        scenarioID: String = EraScenarioCatalog.defaultScenarioID,
+        autoHistoricalDrafts: Bool? = nil,
         difficulty: LeagueDifficulty = .standard,
         initialSalaryCap: Int = NewLeagueOptions.defaultSalaryCap,
         injuriesEnabled: Bool = true,
@@ -71,6 +75,8 @@ public struct NewLeagueOptions: Equatable, Sendable {
         seed: UInt64 = UInt64(Date().timeIntervalSince1970)
     ) {
         self.userTeamID = userTeamID
+        self.scenarioID = scenarioID
+        self.autoHistoricalDrafts = autoHistoricalDrafts
         self.difficulty = difficulty
         self.initialSalaryCap = min(max(initialSalaryCap, Self.minSalaryCap), Self.maxSalaryCap)
         self.injuriesEnabled = injuriesEnabled
@@ -147,12 +153,19 @@ public struct LeaguePayrollOverview: Sendable {
 }
 
 public extension Season {
-    init(roster: Roster, options: NewLeagueOptions, startYear: Int = 2026) throws {
-        try self.init(roster: roster, userTeamID: options.userTeamID, seed: options.seed, startYear: startYear)
+    init(roster: Roster, options: NewLeagueOptions, startYear: Int? = nil) throws {
+        let scenario = EraScenarioCatalog.scenario(id: options.scenarioID)
+        let effectiveStartYear = startYear ?? scenario.startYear
+        try self.init(roster: roster, userTeamID: options.userTeamID, seed: options.seed, startYear: effectiveStartYear)
+        self.scenarioID = scenario.id
+        self.autoHistoricalDrafts = options.autoHistoricalDrafts ?? scenario.defaultAutoHistoricalDrafts
         self.difficulty = options.difficulty
         self.injuriesEnabled = options.injuriesEnabled
         self.staminaEnabled = options.staminaEnabled
         self.setSalaryCap(options.initialSalaryCap)
+        if self.autoHistoricalDrafts {
+            self.applyAutoHistoricalDraftClass(for: effectiveStartYear + 1, seed: options.seed)
+        }
     }
 
     mutating func setDifficulty(_ difficulty: LeagueDifficulty) {
