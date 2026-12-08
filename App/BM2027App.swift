@@ -1256,8 +1256,15 @@ struct Dashboard: View {
             }
             #endif
             updateThemeTeam()
+            assets.bindSeason(game.season)
         }
-        .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
+        .onChange(of: game.season?.userTeamID) { _ in
+            updateThemeTeam()
+            assets.bindSeason(game.season)
+        }
+        .onChange(of: game.season?.scenarioID) { _ in assets.bindSeason(game.season) }
+        .onChange(of: game.season?.players.count) { _ in assets.bindSeason(game.season) }
+        .onChange(of: game.season?.leagueCalendar.startYear) { _ in assets.bindSeason(game.season) }
         .alert(
             shouldShowSummaryAlert
                 ? seasonSummaryAlertTitle
