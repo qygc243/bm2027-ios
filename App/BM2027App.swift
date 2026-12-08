@@ -113,6 +113,7 @@ final class GameController: ObservableObject {
     @Published var message: String?
     @Published var incompleteLineupAlert = false
     @Published var desk: Desk = .home
+    @Published var showLaunchHome: Bool = !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-debug") && $0 != "-debugLaunchHome" })
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
@@ -866,6 +867,7 @@ final class GameController: ObservableObject {
                 selectedResult = nil
                 liveReplayResult = nil
                 desk = .home
+                showLaunchHome = false
             }
         }
     }
@@ -904,6 +906,26 @@ final class GameController: ObservableObject {
         Task {
             await perform("正在切换执教球队…") {
                 season = try await store.switchUserTeam(to: teamID)
+            }
+        }
+    }
+
+    func setInjuriesEnabled(_ enabled: Bool) {
+        Task {
+            do {
+                season = try await store.setInjuriesEnabled(enabled)
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    func setStaminaEnabled(_ enabled: Bool) {
+        Task {
+            do {
+                season = try await store.setStaminaEnabled(enabled)
+            } catch {
+                handle(error)
             }
         }
     }
@@ -1007,6 +1029,9 @@ struct Dashboard: View {
     @State private var debugComparePresented = false
     @State private var debugLeagueEditorPresented = false
     @State private var debugSaveManagerPresented = false
+    @State private var debugGrowthPresented = false
+    @State private var debugHoFPresented = false
+    @State private var debugSettingsPresented = false
     @State private var inspectedDebugPlayerArguments = false
     @State private var tabPageScrollOffset: CGFloat = 0
     @State private var tabPageScrollOrigin: CGFloat?
@@ -1019,17 +1044,28 @@ struct Dashboard: View {
             ZStack {
                 Theme.background.ignoresSafeArea()
                 if let season = game.season, let team = season.team(season.userTeamID) {
-                    dashboardPresentedContent(season: season, team: team)
-                    .onAppear { presentDebugPlayerIfRequested(in: season) }
-                    .overlay {
-                        if let progress = game.progress {
-                            AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                    if game.showLaunchHome {
+                        LaunchHomeDesk(season: season, team: team) {
+                            withAnimation(.easeInOut(duration: 0.28)) {
+                                game.showLaunchHome = false
+                            }
                         }
-                    }
-                    .overlay(alignment: .top) {
-                        if game.busy && game.progress == nil {
-                            loadingPill.padding(.top, 2).allowsHitTesting(false)
+                        .environmentObject(game)
+                        .transition(.opacity)
+                    } else {
+                        dashboardPresentedContent(season: season, team: team)
+                        .onAppear { presentDebugPlayerIfRequested(in: season) }
+                        .overlay {
+                            if let progress = game.progress {
+                                AdvanceProgressOverlay(progress: progress, season: season, team: team, game: game)
+                            }
                         }
+                        .overlay(alignment: .top) {
+                            if game.busy && game.progress == nil {
+                                loadingPill.padding(.top, 2).allowsHitTesting(false)
+                            }
+                        }
+                        .transition(.opacity)
                     }
                 } else {
                     VStack(spacing: 16) {
@@ -1290,6 +1326,29 @@ struct Dashboard: View {
                 .environmentObject(game)
             }
         }
+        .fullScreenCover(isPresented: $debugGrowthPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                GrowthHistoryDesk(season: season, team: team, isModal: true)
+                    .environmentObject(themeStore)
+                    .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugHoFPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                HallOfFameHistoryDesk(season: season, archives: game.archives, team: team, isModal: true)
+                    .environmentObject(themeStore)
+                    .environmentObject(game)
+            }
+        }
+        .fullScreenCover(isPresented: $debugSettingsPresented) {
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                NavigationStack {
+                    SettingsDesk(season: season, team: team, isModal: true)
+                }
+                .environmentObject(themeStore)
+                .environmentObject(game)
+            }
+        }
         .environmentObject(game)
         .navigationDestination(isPresented: $showSummaryFromAlert) {
             if let season = game.season, let team = season.team(season.userTeamID) {
@@ -1446,7 +1505,7 @@ struct Dashboard: View {
                 case .team: TeamDesk(season: season, team: team, game: game)
                 case .league: LeagueDesk(season: season, team: team, archives: game.archives, game: game)
                 case .trade: TradeDesk(initialSeason: season, team: team, game: game)
-                case .more: MoreDesk(team: team, teams: season.teams, season: season, archives: game.archives, game: game)
+                case .more: MoreDesk(season: season, archives: game.archives, team: team, teams: season.teams)
                 }
             }
             .padding(.horizontal, 16)
@@ -1660,6 +1719,18 @@ struct Dashboard: View {
                 }
                 debugSaveManagerPresented = true
             }
+        }
+        if arguments.contains("-debugMore") {
+            game.desk = .more
+        }
+        if arguments.contains("-debugGrowth") {
+            debugGrowthPresented = true
+        }
+        if arguments.contains("-debugHallOfFame") {
+            debugHoFPresented = true
+        }
+        if arguments.contains("-debugSettings") {
+            debugSettingsPresented = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {

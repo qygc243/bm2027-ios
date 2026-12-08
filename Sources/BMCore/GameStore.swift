@@ -442,6 +442,24 @@ public actor GameStore {
         return season
     }
 
+    public func setInjuriesEnabled(_ enabled: Bool) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.setInjuriesEnabled(enabled)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
+    public func setStaminaEnabled(_ enabled: Bool) throws -> Season {
+        var league = try loadLeague()
+        var season = league.season
+        season.setStaminaEnabled(enabled)
+        league.season = season
+        try persist(league)
+        return season
+    }
+
     public static let maxSnapshots = 5
 
     public func exportSaveData() throws -> Data {
