@@ -200,16 +200,67 @@ enum MatchEngine {
         }
     }
 
+    private struct PlayRecorder {
+        let enabled: Bool
+        let homeTeamID: Int
+        let awayTeamID: Int
+        var period: Int = 1
+        var clockSeconds: Int = 720
+        var lastLeaderSign: Int = 0
+        var events: [PlayByPlayEvent] = []
+
+        mutating func emit(
+            teamID: Int,
+            primary: Player? = nil,
+            secondary: Player? = nil,
+            kind: PlayEventKind,
+            pointsScored: Int = 0,
+            homeScore: Int,
+            awayScore: Int,
+            text: String,
+            highlight: Bool = false
+        ) {
+            guard enabled else { return }
+            let diff = homeScore - awayScore
+            let leaderSign = diff > 0 ? 1 : (diff < 0 ? -1 : 0)
+            let isLeadChange = pointsScored > 0 && leaderSign != 0 && lastLeaderSign != 0 && leaderSign != lastLeaderSign
+            if leaderSign != 0 {
+                lastLeaderSign = leaderSign
+            }
+            let isClutchScore = pointsScored > 0 && period >= 4 && clockSeconds <= 120 && abs(diff) <= 5
+            let isHighlight = highlight || isLeadChange || isClutchScore
+            events.append(PlayByPlayEvent(
+                id: events.count,
+                period: period,
+                clockSeconds: clockSeconds,
+                teamID: teamID,
+                primaryPlayerID: primary?.id,
+                primaryPlayerName: primary?.name,
+                secondaryPlayerID: secondary?.id,
+                secondaryPlayerName: secondary?.name,
+                kind: kind,
+                pointsScored: pointsScored,
+                homeScore: homeScore,
+                awayScore: awayScore,
+                text: text,
+                isHighlight: isHighlight,
+                isLeadChange: isLeadChange
+            ))
+        }
+    }
+
     static func play(
         _ fixture: Fixture,
         home: [Participant],
         away: [Participant],
         homeCoachPlan: TeamCoachPlan? = nil,
         awayCoachPlan: TeamCoachPlan? = nil,
+        recordPlayByPlay: Bool = false,
         random: inout GameRandom
     ) -> GameResult {
         var local = Side(teamID: fixture.homeID, roster: home, isHome: true, coachPlan: homeCoachPlan, random: &random)
         var visitor = Side(teamID: fixture.awayID, roster: away, isHome: false, coachPlan: awayCoachPlan, random: &random)
+        var recorder = PlayRecorder(enabled: recordPlayByPlay, homeTeamID: fixture.homeID, awayTeamID: fixture.awayID)
         let averagePace = (local.paceRating + visitor.paceRating) / 2
         let skillPace = Int(((averagePace - 75) * 0.12).rounded())
         let paceFactor = Int(random.next() % 11) - 5
@@ -218,40 +269,128 @@ enum MatchEngine {
         let extraPeriods = possessions % 4
         for periodNumber in 0..<4 {
             let count = basePerPeriod + (periodNumber < extraPeriods ? 1 : 0)
-            period(count: count, home: &local, away: &visitor, random: &random)
+            period(number: periodNumber + 1, durationSeconds: 720, count: count, home: &local, away: &visitor, recorder: &recorder, random: &random)
         }
+        var overtimeNumber = 1
         while local.score == visitor.score {
             for i in local.roster.indices where local.roster[i].slot.starter { local.box.players[i].minutes += 5 }
             for i in visitor.roster.indices where visitor.roster[i].slot.starter { visitor.box.players[i].minutes += 5 }
             let overtimePossessions = 9 + Int(random.next() % 3)
-            period(count: overtimePossessions, home: &local, away: &visitor, random: &random)
+            period(number: 4 + overtimeNumber, durationSeconds: 300, count: overtimePossessions, home: &local, away: &visitor, recorder: &recorder, random: &random)
+            overtimeNumber += 1
         }
-        return GameResult(fixture: fixture, home: local.box, away: visitor.box)
+        return GameResult(fixture: fixture, home: local.box, away: visitor.box, playByPlay: recorder.events)
     }
 
-    private static func period(count: Int, home: inout Side, away: inout Side, random: inout GameRandom) {
+    private static func period(
+        number: Int,
+        durationSeconds: Int,
+        count: Int,
+        home: inout Side,
+        away: inout Side,
+        recorder: inout PlayRecorder,
+        random: inout GameRandom
+    ) {
         let previous = (home.score, away.score)
-        for _ in 0..<count {
-            possession(offense: &home, defense: &away, random: &random)
-            possession(offense: &away, defense: &home, random: &random)
+        recorder.period = number
+        recorder.clockSeconds = durationSeconds
+        let periodName = number <= 4 ? "第 \(number) 节" : "第 \(number - 4) 加时"
+        recorder.emit(
+            teamID: home.box.teamID,
+            kind: .periodStart,
+            homeScore: home.score,
+            awayScore: away.score,
+            text: "\(periodName)开始"
+        )
+        let totalSteps = max(1, count * 2)
+        for index in 0..<count {
+            let stepHome = index * 2 + 1
+            recorder.clockSeconds = max(1, durationSeconds - Int((Double(durationSeconds) * Double(stepHome) / Double(totalSteps + 1)).rounded()))
+            possession(offense: &home, defense: &away, recorder: &recorder, random: &random)
+
+            let stepAway = index * 2 + 2
+            recorder.clockSeconds = max(0, durationSeconds - Int((Double(durationSeconds) * Double(stepAway) / Double(totalSteps + 1)).rounded()))
+            possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
         }
         home.box.periods.append(home.score - previous.0)
         away.box.periods.append(away.score - previous.1)
+        recorder.clockSeconds = 0
+        recorder.emit(
+            teamID: home.box.teamID,
+            kind: .periodEnd,
+            homeScore: home.score,
+            awayScore: away.score,
+            text: "\(periodName)结束（单节 \(home.score - previous.0) : \(away.score - previous.1)）"
+        )
     }
 
-    private static func possession(offense: inout Side, defense: inout Side, random: inout GameRandom) {
+    private static func scores(offense: Side, defense: Side) -> (home: Int, away: Int) {
+        offense.isHome ? (offense.score, defense.score) : (defense.score, offense.score)
+    }
+
+    private static func possession(
+        offense: inout Side,
+        defense: inout Side,
+        recorder: inout PlayRecorder,
+        random: inout GameRandom
+    ) {
         if random.unit() < 0.13 {
             let offender = offense.choose(offense.usage, random: &random)
             offense.box.players[offender].turnovers += 1
+            let offenderPlayer = offense.roster[offender].player
             if random.unit() < 0.55 {
                 let defender = defense.choose(defense.stealing, random: &random)
                 defense.box.players[defender].steals += 1
+                let defenderPlayer = defense.roster[defender].player
+                let sc = scores(offense: offense, defense: defense)
+                let phrases = [
+                    "抢断 \(offenderPlayer.name)，推动反击",
+                    "精准预判抄截 \(offenderPlayer.name) 传球",
+                    "下手切掉 \(offenderPlayer.name) 运球完成抢断"
+                ]
+                let phrase = phrases[(recorder.events.count + defenderPlayer.id) % phrases.count]
+                recorder.emit(
+                    teamID: defense.box.teamID,
+                    primary: defenderPlayer,
+                    secondary: offenderPlayer,
+                    kind: .steal,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: phrase,
+                    highlight: true
+                )
+            } else {
+                let sc = scores(offense: offense, defense: defense)
+                let phrases = [
+                    "传球失误出界，交出球权",
+                    "运球失误被逼出底线",
+                    "进攻犯规或传球配合失误"
+                ]
+                let phrase = phrases[(recorder.events.count + offenderPlayer.id) % phrases.count]
+                recorder.emit(
+                    teamID: offense.box.teamID,
+                    primary: offenderPlayer,
+                    kind: .turnover,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: phrase
+                )
             }
             return
         }
 
         if random.unit() < 0.10 {
-            creditFoul(to: &defense, random: &random)
+            if let fouler = creditFoul(to: &defense, random: &random) {
+                let sc = scores(offense: offense, defense: defense)
+                recorder.emit(
+                    teamID: defense.box.teamID,
+                    primary: fouler,
+                    kind: .foul,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: "防守动作过大，被吹犯规"
+                )
+            }
         }
 
         let shooter = chooseShooter(offense: offense, random: &random)
@@ -264,6 +403,7 @@ enum MatchEngine {
 
         let makeChance = shotProbability(zone: zone, shooter: shooter, offense: offense, defense: defense)
         let made = random.unit() < makeChance
+        var assisterPlayer: Player?
         if made {
             let points = zone == .three ? 3 : 2
             recordMake(zone, player: shooter, points: points, for: &offense)
@@ -271,20 +411,104 @@ enum MatchEngine {
                 var weights = offense.passing
                 weights[shooter] = 0
                 let passer = offense.choose(weights, random: &random)
-                if passer != shooter { offense.box.players[passer].assists += 1 }
+                if passer != shooter {
+                    offense.box.players[passer].assists += 1
+                    assisterPlayer = offense.roster[passer].player
+                }
             }
+            let sc = scores(offense: offense, defense: defense)
+            let assistSuffix = assisterPlayer.map { "（\($0.name) 助攻）" } ?? ""
+            let baseText: String
+            switch zone {
+            case .inside:
+                let phrases = ["突破上篮稳稳打进", "篮下强起挑篮命中", "切入禁区双手暴扣", "低位转身勾手打进"]
+                baseText = phrases[(recorder.events.count + player.id) % phrases.count]
+            case .midrange:
+                let phrases = ["急停中距离跳投命中", "罚球线附近干拔命中", "翻身后仰中投稳稳落袋"]
+                baseText = phrases[(recorder.events.count + player.id) % phrases.count]
+            case .three:
+                let phrases = ["弧顶干拔三分命中", "右侧 45° 接球三分空心入网", "底角冷血三分命中", "借掩护外线三分出手命中"]
+                baseText = phrases[(recorder.events.count + player.id) % phrases.count]
+            }
+            let text = shootingFoul
+                ? "\(baseText)并造犯规，\(zone == .three ? "3+1" : "2+1")！\(assistSuffix)"
+                : "\(baseText)\(assistSuffix)"
+            let kind: PlayEventKind = shootingFoul ? .andOne : (zone == .three ? .madeThree : .madeTwo)
+            recorder.emit(
+                teamID: offense.box.teamID,
+                primary: player,
+                secondary: assisterPlayer,
+                kind: kind,
+                pointsScored: points,
+                homeScore: sc.home,
+                awayScore: sc.away,
+                text: text,
+                highlight: shootingFoul || zone == .three
+            )
         }
 
         if shootingFoul {
-            creditFoul(to: &defense, random: &random)
+            let fouler = creditFoul(to: &defense, random: &random)
+            if !made {
+                let sc = scores(offense: offense, defense: defense)
+                let missText = zone == .three ? "外线三分出手造犯规，获得 3 次罚球" : "强攻造犯规，走上罚球线"
+                recorder.emit(
+                    teamID: offense.box.teamID,
+                    primary: player,
+                    secondary: fouler,
+                    kind: .missedShot,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: missText
+                )
+            }
+            if let fouler {
+                let sc = scores(offense: offense, defense: defense)
+                recorder.emit(
+                    teamID: defense.box.teamID,
+                    primary: fouler,
+                    secondary: player,
+                    kind: .foul,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: "投篮犯规，送 \(player.name) 上罚球线"
+                )
+            }
             let attempts = made ? 1 : (zone == .three ? 3 : 2)
-            freeThrows(attempts, shooter: shooter, offense: &offense, defense: &defense, random: &random)
+            freeThrows(attempts, shooter: shooter, offense: &offense, defense: &defense, recorder: &recorder, random: &random)
         } else if !made {
             if zone == .inside, random.unit() < blockProbability(for: defense) {
                 let blocker = defense.choose(defense.blocking, random: &random)
                 defense.box.players[blocker].blocks += 1
+                let blockerPlayer = defense.roster[blocker].player
+                let sc = scores(offense: offense, defense: defense)
+                recorder.emit(
+                    teamID: offense.box.teamID,
+                    primary: player,
+                    secondary: blockerPlayer,
+                    kind: .block,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: "突破上篮遭 \(blockerPlayer.name) 大帽封盖",
+                    highlight: true
+                )
+            } else {
+                let sc = scores(offense: offense, defense: defense)
+                let missText: String = switch zone {
+                case .inside: "篮下强攻偏出，弹框而出"
+                case .midrange: "中距离跳投打铁不中"
+                case .three: "外线三分出手偏出"
+                }
+                recorder.emit(
+                    teamID: offense.box.teamID,
+                    primary: player,
+                    kind: .missedShot,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: missText
+                )
             }
-            rebound(offense: &offense, defense: &defense, random: &random)
+            rebound(offense: &offense, defense: &defense, recorder: &recorder, random: &random)
         }
     }
 
@@ -381,6 +605,7 @@ enum MatchEngine {
         shooter: Int,
         offense: inout Side,
         defense: inout Side,
+        recorder: inout PlayRecorder,
         random: inout GameRandom
     ) {
         let player = offense.roster[shooter].player
@@ -395,32 +620,82 @@ enum MatchEngine {
                 offense.box.players[shooter].freeThrowsMade += 1
                 offense.box.players[shooter].points += 1
                 offense.score += 1
-            } else if attempt == attempts - 1 {
-                rebound(offense: &offense, defense: &defense, random: &random)
+                let sc = scores(offense: offense, defense: defense)
+                let label = attempts == 1 ? "加罚命中" : "第 \(attempt + 1)/\(attempts) 罚命中"
+                recorder.emit(
+                    teamID: offense.box.teamID,
+                    primary: player,
+                    kind: .freeThrowMade,
+                    pointsScored: 1,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: label
+                )
+            } else {
+                let sc = scores(offense: offense, defense: defense)
+                let label = attempts == 1 ? "加罚偏出" : "第 \(attempt + 1)/\(attempts) 罚不中"
+                recorder.emit(
+                    teamID: offense.box.teamID,
+                    primary: player,
+                    kind: .freeThrowMissed,
+                    homeScore: sc.home,
+                    awayScore: sc.away,
+                    text: label
+                )
+                if attempt == attempts - 1 {
+                    rebound(offense: &offense, defense: &defense, recorder: &recorder, random: &random)
+                }
             }
         }
     }
 
-    private static func rebound(offense: inout Side, defense: inout Side, random: inout GameRandom) {
+    private static func rebound(
+        offense: inout Side,
+        defense: inout Side,
+        recorder: inout PlayRecorder,
+        random: inout GameRandom
+    ) {
         let offensiveRate = min(0.34, max(0.14, 0.24
             + (offense.reboundingStrength - defense.reboundingStrength) * 0.011))
         if random.unit() < offensiveRate {
             let rebounder = offense.choose(offense.rebounding, random: &random)
             offense.box.players[rebounder].offensiveRebounds += 1
+            let player = offense.roster[rebounder].player
+            let sc = scores(offense: offense, defense: defense)
+            recorder.emit(
+                teamID: offense.box.teamID,
+                primary: player,
+                kind: .offensiveRebound,
+                homeScore: sc.home,
+                awayScore: sc.away,
+                text: "拼下前场篮板，赢得二次进攻机会"
+            )
         } else {
             let rebounder = defense.choose(defense.rebounding, random: &random)
             defense.box.players[rebounder].defensiveRebounds += 1
+            let player = defense.roster[rebounder].player
+            let sc = scores(offense: offense, defense: defense)
+            recorder.emit(
+                teamID: defense.box.teamID,
+                primary: player,
+                kind: .defensiveRebound,
+                homeScore: sc.home,
+                awayScore: sc.away,
+                text: "保护下后场篮板"
+            )
         }
     }
 
-    private static func creditFoul(to defense: inout Side, random: inout GameRandom) {
+    @discardableResult
+    private static func creditFoul(to defense: inout Side, random: inout GameRandom) -> Player? {
         let weights = defense.roster.indices.map { index -> Double in
             guard defense.box.players[index].fouls < 6 else { return 0 }
             return Double(defense.roster[index].slot.minutes * max(1, defense.roster[index].player.defense))
         }
-        guard weights.contains(where: { $0 > 0 }) else { return }
+        guard weights.contains(where: { $0 > 0 }) else { return nil }
         let player = defense.choose(weights, random: &random)
         defense.box.players[player].fouls += 1
+        return defense.roster[player].player
     }
 
 }

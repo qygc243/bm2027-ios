@@ -1473,12 +1473,14 @@ public struct Season: Codable, Sendable {
                     indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
                 }
                 let userPlan = effectiveCoachPlan()
+                let recordPBP = fixture.includes(userTeamID) || simulatedDay > lastDay
                 let result = MatchEngine.play(
                     fixture,
                     home: home,
                     away: away,
                     homeCoachPlan: fixture.homeID == userTeamID ? userPlan : nil,
                     awayCoachPlan: fixture.awayID == userTeamID ? userPlan : nil,
+                    recordPlayByPlay: recordPBP,
                     random: &random
                 )
                 dayResults.append(result)

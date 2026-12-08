@@ -346,6 +346,7 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
     public let fixture: Fixture
     public let home: BoxScore
     public let away: BoxScore
+    public let playByPlay: [PlayByPlayEvent]
     public var id: Int { fixture.id }
     public var winnerID: Int { home.points > away.points ? home.teamID : away.teamID }
     public var playerOfGame: PlayerLine? {
@@ -354,6 +355,25 @@ public struct GameResult: Codable, Identifiable, Equatable, Sendable {
             4 * lhs.points + 3 * lhs.rebounds + 4 * lhs.assists <
             4 * rhs.points + 3 * rhs.rebounds + 4 * rhs.assists
         }
+    }
+
+    public init(fixture: Fixture, home: BoxScore, away: BoxScore, playByPlay: [PlayByPlayEvent] = []) {
+        self.fixture = fixture
+        self.home = home
+        self.away = away
+        self.playByPlay = playByPlay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fixture, home, away, playByPlay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fixture = try container.decode(Fixture.self, forKey: .fixture)
+        home = try container.decode(BoxScore.self, forKey: .home)
+        away = try container.decode(BoxScore.self, forKey: .away)
+        playByPlay = try container.decodeIfPresent([PlayByPlayEvent].self, forKey: .playByPlay) ?? []
     }
 }
 

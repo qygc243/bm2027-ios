@@ -6,7 +6,10 @@ struct ResultDesk: View {
     let season: Season
     let team: Team
     let result: GameResult
+    @EnvironmentObject private var assets: AssetLibrary
+    @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var themeStore: ThemeStore
+    @EnvironmentObject private var game: GameController
     @Environment(\.dismiss) private var dismiss
     @State private var showingOpponent = false
     @State private var reviewing = false
@@ -30,9 +33,17 @@ struct ResultDesk: View {
                     sortColumn = nil
                 }
                 boxScore(box)
-                DeskButton("分节回顾", icon: "play.fill", primary: true) { reviewing = true }
+                DeskButton(result.playByPlay.isEmpty ? "分节回顾" : "逐回合文字回放", icon: "play.fill", primary: true) { reviewing = true }
                     .sheet(isPresented: $reviewing) {
-                        PeriodReview(result: result, home: home, away: away)
+                        if result.playByPlay.isEmpty {
+                            PeriodReview(result: result, home: home, away: away)
+                        } else {
+                            LiveReplaySheet(season: season, team: team, result: result, startLive: false)
+                                .environmentObject(assets)
+                                .environmentObject(avatars)
+                                .environmentObject(themeStore)
+                                .environmentObject(game)
+                        }
                 }
             }
         }

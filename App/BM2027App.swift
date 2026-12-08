@@ -131,6 +131,7 @@ final class GameController: ObservableObject {
     @Published var secondRoundGate: SecondRoundGateState?
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
+    @Published var liveReplayResult: GameResult?
     @Published var summary: AdvanceSummary?
     private var pendingRotation: [RotationSlot]?
     private var gatedAdvance: (targetDay: Int, label: String)?
@@ -502,6 +503,18 @@ final class GameController: ObservableObject {
             let simulation = try await store.simulate(through: day)
             season = simulation.season
             selectedResult = simulation.result
+        }
+    }
+
+    func watchLive(through day: Int) async {
+        await perform("正在准备文字直播…") {
+            let simulation = try await store.simulate(through: day)
+            season = simulation.season
+            if let res = simulation.result, !res.playByPlay.isEmpty {
+                liveReplayResult = res
+            } else {
+                selectedResult = simulation.result
+            }
         }
     }
 
@@ -1081,6 +1094,29 @@ struct Dashboard: View {
             if let season = game.season, let team = season.team(season.userTeamID) {
                 ResultSheet(result: result, season: season, team: team)
                     .environmentObject(themeStore)
+                    .environmentObject(game)
+            }
+        }
+        .sheet(item: $game.liveReplayResult) { result in
+            if let season = game.season, let team = season.team(season.userTeamID) {
+                let args = ProcessInfo.processInfo.arguments
+                let isDebug = args.contains("-debugLiveReplay")
+                    || args.contains("-debugLiveReplayStats")
+                    || args.contains("-debugLiveReplayHighlight")
+                LiveReplaySheet(
+                    season: season,
+                    team: team,
+                    result: result,
+                    startLive: !isDebug,
+                    initialProgress: isDebug ? 0.88 : nil,
+                    initialShowStats: args.contains("-debugLiveReplayStats"),
+                    initialHighlightOnly: args.contains("-debugLiveReplayHighlight"),
+                    onOpenFullResult: { finished in
+                        game.selectedResult = finished
+                    }
+                )
+                .environmentObject(themeStore)
+                .environmentObject(game)
             }
         }
         .environmentObject(game)
@@ -1370,6 +1406,15 @@ struct Dashboard: View {
             || arguments.contains("-debugDraftPreviewMock") {
             game.desk = .more
             game.openDraftPreview = true
+        }
+        if arguments.contains("-debugLiveReplay")
+            || arguments.contains("-debugLiveReplayStats")
+            || arguments.contains("-debugLiveReplayHighlight") {
+            if let existing = game.season?.results.last(where: { !$0.playByPlay.isEmpty }) {
+                game.liveReplayResult = existing
+            } else if let next = game.season?.nextFixture {
+                Task { await game.watchLive(through: next.day) }
+            }
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {
