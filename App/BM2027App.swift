@@ -113,6 +113,7 @@ final class GameController: ObservableObject {
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
+    @Published var openLeagueLeaders = false
     @Published var showRenewals = false
     @Published var renewalGate: RenewalGateState?
     @Published var showFreeAgency = false
@@ -1302,6 +1303,10 @@ struct Dashboard: View {
            arguments.indices.contains(lineupIndex + 1) {
             game.desk = .team
             game.teamSection = .lineup
+        }
+        if arguments.contains("-debugLeagueLeaders") {
+            game.desk = .league
+            game.openLeagueLeaders = true
         }
         if let sectionIndex = arguments.firstIndex(of: "-debugTeamSection"),
            arguments.indices.contains(sectionIndex + 1) {
