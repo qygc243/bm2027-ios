@@ -1407,7 +1407,7 @@ struct Dashboard: View {
                     isModal: true,
                     initialTab: tabIdx,
                     initialEditTeamID: editTeamID,
-                    openNewCareerOnAppear: args.contains("-debugNewCareer")
+                    openNewCareerOnAppear: args.contains("-debugNewCareer") || args.contains("-debugNewCareer1996") || args.contains("-debugEraPicker")
                 )
                 .environmentObject(themeStore)
                 .environmentObject(game)
@@ -1805,6 +1805,8 @@ struct Dashboard: View {
             debugComparePresented = true
         }
         if arguments.contains("-debugNewCareer")
+            || arguments.contains("-debugNewCareer1996")
+            || arguments.contains("-debugEraPicker")
             || arguments.contains("-debugLeagueEditor")
             || arguments.contains("-debugLeaguePayroll")
             || arguments.contains("-debugPlayerLibrary")
