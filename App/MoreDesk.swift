@@ -53,6 +53,7 @@ struct MoreDesk: View {
     ]
 
     var body: some View {
+        let _ = themeStore.revision
         VStack(alignment: .leading, spacing: 0) {
             Text("更多")
                 .font(.system(size: 34, weight: .bold))
@@ -65,7 +66,6 @@ struct MoreDesk: View {
             group("休赛期（到时间才开放）", items: offseasonItems)
             group("联盟与存档", items: archiveItems)
         }
-        .accessibilityIdentifier("more-\(themeStore.revision)")
         .navigationDestination(isPresented: $game.openWatchlist) {
             WatchlistDesk(season: season, team: team, game: game)
                 .navigationBarTitleDisplayMode(.inline)
@@ -156,6 +156,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(item.title))
             .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "我的关注" {
             NavigationLink {
@@ -184,6 +185,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(item.title))
             .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "名人堂 · 历史" {
             NavigationLink {
@@ -194,6 +196,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(item.title))
             .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "联盟编辑" {
             NavigationLink {
@@ -222,6 +225,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(item.title))
             .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "返回启动首页" {
             Button {
