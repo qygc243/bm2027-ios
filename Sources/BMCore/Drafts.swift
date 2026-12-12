@@ -219,7 +219,8 @@ public enum DraftRules {
 
     static func generateProspects(startingID: Int, startYear: Int, seed: UInt64) -> [Player] {
         var random = GameRandom(state: seed ^ UInt64(startYear))
-        var players = startYear == 2026 ? realProspects2026 : []
+        // Historical careers and edited rosters may already occupy the fixed rookie IDs.
+        var players = startYear == 2026 ? realProspects2026.filter { $0.id >= startingID } : []
         var nextGeneratedID = max(startingID, (players.map(\.id).max() ?? 0) + 1)
         let rookieWeights = [
             [11, 7, 14, 10, 17, 9, 14, 11],

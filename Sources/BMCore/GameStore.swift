@@ -484,7 +484,7 @@ public actor GameStore {
     public func importSaveData(_ data: Data, backupTitle: String? = nil) throws -> League {
         let (_, imported) = try Self.decodeSave(from: data)
         if let backupTitle, !backupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            _ = try? createSnapshot(title: backupTitle)
+            _ = try createSnapshot(title: backupTitle)
         }
         try persist(imported)
         return imported
@@ -508,6 +508,7 @@ public actor GameStore {
 
         let dir = snapshotsDirectory
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var list = try listSnapshots()
         let id = UUID().uuidString
         let fileName = "\(id).bm2027"
         try data.write(to: dir.appendingPathComponent(fileName), options: .atomic)
@@ -520,16 +521,16 @@ public actor GameStore {
             fileName: fileName
         )
 
-        var list = (try? listSnapshots()) ?? []
         list.insert(snap, at: 0)
-        if list.count > Self.maxSnapshots {
-            let overflow = list[Self.maxSnapshots...]
-            for old in overflow {
-                try? FileManager.default.removeItem(at: dir.appendingPathComponent(old.fileName))
-            }
-            list = Array(list.prefix(Self.maxSnapshots))
+        do {
+            try persistSnapshotIndex(Array(list.prefix(Self.maxSnapshots)))
+        } catch {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(fileName))
+            throw error
         }
-        try persistSnapshotIndex(list)
+        for old in list.dropFirst(Self.maxSnapshots) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(old.fileName))
+        }
         return snap
     }
 
@@ -549,8 +550,8 @@ public actor GameStore {
         var list = try listSnapshots()
         if let idx = list.firstIndex(where: { $0.id == id }) {
             let removed = list.remove(at: idx)
-            try? FileManager.default.removeItem(at: snapshotsDirectory.appendingPathComponent(removed.fileName))
             try persistSnapshotIndex(list)
+            try? FileManager.default.removeItem(at: snapshotsDirectory.appendingPathComponent(removed.fileName))
         }
     }
 
@@ -565,16 +566,20 @@ public actor GameStore {
     // MARK: - Permanent Cross-Save Custom Player Library
 
     public func loadCustomLibrary() -> [LibraryPlayer] {
-        guard let data = try? Data(contentsOf: playerLibraryURL),
-              let list = try? JSONDecoder().decode([LibraryPlayer].self, from: data) else {
+        (try? readCustomLibrary()) ?? []
+    }
+
+    private func readCustomLibrary() throws -> [LibraryPlayer] {
+        do {
+            return try JSONDecoder().decode([LibraryPlayer].self, from: Data(contentsOf: playerLibraryURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
         }
-        return list
     }
 
     @discardableResult
     public func saveCustomLibraryPlayer(_ player: LibraryPlayer) throws -> [LibraryPlayer] {
-        var list = loadCustomLibrary()
+        var list = try readCustomLibrary()
         var normalized = player
         normalized.pack = .custom
         if let idx = list.firstIndex(where: { $0.id == normalized.id }) {
@@ -590,7 +595,7 @@ public actor GameStore {
 
     @discardableResult
     public func deleteCustomLibraryPlayer(_ id: UUID) throws -> [LibraryPlayer] {
-        var list = loadCustomLibrary()
+        var list = try readCustomLibrary()
         list.removeAll { $0.id == id }
         try FileManager.default.createDirectory(at: playerLibraryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(list)

@@ -4,6 +4,7 @@ import SwiftUI
 @main
 @MainActor
 struct BM2027App: App {
+    @StateObject private var game = GameController()
     @StateObject private var assetLibrary = AssetLibrary()
     @StateObject private var avatarStore = AvatarStore()
     @StateObject private var themeStore = ThemeStore.shared
@@ -15,6 +16,7 @@ struct BM2027App: App {
                     .navigationTitle("更多")
                     .toolbar(.hidden, for: .navigationBar)
             }
+            .environmentObject(game)
             .environmentObject(assetLibrary)
             .environmentObject(avatarStore)
             .environmentObject(themeStore)
@@ -142,9 +144,13 @@ final class GameController: ObservableObject {
     private var gatedAdvance: (targetDay: Int, label: String)?
     private var pendingNextSeason = false
 
-    private let store = GameStore(url: URL.applicationSupportDirectory
+    private let store: GameStore
+
+    init(saveURL: URL = URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
-        .appendingPathComponent("league-v4.json"))
+        .appendingPathComponent("league-v4.json")) {
+        store = GameStore(url: saveURL)
+    }
 
     func load() async {
         guard season == nil else { return }
@@ -358,6 +364,7 @@ final class GameController: ObservableObject {
     }
 
     func dismissDraftGate() {
+        pendingNextSeason = false
         draftGate = nil
         gatedAdvance = nil
     }
@@ -374,6 +381,7 @@ final class GameController: ObservableObject {
     }
 
     func dismissRenewalGate() {
+        pendingNextSeason = false
         renewalGate = nil
         gatedAdvance = nil
     }
@@ -387,6 +395,7 @@ final class GameController: ObservableObject {
     }
 
     func dismissSecondRoundGate() {
+        pendingNextSeason = false
         secondRoundGate = nil
         gatedAdvance = nil
     }
@@ -403,7 +412,7 @@ final class GameController: ObservableObject {
     }
 
     func startNextSeason() async {
-        guard let season, season.phase == .freeAgency || season.phase == .complete else { return }
+        guard !busy, let season, season.phase == .freeAgency || season.phase == .complete else { return }
         if season.roster(season.userTeamID).count < SalaryRules.rosterMin {
             newSeasonGate = true
             return
@@ -434,17 +443,18 @@ final class GameController: ObservableObject {
             await advance(through: current.leagueCalendar.offseasonEndDay, label: "新赛季")
             guard renewalGate == nil && secondRoundGate == nil && draftGate == nil else { return }
         }
-        guard let current = season, current.phase == .complete else { return }
+        guard pendingNextSeason, let current = season, current.phase == .complete else { return }
         if current.freeAgencyReport != nil && !current.freeAgencyReportPresented {
             showFreeAgencyReport = true
             return
         }
+        pendingNextSeason = false
         await perform("正在开启新赛季…") {
             season = try await store.startNextSeason()
             archives = try await store.loadLeague().history
             showFreeAgency = false
             showFreeAgencyReport = false
-            pendingNextSeason = false
+            summary = nil
         }
     }
 
@@ -652,7 +662,7 @@ final class GameController: ObservableObject {
                     }
                     break
                 }
-                if current.day > startDay && current.keyDates.contains(where: { $0.day == current.day }) {
+                if current.shouldPauseAdvance(from: startDay, startingNextSeason: pendingNextSeason) {
                     break
                 }
             }
@@ -672,7 +682,8 @@ final class GameController: ObservableObject {
             let recent = (updatedSeason.userResults + updatedSeason.userPostseasonResults).filter {
                 $0.fixture.day >= startDay && $0.fixture.day <= endingDay
             }.sorted { $0.fixture.day < $1.fixture.day }
-            if !presentMarketReport {
+            if cancelled || stopInjury != nil || stopTradeOffer != nil { pendingNextSeason = false }
+            if !presentMarketReport && !pendingNextSeason {
                 summary = AdvanceSummary(
                 startDate: startingSeason.leagueCalendar.date(of: startDay),
                 endDate: endingDate,
@@ -690,6 +701,7 @@ final class GameController: ObservableObject {
             }
             progress = nil
         } catch {
+            pendingNextSeason = false
             progress = nil
             if let updatedSeason = try? await store.load() {
                 season = updatedSeason
@@ -1021,8 +1033,8 @@ final class GameController: ObservableObject {
         try? await store.currentSavePreview()
     }
 
-    func fetchSaveSnapshots() async -> [SaveSnapshot] {
-        (try? await store.listSnapshots()) ?? []
+    func fetchSaveSnapshots() async -> [SaveSnapshot]? {
+        try? await store.listSnapshots()
     }
 
     func exportSavePayload() async -> (Data, String)? {
@@ -1054,11 +1066,14 @@ final class GameController: ObservableObject {
         }
     }
 
-    func createSaveSnapshot(title: String) async {
+    @discardableResult
+    func createSaveSnapshot(title: String) async -> Bool {
         do {
             _ = try await store.createSnapshot(title: title)
+            return true
         } catch {
             handle(error)
+            return false
         }
     }
 
@@ -1077,7 +1092,8 @@ final class GameController: ObservableObject {
     }
 
     func deleteSaveSnapshot(id: String) async {
-        try? await store.deleteSnapshot(id: id)
+        do { try await store.deleteSnapshot(id: id) }
+        catch { handle(error) }
     }
 
     private func perform(_ status: String, _ action: () async throws -> Void) async {
@@ -1108,7 +1124,7 @@ private struct TabPageScrollOffsetKey: PreferenceKey {
 
 @MainActor
 struct Dashboard: View {
-    @StateObject private var game = GameController()
+    @EnvironmentObject private var game: GameController
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var debugPlayerDetail: PlayerDetailRequest?
@@ -1256,6 +1272,9 @@ struct Dashboard: View {
             }
             #endif
             updateThemeTeam()
+        }
+        .onChange(of: game.season?.leagueCalendar.startYear) { _ in
+            didDismissSummaryAlert = false
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
         .alert(
@@ -1818,7 +1837,7 @@ struct Dashboard: View {
         if arguments.contains("-debugSaveManager")
             || arguments.contains("-debugImportPreview") {
             Task {
-                if (await game.fetchSaveSnapshots()).isEmpty {
+                if (await game.fetchSaveSnapshots())?.isEmpty == true {
                     await game.createSaveSnapshot(title: "交易截止日前备份")
                     await game.createSaveSnapshot(title: "全明星周末留档")
                 }

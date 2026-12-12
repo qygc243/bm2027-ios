@@ -359,3 +359,48 @@ func tradeSalaryMoney(_ dollars: Int) -> String {
     let amount = Int((Double(dollars) / 10_000).rounded())
     return "$\(amount.formatted(.number)) 万"
 }
+
+/// Shared header for full-screen presentations. Pushed screens use the system bar.
+struct MoreModalHeader: View {
+    let title: String
+    var choosePlayer: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Text(title).font(.headline).foregroundStyle(Theme.ink)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.chip, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("返回")
+                Spacer()
+                if let choosePlayer {
+                    Button("换人", action: choosePlayer)
+                        .font(.subheadline.bold()).foregroundStyle(Theme.mint)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+    }
+}
+
+extension View {
+    func morePageContent() -> some View {
+        padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
+    }
+}

@@ -350,7 +350,8 @@ public struct Season: Codable, Sendable {
     }
     public var awaitingUserDraftPick: Bool {
         guard day == leagueCalendar.draftRound1Day || day == leagueCalendar.draftRound2Day else { return false }
-        return draftState?.nextPick?.teamID == userTeamID
+        guard let pick = draftState?.nextPick else { return false }
+        return pick.teamID == userTeamID && pick.round == (day == leagueCalendar.draftRound1Day ? 1 : 2)
     }
     public func requiresDraftAdvanceGate(whenAdvancingTo targetDay: Int, completingRound: Bool = false) -> Bool {
         awaitingUserDraftPick && (targetDay > day || completingRound)
@@ -388,6 +389,14 @@ public struct Season: Codable, Sendable {
     }
     public var currentDate: Date { leagueCalendar.date(of: min(day, yearLastDay)) }
     public var lastDay: Int { calendar.count - 1 }
+    // The new-season milestone marks the start of the final offseason day.
+    // A rollover must settle that day before League.startNextSeason can run.
+    public func shouldPauseAdvance(from startDay: Int, startingNextSeason: Bool) -> Bool {
+        guard day > startDay else { return false }
+        if startingNextSeason && day == yearLastDay { return false }
+        return keyDates.contains { $0.day == day }
+    }
+
     public var yearLastDay: Int { leagueCalendar.offseasonEndDay }
     public var phase: SeasonPhase {
         let calendar = leagueCalendar
@@ -1386,7 +1395,7 @@ public struct Season: Codable, Sendable {
         let startingDay = day
         var userResult: GameResult?
         while day <= targetDay {
-            if day > startingDay && keyDates.contains(where: { $0.day == day }) { break }
+            if shouldPauseAdvance(from: startingDay, startingNextSeason: false) { break }
             let report = try simulateNextDay()
             if let result = report.userResult { userResult = result }
             if awaitingUserDraftPick { break }
@@ -1474,6 +1483,12 @@ public struct Season: Codable, Sendable {
         }
         if !fixtures.isEmpty {
             rebuildAIRotations()
+            // Validate every fixture before recording any result for today.
+            for fixture in fixtures {
+                for id in [fixture.homeID, fixture.awayID] where effectiveRotation(for: id).count < 5 {
+                    throw GameError.shortRoster(team(id)?.name ?? String(id))
+                }
+            }
             let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
             for fixture in fixtures {
                 let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
@@ -1804,6 +1819,11 @@ public struct Season: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         teams = try container.decode([Team].self, forKey: .teams)
         players = try container.decode([Player].self, forKey: .players)
+        guard Set(players.map(\.id)).count == players.count,
+              Set(teams.map(\.id)).count == teams.count else {
+            throw DecodingError.dataCorruptedError(forKey: .players, in: container,
+                                                   debugDescription: "存档包含重复的球员或球队编号")
+        }
         coaches = try container.decode([Coach].self, forKey: .coaches)
         userTeamID = try container.decode(Int.self, forKey: .userTeamID)
         difficulty = try container.decodeIfPresent(LeagueDifficulty.self, forKey: .difficulty) ?? .standard
@@ -1891,6 +1911,7 @@ public struct Season: Codable, Sendable {
 
     @discardableResult
     public mutating func selectDraftProspect(_ playerID: Int) -> Bool {
+        guard awaitingUserDraftPick else { return false }
         guard var state = draftState,
               let pick = state.nextPick,
               pick.teamID == userTeamID,
@@ -1915,6 +1936,7 @@ public struct Season: Codable, Sendable {
 
     @discardableResult
     public mutating func passDraftPick() -> Bool {
+        guard awaitingUserDraftPick else { return false }
         guard var state = draftState, let pick = state.nextPick, pick.teamID == userTeamID,
               let index = state.picks.firstIndex(where: { $0.id == pick.id }) else { return false }
         state.picks[index].passed = true
@@ -1926,6 +1948,7 @@ public struct Season: Codable, Sendable {
 
     @discardableResult
     public mutating func autoResolveUserDraftPick(pass: Bool = false) -> Bool {
+        guard awaitingUserDraftPick else { return false }
         guard let pick = draftState?.nextPick, pick.teamID == userTeamID else { return false }
         if pass { return passDraftPick() }
         guard let player = DraftRules.bestAvailable(

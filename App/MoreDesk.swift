@@ -156,6 +156,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "我的关注" {
             NavigationLink {
                 WatchlistDesk(season: season, team: team, game: game)
@@ -183,6 +184,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "名人堂 · 历史" {
             NavigationLink {
                 HallOfFameHistoryDesk(season: season, archives: archives, team: team)
@@ -192,6 +194,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "联盟编辑" {
             NavigationLink {
                 LeagueEditorDesk(season: season, team: team)
@@ -219,6 +222,7 @@ struct MoreDesk: View {
                 rowContent(item)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "返回启动首页" {
             Button {
                 withAnimation(.easeInOut(duration: 0.25)) {

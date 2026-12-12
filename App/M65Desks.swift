@@ -35,7 +35,6 @@ struct GrowthHistoryDesk: View {
     @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var game: GameController
-    @Environment(\.dismiss) private var dismiss
 
     @State private var scope: GrowthScope = .team
     @State private var filter: GrowthFilter = .all
@@ -111,7 +110,7 @@ struct GrowthHistoryDesk: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
-                if isModal { modalBar("成长履历") }
+                if isModal { MoreModalHeader(title: "成长履历") }
 
                 HStack(spacing: 0) {
                     ForEach(GrowthScope.allCases) { item in
@@ -205,9 +204,7 @@ struct GrowthHistoryDesk: View {
                         .padding(14)
                         .deskCard()
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
+                    .morePageContent()
                 }
             }
         }
@@ -280,28 +277,6 @@ struct GrowthHistoryDesk: View {
         }
         .frame(maxWidth: .infinity)
     }
-
-    private func modalBar(_ title: String) -> some View {
-        ZStack {
-            Text(title)
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(Theme.ink)
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.chip, in: Circle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-    }
 }
 
 // MARK: - 名人堂 · 历史
@@ -323,7 +298,6 @@ struct HallOfFameHistoryDesk: View {
     @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var game: GameController
-    @Environment(\.dismiss) private var dismiss
 
     @State private var tab: HistoryTab
     @State private var inspectPlayer: Player?
@@ -369,27 +343,7 @@ struct HallOfFameHistoryDesk: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
-                if isModal {
-                    ZStack {
-                        Text("名人堂 · 历史")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(Theme.ink)
-                        HStack {
-                            Button { dismiss() } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(Theme.ink)
-                                    .frame(width: 34, height: 34)
-                                    .background(Theme.chip, in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                }
+                if isModal { MoreModalHeader(title: "名人堂 · 历史") }
 
                 HStack(spacing: 0) {
                     ForEach(HistoryTab.allCases) { item in
@@ -422,9 +376,7 @@ struct HallOfFameHistoryDesk: View {
                             hallOfFameView
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
+                    .morePageContent()
                 }
             }
         }
@@ -653,7 +605,6 @@ struct SettingsDesk: View {
     @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var game: GameController
-    @Environment(\.dismiss) private var dismiss
 
     init(season: Season, team: Team, isModal: Bool = false) {
         self.season = season
@@ -669,27 +620,7 @@ struct SettingsDesk: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
-                if isModal {
-                    ZStack {
-                        Text("游戏设置")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(Theme.ink)
-                        HStack {
-                            Button { dismiss() } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(Theme.ink)
-                                    .frame(width: 34, height: 34)
-                                    .background(Theme.chip, in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                }
+                if isModal { MoreModalHeader(title: "游戏设置") }
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
@@ -783,7 +714,7 @@ struct SettingsDesk: View {
                             Text("BM2027 篮球经理 · iOS 版")
                                 .font(.system(size: 13.5, weight: .bold))
                                 .foregroundStyle(Theme.ink)
-                            Text("离线单机版 · v1.0")
+                            Text("离线单机版 · v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Theme.muted)
                         }
@@ -791,9 +722,7 @@ struct SettingsDesk: View {
                         .padding(.vertical, 16)
                         .deskCard()
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 10)
-                    .padding(.bottom, 28)
+                    .morePageContent()
                 }
             }
         }
