@@ -4,19 +4,20 @@ import SwiftUI
 @main
 @MainActor
 struct BM2027App: App {
-    @StateObject private var game = makeController()
+    @StateObject private var game = testDirectory.map {
+        GameController(saveURL: $0.appendingPathComponent("league-v4.json"))
+    } ?? GameController()
     @StateObject private var assetLibrary = AssetLibrary()
-    @StateObject private var avatarStore = AvatarStore()
+    @StateObject private var avatarStore = AvatarStore(root: testDirectory ?? .applicationSupportDirectory)
     @StateObject private var themeStore = ThemeStore.shared
 
-    private static func makeController() -> GameController {
+    private static var testDirectory: URL? {
         #if DEBUG
         if let key = ProcessInfo.processInfo.environment["BM_TEST_SAVE_ID"], let id = UUID(uuidString: key) {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
-            return GameController(saveURL: root.appendingPathComponent("league-v4.json"))
+            return FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
         }
         #endif
-        return GameController()
+        return nil
     }
 
     var body: some Scene {

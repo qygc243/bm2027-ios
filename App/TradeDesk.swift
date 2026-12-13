@@ -95,27 +95,19 @@ struct TradeDesk: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.background.ignoresSafeArea()
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    tabPicker
-                    if !season.tradeWindowOpen {
-                        closedWindowBanner
-                    }
-                    switch tab {
-                    case .desk:
-                        deskContent
-                    case .received:
-                        receivedContent
-                    case .history:
-                        historyContent
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            tabPicker
+            if !season.tradeWindowOpen {
+                closedWindowBanner
+            }
+            switch tab {
+            case .desk:
+                deskContent
+            case .received:
+                receivedContent
+            case .history:
+                historyContent
             }
         }
         .onAppear { refreshEvaluation() }
@@ -209,32 +201,18 @@ struct TradeDesk: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            TeamMark(team: team, size: 44)
-                .environmentObject(assets)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(team.code) / 交易")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                Text("交易")
-                    .font(.system(size: 26, weight: .heavy))
-                    .tracking(-0.5)
-                    .foregroundStyle(Theme.ink)
+        HStack(spacing: 9) {
+            if assets.teamLogo(team.id) != nil {
+                TeamMark(team: team, size: 58)
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(season.tradeWindowStatus)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(season.tradeWindowOpen ? Theme.mint : Theme.muted)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(2)
-                Text(tradeDate(season.day))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-            }
-            .frame(maxWidth: 150, alignment: .trailing)
+            DeskHeader(overline: "\(team.code) / 球队运营", title: "交易", subtitle: tradeDate(season.day))
+            Text(season.tradeWindowStatus)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(season.tradeWindowOpen ? Theme.mint : Theme.muted)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .frame(maxWidth: 150, alignment: .trailing)
         }
-        .padding(.vertical, 2)
     }
 
     private var tabPicker: some View {

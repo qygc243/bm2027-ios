@@ -16,9 +16,11 @@ final class AvatarStore: ObservableObject {
     private let root: URL
     private var manifestURL: URL { root.appendingPathComponent("avatars.json") }
     private var customURL: URL { root.appendingPathComponent("custom_avatars", isDirectory: true) }
+    private let images = NSCache<NSString, UIImage>()
 
     init(root: URL = .applicationSupportDirectory) {
         self.root = root
+        images.countLimit = 24
         if let data = try? Data(contentsOf: manifestURL),
            let decoded = try? JSONDecoder().decode([String: AvatarReference].self, from: data) {
             references = decoded
@@ -55,11 +57,16 @@ final class AvatarStore: ObservableObject {
         switch reference(for: playerID) {
         case .card(let id): return assets.playerImage(id)
         case .history(let path): return assets.rookieImage(path)
-        case .custom(let file):
-            guard let data = try? Data(contentsOf: customURL.appendingPathComponent(file)) else { return nil }
-            return UIImage(data: data)
+        case .custom(let file): return customImage(file)
         case nil: return assets.playerImage(playerID, imageID: imageID)
         }
+    }
+
+    func customImage(_ file: String) -> UIImage? {
+        if let cached = images.object(forKey: file as NSString) { return cached }
+        guard let image = UIImage(contentsOfFile: customURL.appendingPathComponent(file).path) else { return nil }
+        images.setObject(image, forKey: file as NSString)
+        return image
     }
 
     func set(_ reference: AvatarReference?, for playerID: Int) throws {

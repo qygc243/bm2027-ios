@@ -1,7 +1,21 @@
 import XCTest
+import UIKit
 @testable import BM2027
 
 final class SeasonControllerTests: XCTestCase {
+    func testAvatarDecodeLimitsLongEdgeAndRejectsInvalidImages() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 4320, height: 2160)
+        let data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.85) {
+            $0.cgContext.fill(CGRect(origin: .zero, size: size))
+        }
+        let image = await AvatarPhoto.decode(data)
+        XCTAssertEqual(image?.size, CGSize(width: 2160, height: 1080))
+        let invalid = await AvatarPhoto.decode(Data("not a photo".utf8))
+        XCTAssertNil(invalid)
+    }
+
     @MainActor
     func testThreeIndependentCareersResumeLastSlotAndProtectFailedSwitch() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

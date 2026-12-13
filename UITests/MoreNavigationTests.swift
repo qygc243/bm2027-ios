@@ -45,6 +45,72 @@ final class MoreNavigationTests: XCTestCase {
     func testSettings() { checkPage("游戏设置") }
     func testLeagueEditor() { checkPage("联盟编辑") }
 
+    func testPhotoPickerToAvatarCrop() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugPlayerEditor", "1"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let avatar = app.buttons["换头像"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 12))
+        avatar.tap()
+        let picker = app.buttons["从相册选择"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 8))
+        picker.tap()
+        let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        guard photo.waitForExistence(timeout: 8) else {
+            throw XCTSkip("模拟器没有可选择的相册照片")
+        }
+        photo.tap()
+        let crop = app.staticTexts["调整头像"]
+        XCTAssertTrue(crop.waitForExistence(timeout: 10))
+        app.buttons["cancel-avatar-crop"].tap()
+        XCTAssertTrue(crop.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        picker.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        photo.tap()
+        XCTAssertTrue(crop.waitForExistence(timeout: 10))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "本地相册裁剪"
+        image.lifetime = .keepAlways
+        add(image)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(avatar.waitForExistence(timeout: 6))
+        app.buttons["保存"].tap()
+        XCTAssertTrue(avatar.waitForNonExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(avatar.waitForExistence(timeout: 12))
+        avatar.tap()
+        let custom = app.segmentedControls.buttons["我的图片"]
+        XCTAssertTrue(custom.waitForExistence(timeout: 8))
+        custom.tap()
+        XCTAssertTrue(app.scrollViews.buttons["我的图片"].firstMatch.waitForExistence(timeout: 6))
+    }
+
+    func testTradePageUsesSharedGutters() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugMore"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.buttons["交易"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let partner = app.buttons.matching(NSPredicate(format: "label CONTAINS '选择交易对象'")).firstMatch
+        XCTAssertTrue(partner.waitForExistence(timeout: 8))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "交易台边距"
+        image.lifetime = .keepAlways
+        add(image)
+        let gutter = max(0, (app.frame.width - 540) / 2) + 16
+        XCTAssertEqual(partner.frame.minX, gutter, accuracy: 1)
+        XCTAssertEqual(app.frame.width - partner.frame.maxX, gutter, accuracy: 1)
+    }
+
     func testNewCareerOpensFromLaunchHome() {
         let app = XCUIApplication()
         app.launchArguments = ["-debugLaunchHome"]
