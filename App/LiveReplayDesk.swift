@@ -112,24 +112,36 @@ struct LiveReplaySheet: View {
                         .padding(.top, 10)
                         .padding(.bottom, 8)
 
-                    ScrollView {
-                        VStack(spacing: 10) {
-                            scoreboardCard(home: home, away: away)
-                            if showStatsTab {
-                                liveStatsSection(home: home, away: away)
-                            } else {
+                    GeometryReader { geo in
+                        let pinHeader = geo.size.height >= 520
+                        let snap = liveSnapshot
+                        let header = VStack(spacing: 10) {
+                            scoreboardCard(home: home, away: away, snap: snap)
+                            if !showStatsTab {
                                 controlBar
                                 filterBar
                                 feedMetaRow
-                                playFeedList(home: home, away: away)
                             }
                         }
+                        VStack(spacing: 10) {
+                            if pinHeader { header }
+                            ScrollView {
+                                VStack(spacing: 10) {
+                                    if !pinHeader { header }
+                                    if showStatsTab {
+                                        liveStatsSection(home: home, away: away, snap: snap)
+                                    } else {
+                                        playFeedList(home: home, away: away)
+                                    }
+                                }
+                                .padding(.bottom, 22)
+                            }
+                            .scrollIndicators(.hidden)
+                        }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 22)
                         .frame(maxWidth: 540)
                         .frame(maxWidth: .infinity)
                     }
-                    .scrollIndicators(.hidden)
                 }
             }
         }
@@ -152,11 +164,7 @@ struct LiveReplaySheet: View {
             while isPlaying && visibleCount < totalEvents {
                 try? await Task.sleep(nanoseconds: speed.intervalNanoseconds)
                 guard !Task.isCancelled else { return }
-                if visibleCount < totalEvents {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        visibleCount += 1
-                    }
-                }
+                if visibleCount < totalEvents { visibleCount += 1 }
                 if visibleCount >= totalEvents {
                     isPlaying = false
                 }
@@ -216,9 +224,8 @@ struct LiveReplaySheet: View {
         }
     }
 
-    private func scoreboardCard(home: Team, away: Team) -> some View {
+    private func scoreboardCard(home: Team, away: Team, snap: LiveStatsSnapshot) -> some View {
         let sideColors = Theme.sideColors(left: home, right: away, userTeamID: team.id)
-        let snap = liveSnapshot
         let roundText = season.postseasonRoundLabel(for: result.fixture) ?? "常规赛"
 
         return VStack(spacing: 8) {
@@ -234,6 +241,7 @@ struct LiveReplaySheet: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background((isFinished ? Theme.chip : Theme.active), in: Capsule())
+                .frame(width: 100, alignment: .leading)
 
                 Spacer()
 
@@ -244,19 +252,24 @@ struct LiveReplaySheet: View {
 
                 Spacer()
 
-                if isClutch {
-                    Text("关键时刻")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.gold)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Theme.gold.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
-                } else {
-                    Text("\(visibleCount)/\(totalEvents)")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.muted)
+                Group {
+                    if isClutch {
+                        Text("关键时刻")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Theme.gold.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        Text("\(visibleCount)/\(totalEvents)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Theme.muted)
+                    }
                 }
+                .frame(width: 60, alignment: .trailing)
             }
+            .lineLimit(1)
+            .frame(height: 21)
 
             HStack(spacing: 6) {
                 teamColumn(home, record: season.records[home.id], warm: false)
@@ -264,17 +277,21 @@ struct LiveReplaySheet: View {
                     HStack(spacing: 5) {
                         Text("\(liveHomeScore)")
                             .foregroundStyle(liveHomeScore >= liveAwayScore ? sideColors.0 : Theme.ink)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                         Text(":")
                             .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(Theme.muted.opacity(0.6))
                         Text("\(liveAwayScore)")
                             .foregroundStyle(liveAwayScore > liveHomeScore ? sideColors.1 : Theme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(height: 42)
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: 2) {
                         ForEach(0..<min(4, periodCount), id: \.self) { idx in
                             let hVal = idx < snap.homePeriods.count ? snap.homePeriods[idx] : 0
                             let aVal = idx < snap.awayPeriods.count ? snap.awayPeriods[idx] : 0
@@ -289,6 +306,7 @@ struct LiveReplaySheet: View {
                                     .monospacedDigit()
                                     .foregroundStyle(isCur ? Theme.mint : Theme.muted)
                             }
+                            .frame(maxWidth: .infinity)
                         }
                         if periodCount > 4 {
                             let hOT = snap.homePeriods.dropFirst(4).reduce(0, +)
@@ -302,8 +320,12 @@ struct LiveReplaySheet: View {
                                     .monospacedDigit()
                                     .foregroundStyle(livePeriod > 4 ? Theme.gold : Theme.muted)
                             }
+                            .frame(maxWidth: .infinity)
                         }
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(height: 25)
                 }
                 .frame(maxWidth: .infinity)
                 teamColumn(away, record: season.records[away.id], warm: true)
@@ -355,7 +377,7 @@ struct LiveReplaySheet: View {
                     .foregroundStyle(Theme.muted)
             }
         }
-        .frame(width: 78)
+        .frame(width: 64)
     }
 
     private var progressScrubber: some View {
@@ -540,12 +562,16 @@ struct LiveReplaySheet: View {
             let periodDesc = selectedPeriod.map { $0 <= 4 ? "第 \($0) 节" : "第 \($0 - 4) 加时" } ?? "全场"
             Text("\(periodDesc) · 已播 \(visibleCount) / \(totalEvents) 回合")
                 .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
                 .foregroundStyle(Theme.muted)
             Spacer()
             Text("点击或长按球员看详情")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.muted)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(height: 15)
     }
 
     private func playFeedList(home: Team, away: Team) -> some View {
@@ -559,19 +585,19 @@ struct LiveReplaySheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
             } else {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, ev in
-                    if ev.kind == .periodStart || ev.kind == .periodEnd {
-                        periodDividerRow(ev)
-                    } else {
-                        playRow(
-                            ev,
-                            isLatest: idx == 0 && !isFinished,
-                            homeColor: sideColors.0,
-                            awayColor: sideColors.1
-                        )
-                    }
-                    if idx < rows.count - 1 {
-                        Divider().background(Theme.line)
+                ForEach(rows) { ev in
+                    VStack(spacing: 0) {
+                        if ev.kind == .periodStart || ev.kind == .periodEnd {
+                            periodDividerRow(ev)
+                        } else {
+                            playRow(
+                                ev,
+                                isLatest: ev.id == rows.first?.id && !isFinished,
+                                homeColor: sideColors.0,
+                                awayColor: sideColors.1
+                            )
+                        }
+                        if ev.id != rows.last?.id { Divider().background(Theme.line) }
                     }
                 }
             }
@@ -667,6 +693,7 @@ struct LiveReplaySheet: View {
             Text("\(ev.homeScore):\(ev.awayScore)")
                 .font(.system(size: 11.5, weight: .heavy))
                 .monospacedDigit()
+                .fixedSize()
                 .foregroundStyle(ev.pointsScored > 0 ? Theme.ink : Theme.muted)
         }
         .padding(.horizontal, 10)
@@ -685,9 +712,9 @@ struct LiveReplaySheet: View {
         }
     }
 
-    private func liveStatsSection(home: Team, away: Team) -> some View {
-        let snap = liveSnapshot
-        let players = statsShowAway ? snap.awayPlayers : snap.homePlayers
+    private func liveStatsSection(home: Team, away: Team, snap: LiveStatsSnapshot) -> some View {
+        let leaders = statsShowAway ? snap.awayPlayers : snap.homePlayers
+        let players = isFinished ? leaders : leaders.sorted { $0.playerID < $1.playerID }
 
         return VStack(spacing: 10) {
             HStack(spacing: 4) {
@@ -802,6 +829,9 @@ struct LiveReplaySheet: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12.5, weight: .bold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
@@ -890,7 +920,7 @@ private struct LeadChartView: View {
 
             let denom = CGFloat(max(1, totalCount - 1))
             let usableW = w - 12
-            let strideStep = max(1, events.count / 64)
+            let strideStep = max(1, totalCount / 128)
             var pts: [CGPoint] = []
             for idx in stride(from: 0, to: events.count, by: strideStep) {
                 let ev = events[idx]

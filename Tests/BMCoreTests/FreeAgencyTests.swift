@@ -3,12 +3,32 @@ import XCTest
 @testable import BMCore
 
 final class FreeAgencyTests: XCTestCase {
+    func testDirectNegotiationsAcceptEverySliderStepButNotOutOfRange() throws {
+        let calendar = try Season(roster: .bundled()).leagueCalendar
+        for day in [60, calendar.freeAgencyDay + 1] {
+            var season = try season(onDay: day, seed: 2027)
+            let player = try XCTUnwrap(season.freeAgents.first { $0.rating < 70 })
+            let asset = RenewalAsset(kind: .player, assetID: player.id)
+            let negotiation = try XCTUnwrap(season.prepareFreeAgencyNegotiation(for: asset))
+            for step in -20...20 {
+                var copy = season
+                let offer = copy.submitFreeAgencyOffer(asset, years: negotiation.askYears, step: step)
+                XCTAssertTrue([.accepted, .countered].contains(offer.result), "day \(day) step \(step)")
+                XCTAssertEqual(offer.negotiation?.attempts, 1)
+            }
+            for step in [-21, 21] {
+                XCTAssertEqual(season.submitFreeAgencyOffer(asset, years: 1, step: step).result, .unavailable)
+            }
+        }
+    }
+
     func testCompetitiveBidCanBeWithdrawnAndResubmitted() throws {
         var season = try seasonAtFreeAgencyDay(seed: 101)
         season.prepareFreeAgency()
         let player = try XCTUnwrap(season.freeAgents.first)
         let asset = RenewalAsset(kind: .player, assetID: player.id)
 
+        XCTAssertEqual(season.submitFreeAgencyBid(asset, years: 2, step: 11), .unavailable)
         guard case .accepted = season.submitFreeAgencyBid(asset, years: 2, step: 0) else {
             return XCTFail("Expected a valid bid")
         }

@@ -57,7 +57,7 @@ struct ScheduleDesk: View {
             }
             if isLotteryStopWindow {
                 lotteryStopCard
-            } else if isDraftWindow {
+            } else if isDraftWindow && !draftFinished {
                 draftStopCard
             } else if isRenewalWindow {
                 renewalStopCard
@@ -146,7 +146,16 @@ struct ScheduleDesk: View {
         let postseason = season.day > season.lastDay && season.day < season.leagueCalendar.renewalsDay
         return VStack(spacing: 8) {
             LazyVGrid(columns: columns, spacing: 8) {
-                if isDraftWindow {
+                if isDraftWindow && draftFinished {
+                    quickAdvanceButton(title: "一天", span: .day)
+                    Button {
+                        Task { await game.openDraft() }
+                    } label: {
+                        quickAdvanceTile(title: "选秀结果", subtitle: "查看两轮名单")
+                    }
+                    .buttonStyle(.plain)
+                    quickAdvanceButton(title: "自由市场", span: .freeAgency)
+                } else if isDraftWindow {
                     Button {
                         Task { await game.advance(through: season.day, label: "到我的签") }
                     } label: {
@@ -214,8 +223,14 @@ struct ScheduleDesk: View {
             && season.day < season.leagueCalendar.freeAgencyDay
     }
 
+    private var draftFinished: Bool {
+        season.draftState?.finished == true || season.day > season.leagueCalendar.draftRound2Day
+    }
+
     private var draftStopCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let firstRoundDone = season.day == season.leagueCalendar.draftRound1Day
+            && season.draftState?.completedRounds.contains(1) == true
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("OFFSEASON")
                     .font(.system(size: 10, weight: .heavy, design: .rounded))
@@ -226,7 +241,7 @@ struct ScheduleDesk: View {
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.muted)
             }
-            Text("选秀首轮")
+            Text(firstRoundDone ? "首轮已完成" : (season.day == season.leagueCalendar.draftRound2Day ? "选秀次轮" : "选秀首轮"))
                 .font(.system(size: 22, weight: .heavy))
                 .foregroundStyle(Theme.ink)
             Text("联盟球队按常规赛顺位选择新秀；轮到你时可从完整名单中选择或放弃选秀权。")
@@ -240,10 +255,16 @@ struct ScheduleDesk: View {
                 renewalStep("新赛季", day: season.leagueCalendar.offseasonEndDay)
             }
             Button {
-                Task { await game.openDraft() }
+                Task {
+                    if firstRoundDone {
+                        await game.advance(through: season.day, label: "次轮")
+                    } else {
+                        await game.openDraft()
+                    }
+                }
             } label: {
                 HStack(spacing: 7) {
-                    Text("前往选秀大会")
+                    Text(firstRoundDone ? "进入次轮" : "前往选秀大会")
                     Image(systemName: "arrow.right")
                 }
                 .font(.system(size: 13, weight: .bold))

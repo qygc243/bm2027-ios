@@ -3,6 +3,145 @@ import XCTest
 
 final class SeasonControllerTests: XCTestCase {
     @MainActor
+    private func beforeDraft(_ url: URL, noPicks: Bool = false, extraFirst: Bool = false) async throws -> GameController {
+        let seed = GameController(saveURL: url)
+        await seed.load()
+        let initial = try XCTUnwrap(seed.season)
+        var save = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var league = try XCTUnwrap(save["league"] as? [String: Any])
+        var season = try XCTUnwrap(league["season"] as? [String: Any])
+        season["day"] = initial.leagueCalendar.renewalsDay
+        if noPicks || extraFirst {
+            let year = initial.leagueCalendar.startYear + 1
+            let id = initial.userTeamID
+            let other = id == 1 ? 2 : 1
+            season["pickOwners"] = noPicks
+                ? ["\(year)-1-\(id)": other, "\(year)-2-\(id)": other]
+                : ["\(year)-1-\(other)": id]
+        }
+        league["season"] = season
+        save["league"] = league
+        try JSONSerialization.data(withJSONObject: save).write(to: url)
+        let game = GameController(saveURL: url)
+        await game.load()
+        return game
+    }
+
+    @MainActor
+    func testAcquiredFirstRoundPickDoesNotRepeatOrSkipAnotherPick() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let game = try await beforeDraft(dir.appendingPathComponent("extra.json"), extraFirst: true)
+        let calendar = try XCTUnwrap(game.season?.leagueCalendar)
+        await game.advance(through: calendar.freeAgencyDay, label: "自由市场")
+        if game.renewalGate != nil { await game.continueRenewalAdvance() }
+        let first = try XCTUnwrap(game.draftGate?.overallPosition)
+        await game.resolveDraftGate(pass: false)
+        let next = try XCTUnwrap(game.draftGate?.overallPosition)
+        XCTAssertGreaterThan(next, first)
+        XCTAssertLessThanOrEqual(next, 30)
+        await game.resolveDraftGate(pass: true)
+        XCTAssertGreaterThan(try XCTUnwrap(game.draftGate?.overallPosition), 30)
+        await game.resolveDraftGate(pass: true)
+        XCTAssertEqual(game.season?.day, calendar.freeAgencyDay)
+        XCTAssertNil(game.draftGate)
+        XCTAssertNil(game.secondRoundGate)
+        XCTAssertNil(game.summary)
+    }
+
+    @MainActor
+    func testRegularSeasonGameStillShowsResults() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let game = GameController(saveURL: dir.appendingPathComponent("regular.json"))
+        await game.load()
+        let initial = try XCTUnwrap(game.season)
+        let day = try XCTUnwrap(initial.nextGameDay(for: initial.userTeamID))
+        await game.advance(through: day, label: "下一场")
+        let summary = try XCTUnwrap(game.summary)
+        XCTAssertEqual(summary.wins + summary.losses, 1)
+        XCTAssertEqual(summary.recent.first?.fixture.day, day)
+    }
+
+    @MainActor
+    func testMarketAdvanceStopsOncePerOwnedPickAndProtectsSecondRoundDecision() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("career.json")
+        let game = try await beforeDraft(url)
+        let market = try XCTUnwrap(game.season?.leagueCalendar.freeAgencyDay)
+        await game.advance(through: market, label: "自由市场")
+        if game.renewalGate != nil { await game.continueRenewalAdvance() }
+        let first = try XCTUnwrap(game.draftGate?.overallPosition)
+        XCTAssertTrue((1...30).contains(first))
+        XCTAssertNil(game.summary)
+        await game.resolveDraftGate(pass: true)
+        let second = try XCTUnwrap(game.draftGate?.overallPosition)
+        XCTAssertTrue((31...60).contains(second))
+        XCTAssertNil(game.renewalGate)
+        XCTAssertNil(game.summary)
+        await game.resolveDraftGate(pass: false)
+        XCTAssertNil(game.draftGate)
+        XCTAssertEqual(game.secondRoundGate?.count, 1)
+        let rookie = try XCTUnwrap(game.season?.pendingSecondRoundPlayers.first)
+        XCTAssertFalse(game.season!.userRenewalAssets.contains { $0.kind == .player && $0.assetID == rookie.id })
+        await game.continueSecondRoundAdvance()
+        XCTAssertNil(game.summary)
+        XCTAssertNil(game.message)
+        let restored = GameController(saveURL: url)
+        await restored.load()
+        XCTAssertEqual(restored.season?.day, market)
+        XCTAssertTrue(restored.season!.freeAgents.contains { $0.id == rookie.id })
+        XCTAssertEqual(restored.season?.draftState?.completedRounds, [1, 2])
+        XCTAssertFalse(restored.season!.freeAgencyResolved)
+    }
+
+    @MainActor
+    func testNoOwnedPicksAdvancesStraightToBidDayAndShowsOnlyMarketReport() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let game = try await beforeDraft(dir.appendingPathComponent("no-picks.json"), noPicks: true)
+        let market = try XCTUnwrap(game.season?.leagueCalendar.freeAgencyDay)
+        await game.advance(through: market, label: "自由市场")
+        if game.renewalGate != nil { await game.continueRenewalAdvance() }
+        XCTAssertEqual(game.season?.day, market)
+        XCTAssertEqual(game.season?.draftState?.completedRounds, [1, 2])
+        XCTAssertFalse(game.showDraft)
+        XCTAssertNil(game.draftGate)
+        XCTAssertNil(game.summary)
+        await game.advance(through: market, label: "一天")
+        XCTAssertTrue(game.showFreeAgencyReport)
+        await game.dismissFreeAgencyReport()
+        await game.advance(through: market + 1, label: "一天")
+        XCTAssertEqual(game.season?.day, market + 2)
+        XCTAssertNil(game.summary)
+    }
+
+    @MainActor
+    func testManualDraftCanAdvanceToSecondRoundWithoutReopeningFirst() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let game = try await beforeDraft(dir.appendingPathComponent("manual.json"))
+        let calendar = try XCTUnwrap(game.season?.leagueCalendar)
+        await game.advance(through: calendar.draftRound1Day, label: "选秀")
+        XCTAssertTrue(game.showDraft)
+        XCTAssertNil(game.summary)
+        let player = try XCTUnwrap(game.season?.draftProspects.first { $0.teamID == 0 })
+        await game.selectDraftProspect(player.id)
+        XCTAssertEqual(game.season?.draftState?.completedRounds, [1])
+        await game.advance(through: calendar.draftRound1Day, label: "次轮")
+        XCTAssertEqual(game.season?.day, calendar.draftRound2Day)
+        XCTAssertTrue(game.season!.awaitingUserDraftPick)
+        await game.passDraftPick()
+        game.showDraft = false
+        await game.advance(through: calendar.freeAgencyDay, label: "自由市场")
+        if game.renewalGate != nil { await game.continueRenewalAdvance() }
+        XCTAssertEqual(game.season?.day, calendar.freeAgencyDay)
+        XCTAssertNil(game.summary)
+        XCTAssertNil(game.draftGate)
+    }
+
+    @MainActor
     func testAvatarMigrationAndIsolationAcrossSaves() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

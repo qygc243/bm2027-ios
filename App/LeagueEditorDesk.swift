@@ -55,7 +55,6 @@ struct LeagueEditorDesk: View {
     let isModal: Bool
     let initialTab: Int
     let initialEditTeamID: Int?
-    let openNewCareerOnAppear: Bool
 
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var avatars: AvatarStore
@@ -70,7 +69,6 @@ struct LeagueEditorDesk: View {
     @State private var payrollAscending = false
     @State private var expandedTeamID: Int? = nil
     @State private var editingTeam: Team? = nil
-    @State private var showNewCareer = false
     @State private var inspectPlayer: Player? = nil
 
     init(
@@ -78,15 +76,13 @@ struct LeagueEditorDesk: View {
         team: Team,
         isModal: Bool = false,
         initialTab: Int = 0,
-        initialEditTeamID: Int? = nil,
-        openNewCareerOnAppear: Bool = false
+        initialEditTeamID: Int? = nil
     ) {
         self.season = season
         self.team = team
         self.isModal = isModal
         self.initialTab = initialTab
         self.initialEditTeamID = initialEditTeamID
-        self.openNewCareerOnAppear = openNewCareerOnAppear
         _tab = State(initialValue: LeagueEditorTab(rawValue: initialTab) ?? .rulesAndTeams)
         _selectedDifficulty = State(initialValue: season.difficulty)
         _sliderCap = State(initialValue: Double(season.salaryCap))
@@ -131,28 +127,8 @@ struct LeagueEditorDesk: View {
             }
         }
         .navigationTitle(isModal ? "" : "联盟编辑")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if !isModal {
-                    Button {
-                        showNewCareer = true
-                    } label: {
-                        Text("新开档")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Theme.mint)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Theme.active, in: Capsule())
-                            .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
         .onAppear {
-            if openNewCareerOnAppear {
-                showNewCareer = true
-            } else if let tid = initialEditTeamID, let found = currentSeason.team(tid) {
+            if let tid = initialEditTeamID, let found = currentSeason.team(tid) {
                 editingTeam = found
             }
         }
@@ -171,13 +147,6 @@ struct LeagueEditorDesk: View {
                 team: target,
                 initialTab: ProcessInfo.processInfo.arguments.contains("-debugTeamRosterEdit") ? 1 : 0
             )
-                .environmentObject(assets)
-                .environmentObject(avatars)
-                .environmentObject(themeStore)
-                .environmentObject(game)
-        }
-        .fullScreenCover(isPresented: $showNewCareer) {
-            NewCareerDesk(season: currentSeason)
                 .environmentObject(assets)
                 .environmentObject(avatars)
                 .environmentObject(themeStore)
@@ -211,16 +180,6 @@ struct LeagueEditorDesk: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button { showNewCareer = true } label: {
-                    Text("新开档")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(Theme.mint)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Theme.active, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)

@@ -181,7 +181,15 @@ struct DraftDesk: View {
     private var boardView: some View {
         ScrollView {
             VStack(spacing: 12) {
-                onTheClockCard
+                if season.day == season.leagueCalendar.draftRound1Day,
+                   season.draftState?.completedRounds.contains(1) == true {
+                    DeskButton("首轮已完成 · 进入次轮", icon: "arrow.right", primary: true) {
+                        Task { await game.advance(through: season.day, label: "次轮") }
+                    }
+                    .disabled(game.busy)
+                } else {
+                    onTheClockCard
+                }
                 if season.draftState?.orderAnnounced != true {
                     Text("选秀顺位将在 6 月 24 日公布；现在可提前查看本届新秀。")
                         .font(.system(size: 11, weight: .medium))

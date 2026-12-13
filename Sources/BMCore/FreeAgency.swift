@@ -143,6 +143,7 @@ public enum FreeAgencySigningDecision: Equatable, Sendable {
 }
 
 public enum FreeAgencyRules {
+    public static let negotiationSteps = -20...20
     public static let bidSteps = Array(stride(from: -20, through: 20, by: 5))
 
     public static func askingMultiplier(in season: Season) -> Double {
@@ -379,9 +380,8 @@ public extension Season {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiation(for: asset))
         }
         let offeredYears = min(5, max(1, years))
-        let offeredStep = min(20, max(-20, step))
-        guard FreeAgencyRules.bidSteps.contains(offeredStep),
-              let salary = FreeAgencyRules.salary(for: asset, step: offeredStep, in: self),
+        guard FreeAgencyRules.negotiationSteps.contains(step),
+              let salary = FreeAgencyRules.salary(for: asset, step: step, in: self),
               freeAgencyNegotiations[index].status == .notStarted
                 || freeAgencyNegotiations[index].status == .negotiating else {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiations[index])
@@ -404,7 +404,7 @@ public extension Season {
         let loyalty = freeAgencyLoyalty(for: asset)
         let probability = RenewalRules.probability(
             years: offeredYears,
-            step: offeredStep,
+            step: step,
             loyalty: loyalty,
             askYears: current.askYears
         )
@@ -413,7 +413,7 @@ public extension Season {
         let result = RenewalRules.respond(
             negotiation: &current,
             offeredYears: offeredYears,
-            offeredStep: offeredStep,
+            offeredStep: step,
             salary: salary,
             accepted: accepted,
             counterSalary: { FreeAgencyRules.salary(for: asset, step: $0, in: self) }
