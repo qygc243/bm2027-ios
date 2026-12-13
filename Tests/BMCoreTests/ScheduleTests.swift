@@ -6,6 +6,61 @@ final class ScheduleTests: XCTestCase {
     private let years = [2026, 2027, 2028]
     private let seeds: [UInt64] = [2027, 1, 7, 99]
 
+    func testEditedConferencesSurviveReloadAndRollover() throws {
+        var season = try Season(roster: .bundled(), seed: 2027)
+        let original = season.calendar
+        var edit = TeamEditDraft(team: try XCTUnwrap(season.team(1)))
+        edit.conference = .west
+        try season.updateTeam(edit)
+        let restored = try JSONDecoder().decode(Season.self, from: JSONEncoder().encode(season))
+        XCTAssertEqual(restored.calendar, original)
+        let next = try Season(rollingOver: restored)
+        XCTAssertEqual(next.team(1)?.conference, .west)
+        XCTAssertEqual(next.standings(.west).count, 16)
+        validate(next.calendar, teams: next.teams, leagueCalendar: next.leagueCalendar)
+    }
+
+    func testRealignedSchedulesUseCurrentMembershipNotIDs() throws {
+        let roster = try Roster.bundled()
+        for count in 13...17 {
+            var teams = roster.teams
+            for i in teams.indices {
+                teams[i].conference = (i * 7) % 30 < count ? .east : .west
+            }
+            let dates = LeagueCalendar(startYear: 2026)
+            let calendar = try SeasonSchedule.makeCalendar(teams: teams, leagueCalendar: dates, seed: 2027)
+            validate(calendar, teams: teams, leagueCalendar: dates)
+            XCTAssertEqual(calendar, try SeasonSchedule.makeCalendar(
+                teams: teams.reversed(), leagueCalendar: dates, seed: 2027
+            ))
+        }
+    }
+
+    func testMinimumPlayInSizeAndExtremeRollover() throws {
+        var season = try Season(roster: .bundled(), seed: 2027)
+        for id in [16, 1, 2, 3, 4, 5, 6] {
+            var draft = TeamEditDraft(team: try XCTUnwrap(season.team(id)))
+            draft.conference = id == 16 ? .east : .west
+            try season.updateTeam(draft)
+        }
+        var invalid = TeamEditDraft(team: try XCTUnwrap(season.team(7)))
+        invalid.name = "不可保存"
+        invalid.conference = .west
+        XCTAssertThrowsError(try season.updateTeam(invalid)) {
+            XCTAssertEqual($0 as? GameError, .conferenceMinimum)
+        }
+        XCTAssertNotEqual(season.team(7)?.name, invalid.name)
+        XCTAssertThrowsError(try season.resetTeamToDefault(16))
+        let next = try Season(rollingOver: season)
+        XCTAssertEqual(next.standings(.east).count, 10)
+        XCTAssertEqual(next.standings(.west).count, 20)
+        let games = next.calendar.flatMap { $0 }
+        for team in next.teams {
+            XCTAssertEqual(games.filter { $0.homeID == team.id }.count, 41)
+            XCTAssertEqual(games.filter { $0.awayID == team.id }.count, 41)
+        }
+    }
+
     func testNBAOpponentCountsHomeBalanceAndDailyConstraints() throws {
         let teams = try Roster.bundled().teams
         let lookup = teamLookup(teams)
@@ -159,11 +214,15 @@ final class ScheduleTests: XCTestCase {
                 }
                 let homeGames = pairGames.filter { $0.homeID == team.id }.count
                 let awayGames = pairGames.count - homeGames
-                if opponent.division == team.division {
+                if opponent.conference != team.conference {
+                    XCTAssertEqual(pairGames.count, 2)
+                    XCTAssertEqual(homeGames, 1)
+                    XCTAssertEqual(awayGames, 1)
+                } else if opponent.division == team.division {
                     XCTAssertEqual(pairGames.count, 4)
                     XCTAssertEqual(homeGames, 2)
                     XCTAssertEqual(awayGames, 2)
-                } else if opponent.conference == team.conference {
+                } else {
                     XCTAssertTrue(pairGames.count == 3 || pairGames.count == 4)
                     if pairGames.count == 4 {
                         XCTAssertEqual(homeGames, 2)
@@ -172,15 +231,12 @@ final class ScheduleTests: XCTestCase {
                         XCTAssertTrue(homeGames == 1 || homeGames == 2)
                         XCTAssertEqual(homeGames + awayGames, 3)
                     }
-                } else {
-                    XCTAssertEqual(pairGames.count, 2)
-                    XCTAssertEqual(homeGames, 1)
-                    XCTAssertEqual(awayGames, 1)
                 }
             }
-            XCTAssertEqual(opponentGames.values.filter { $0.count == 4 }.count, 10)
-            XCTAssertEqual(opponentGames.values.filter { $0.count == 3 }.count, 4)
-            XCTAssertEqual(opponentGames.values.filter { $0.count == 2 }.count, 15)
+            let conferenceSize = teams.filter { $0.conference == team.conference }.count
+            XCTAssertEqual(opponentGames.values.filter { $0.count == 4 }.count, 25 - conferenceSize)
+            XCTAssertEqual(opponentGames.values.filter { $0.count == 3 }.count, 2 * (conferenceSize - 13))
+            XCTAssertEqual(opponentGames.values.filter { $0.count == 2 }.count, 30 - conferenceSize)
         }
     }
 

@@ -159,7 +159,7 @@ public enum FreeAgencyRules {
         let base = RenewalRules.scaledSalaryBase(for: player, salaryIndex: season.salaryIndex)
         let asking = Int((Double(base) * askingMultiplier(in: season)).rounded())
         let minimum = SalaryRules.scaled(SalaryRules.minSalary, index: season.salaryIndex)
-        return max(minimum, asking)
+        return max(minimum, season.difficulty.contractAsk(asking))
     }
 
     public static func maximumYears(for player: Player, salary: Int, in season: Season) -> Int {
@@ -264,7 +264,7 @@ public extension Season {
         guard day == leagueCalendar.freeAgencyDay, !freeAgencyResolved else { return .unavailable }
         prepareFreeAgency()
         guard !freeAgencyBidAssetIDs.contains(asset),
-              Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else {
+              isFreeAgencyAssetAvailable(asset) else {
             return .unavailable
         }
         guard let salary = FreeAgencyRules.salary(for: asset, step: step, in: self),
@@ -314,7 +314,7 @@ public extension Season {
 
     public mutating func prepareFreeAgencyNegotiation(for asset: RenewalAsset) -> RenewalNegotiation? {
         guard isFreeAgencySigningWindow,
-              Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else { return nil }
+              isFreeAgencyAssetAvailable(asset) else { return nil }
         if let existing = freeAgencyNegotiation(for: asset) { return existing }
         let years: Int
         let maximumYears: Int
@@ -375,7 +375,7 @@ public extension Season {
         guard isFreeAgencySigningWindow,
               let negotiation = prepareFreeAgencyNegotiation(for: asset),
               let index = freeAgencyNegotiations.firstIndex(where: { $0.id == negotiation.id }),
-              Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else {
+              isFreeAgencyAssetAvailable(asset) else {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiation(for: asset))
         }
         let offeredYears = min(5, max(1, years))
@@ -439,7 +439,7 @@ public extension Season {
               let step = negotiation.counterStep,
               let years = negotiation.counterYears,
               let salary = FreeAgencyRules.salary(for: asset, step: step, in: self),
-              Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else {
+              isFreeAgencyAssetAvailable(asset) else {
             return RenewalOfferOutcome(result: .unavailable, negotiation: negotiation)
         }
         if asset.kind == .player,
@@ -732,13 +732,11 @@ public extension Season {
         return "\(team(teamID)?.name ?? "球队")签下 \(player.name)（\(overall)）· \(offseasonSalaryLabel(salary)) × \(years) 年 · \(method)\(guaranteeLabel)"
     }
 
-    private static func isFreeAgencyAssetAvailable(
-        _ asset: RenewalAsset,
-        players: [Player],
-        coaches: [Coach]
-    ) -> Bool {
+    private func isFreeAgencyAssetAvailable(_ asset: RenewalAsset) -> Bool {
         switch asset.kind {
-        case .player: return players.first(where: { $0.id == asset.assetID && !$0.retired })?.teamID == 0
+        case .player:
+            return !pendingProspectIDs.contains(asset.assetID)
+                && players.first(where: { $0.id == asset.assetID && !$0.retired })?.teamID == 0
         case .coach: return coaches.first(where: { $0.id == asset.assetID && !$0.retired })?.teamID == 0
         }
     }
@@ -1101,7 +1099,7 @@ public extension Season {
             return lhs.key < rhs.key
         }
         for asset in sortedAssets {
-            guard Self.isFreeAgencyAssetAvailable(asset, players: players, coaches: coaches) else { continue }
+            guard isFreeAgencyAssetAvailable(asset) else { continue }
             let rankedOffers = groups[asset, default: []].sorted(by: preferredOffer)
             for offer in rankedOffers {
                 let requiresUpgradeRelease = offer.teamID != userTeamID
@@ -1254,7 +1252,7 @@ public extension Season {
         return roster(teamID)
             .filter { player in
                 !signedPlayerIDs.contains(player.id)
-                    && player.draft / 100 != leagueCalendar.startYear
+                    && player.draft / 100 != previewDraftYear
                     && nextSeasonSalary(for: player) <= minimumException
             }
             .sorted { lhs, rhs in
@@ -1493,11 +1491,10 @@ public extension Season {
     ) -> Int {
         var generatedCount = 0
         for teamID in teamIDs where roster(teamID).count < 16 && roster(teamID).count < SalaryRules.rosterMax {
-            let nextID = (players.map(\.id).max() ?? 0) + 1
-            let generated = DraftRules.generateProspects(
-                startingID: nextID,
+            let generated = DraftRules.randomProspects(
+                startingID: nextPlayerID,
                 startYear: leagueCalendar.startYear + 1,
-                seed: random.next()
+                seed: random.next(), excluding: activePlayerKeys
             )
             guard var player = generated.first else { continue }
             player.teamID = 0

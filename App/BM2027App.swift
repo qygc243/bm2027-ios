@@ -4,6 +4,7 @@ import SwiftUI
 @main
 @MainActor
 struct BM2027App: App {
+    @StateObject private var game = GameController()
     @StateObject private var assetLibrary = AssetLibrary()
     @StateObject private var avatarStore = AvatarStore()
     @StateObject private var themeStore = ThemeStore.shared
@@ -15,6 +16,7 @@ struct BM2027App: App {
                     .navigationTitle("更多")
                     .toolbar(.hidden, for: .navigationBar)
             }
+            .environmentObject(game)
             .environmentObject(assetLibrary)
             .environmentObject(avatarStore)
             .environmentObject(themeStore)
@@ -115,6 +117,7 @@ final class GameController: ObservableObject {
     @Published var desk: Desk = .home
     @Published var showLaunchHome: Bool = !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-debug") && $0 != "-debugLaunchHome" })
     @Published var customLibrary: [LibraryPlayer] = []
+    @Published private(set) var libraryError: String?
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
@@ -142,9 +145,13 @@ final class GameController: ObservableObject {
     private var gatedAdvance: (targetDay: Int, label: String)?
     private var pendingNextSeason = false
 
-    private let store = GameStore(url: URL.applicationSupportDirectory
+    private let store: GameStore
+
+    init(saveURL: URL = URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
-        .appendingPathComponent("league-v4.json"))
+        .appendingPathComponent("league-v4.json")) {
+        store = GameStore(url: saveURL)
+    }
 
     func load() async {
         guard season == nil else { return }
@@ -152,7 +159,11 @@ final class GameController: ObservableObject {
             let league = try await store.loadLeague()
             season = league.season
             archives = league.history
-            customLibrary = await store.loadCustomLibrary()
+            do { customLibrary = try await store.loadCustomLibrary() }
+            catch {
+                libraryError = "无法读取自建球员库，原文件已保留。请从设备备份恢复球员库；切换联盟存档不会恢复它。"
+                message = libraryError
+            }
             if league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented {
                 showFreeAgencyReport = true
             }
@@ -358,6 +369,7 @@ final class GameController: ObservableObject {
     }
 
     func dismissDraftGate() {
+        pendingNextSeason = false
         draftGate = nil
         gatedAdvance = nil
     }
@@ -374,6 +386,7 @@ final class GameController: ObservableObject {
     }
 
     func dismissRenewalGate() {
+        pendingNextSeason = false
         renewalGate = nil
         gatedAdvance = nil
     }
@@ -387,6 +400,7 @@ final class GameController: ObservableObject {
     }
 
     func dismissSecondRoundGate() {
+        pendingNextSeason = false
         secondRoundGate = nil
         gatedAdvance = nil
     }
@@ -403,7 +417,7 @@ final class GameController: ObservableObject {
     }
 
     func startNextSeason() async {
-        guard let season, season.phase == .freeAgency || season.phase == .complete else { return }
+        guard !busy, let season, season.phase == .freeAgency || season.phase == .complete else { return }
         if season.roster(season.userTeamID).count < SalaryRules.rosterMin {
             newSeasonGate = true
             return
@@ -434,17 +448,18 @@ final class GameController: ObservableObject {
             await advance(through: current.leagueCalendar.offseasonEndDay, label: "新赛季")
             guard renewalGate == nil && secondRoundGate == nil && draftGate == nil else { return }
         }
-        guard let current = season, current.phase == .complete else { return }
+        guard pendingNextSeason, let current = season, current.phase == .complete else { return }
         if current.freeAgencyReport != nil && !current.freeAgencyReportPresented {
             showFreeAgencyReport = true
             return
         }
+        pendingNextSeason = false
         await perform("正在开启新赛季…") {
             season = try await store.startNextSeason()
             archives = try await store.loadLeague().history
             showFreeAgency = false
             showFreeAgencyReport = false
-            pendingNextSeason = false
+            summary = nil
         }
     }
 
@@ -652,7 +667,7 @@ final class GameController: ObservableObject {
                     }
                     break
                 }
-                if current.day > startDay && current.keyDates.contains(where: { $0.day == current.day }) {
+                if current.shouldPauseAdvance(from: startDay, startingNextSeason: pendingNextSeason) {
                     break
                 }
             }
@@ -672,7 +687,8 @@ final class GameController: ObservableObject {
             let recent = (updatedSeason.userResults + updatedSeason.userPostseasonResults).filter {
                 $0.fixture.day >= startDay && $0.fixture.day <= endingDay
             }.sorted { $0.fixture.day < $1.fixture.day }
-            if !presentMarketReport {
+            if cancelled || stopInjury != nil || stopTradeOffer != nil { pendingNextSeason = false }
+            if !presentMarketReport && !pendingNextSeason {
                 summary = AdvanceSummary(
                 startDate: startingSeason.leagueCalendar.date(of: startDay),
                 endDate: endingDate,
@@ -690,6 +706,7 @@ final class GameController: ObservableObject {
             }
             progress = nil
         } catch {
+            pendingNextSeason = false
             progress = nil
             if let updatedSeason = try? await store.load() {
                 season = updatedSeason
@@ -874,7 +891,7 @@ final class GameController: ObservableObject {
         }
     }
 
-    func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) {
+    func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int? = nil) {
         Task {
             do {
                 season = try await store.updateLeagueRules(difficulty: difficulty, salaryCap: salaryCap)
@@ -934,83 +951,85 @@ final class GameController: ObservableObject {
 
     // MARK: - Permanent Player Library & God Mode Roster / Draft Actions
 
-    func saveCustomLibraryPlayer(_ player: LibraryPlayer) {
-        Task {
-            do {
-                customLibrary = try await store.saveCustomLibraryPlayer(player)
-            } catch {
-                handle(error)
-            }
+    func saveCustomLibraryPlayer(_ player: LibraryPlayer) async -> Bool {
+        do {
+            customLibrary = try await store.saveCustomLibraryPlayer(player)
+            libraryError = nil
+            return true
+        } catch {
+            handle(error)
+            return false
         }
     }
 
-    func deleteCustomLibraryPlayer(_ id: UUID) {
+    func deleteCustomLibraryPlayer(_ id: UUID, onSuccess: @escaping () -> Void) {
         Task {
             do {
                 customLibrary = try await store.deleteCustomLibraryPlayer(id)
-            } catch {
-                handle(error)
-            }
+                onSuccess()
+            } catch { handle(error) }
         }
     }
 
-    func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) {
+    func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination, onSuccess: @escaping () -> Void) {
         Task {
             do {
                 season = try await store.addLibraryPlayer(item, to: destination)
-            } catch {
-                handle(error)
-            }
+                onSuccess()
+            } catch { handle(error) }
         }
     }
 
-    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) {
-        Task {
-            do {
-                let (updated, _) = try await store.addLibraryPlayersToDraft(items)
-                season = updated
-            } catch {
-                handle(error)
-            }
+    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) async -> Int? {
+        do {
+            let (updated, count) = try await store.addLibraryPlayersToDraft(items)
+            season = updated
+            return count
+        } catch {
+            handle(error)
+            return nil
         }
     }
 
-    func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) {
+    func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int, onSuccess: @escaping () -> Void = {}) {
         Task {
             do {
                 season = try await store.godMovePlayer(playerID, toTeamID: targetTeamID)
+                onSuccess()
             } catch {
                 handle(error)
             }
         }
     }
 
-    func removeDraftProspect(_ playerID: Int) {
+    func removeDraftProspect(_ playerID: Int, onSuccess: @escaping () -> Void = {}) {
         Task {
             do {
                 season = try await store.removeDraftProspect(playerID)
+                onSuccess()
             } catch {
                 handle(error)
             }
         }
     }
 
-    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) {
-        Task {
-            do {
-                let (updated, _) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
-                season = updated
-            } catch {
-                handle(error)
-            }
+    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) async -> Int? {
+        do {
+            let (updated, count) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
+            season = updated
+            return count
+        } catch {
+            handle(error)
+            return nil
         }
     }
 
-    func regenerateDraftClassKeepingCustom() {
+    func regenerateDraftClassKeepingCustom(onSuccess: @escaping () -> Void) {
         Task {
             do {
                 let (updated, _) = try await store.regenerateDraftClassKeepingCustom()
                 season = updated
+                onSuccess()
             } catch {
                 handle(error)
             }
@@ -1021,8 +1040,8 @@ final class GameController: ObservableObject {
         try? await store.currentSavePreview()
     }
 
-    func fetchSaveSnapshots() async -> [SaveSnapshot] {
-        (try? await store.listSnapshots()) ?? []
+    func fetchSaveSnapshots() async -> [SaveSnapshot]? {
+        try? await store.listSnapshots()
     }
 
     func exportSavePayload() async -> (Data, String)? {
@@ -1054,11 +1073,14 @@ final class GameController: ObservableObject {
         }
     }
 
-    func createSaveSnapshot(title: String) async {
+    @discardableResult
+    func createSaveSnapshot(title: String) async -> Bool {
         do {
             _ = try await store.createSnapshot(title: title)
+            return true
         } catch {
             handle(error)
+            return false
         }
     }
 
@@ -1077,7 +1099,8 @@ final class GameController: ObservableObject {
     }
 
     func deleteSaveSnapshot(id: String) async {
-        try? await store.deleteSnapshot(id: id)
+        do { try await store.deleteSnapshot(id: id) }
+        catch { handle(error) }
     }
 
     private func perform(_ status: String, _ action: () async throws -> Void) async {
@@ -1108,7 +1131,8 @@ private struct TabPageScrollOffsetKey: PreferenceKey {
 
 @MainActor
 struct Dashboard: View {
-    @StateObject private var game = GameController()
+    @EnvironmentObject private var avatars: AvatarStore
+    @EnvironmentObject private var game: GameController
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var debugPlayerDetail: PlayerDetailRequest?
@@ -1256,6 +1280,13 @@ struct Dashboard: View {
             }
             #endif
             updateThemeTeam()
+        }
+        .onReceive(game.$season) {
+            assets.bindSeason($0)
+            avatars.bindSeason($0)
+        }
+        .onChange(of: game.season?.leagueCalendar.startYear) { _ in
+            didDismissSummaryAlert = false
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
         .alert(
@@ -1818,7 +1849,7 @@ struct Dashboard: View {
         if arguments.contains("-debugSaveManager")
             || arguments.contains("-debugImportPreview") {
             Task {
-                if (await game.fetchSaveSnapshots()).isEmpty {
+                if (await game.fetchSaveSnapshots())?.isEmpty == true {
                     await game.createSaveSnapshot(title: "交易截止日前备份")
                     await game.createSaveSnapshot(title: "全明星周末留档")
                 }

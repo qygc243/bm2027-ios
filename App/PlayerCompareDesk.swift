@@ -373,7 +373,6 @@ struct PlayerCompareDesk: View {
     @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var game: GameController
-    @Environment(\.dismiss) private var dismiss
 
     @State private var leftID: Int
     @State private var rightID: Int
@@ -424,10 +423,7 @@ struct PlayerCompareDesk: View {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 if isModal {
-                    modalTopBar
-                        .padding(.horizontal, 14)
-                        .padding(.top, 6)
-                        .padding(.bottom, 6)
+                    MoreModalHeader(title: "球员对比", choosePlayer: { pickerSide = .right })
                 }
 
                 if let report = activeSeason.comparePlayers(leftID: leftID, rightID: rightID, archives: activeArchives) {
@@ -441,11 +437,7 @@ struct PlayerCompareDesk: View {
                                 statsSection(report)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.top, isModal ? 4 : 8)
-                        .padding(.bottom, 26)
-                        .frame(maxWidth: 540)
-                        .frame(maxWidth: .infinity)
+                        .morePageContent()
                     }
                     .scrollIndicators(.hidden)
                 } else {
@@ -456,7 +448,7 @@ struct PlayerCompareDesk: View {
                 }
             }
         }
-        .navigationTitle("球员对比")
+        .navigationTitle(isModal ? "" : "球员对比")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !isModal {
@@ -507,37 +499,6 @@ struct PlayerCompareDesk: View {
     }
 
     private struct InspectID: Identifiable { let id: Int }
-
-    private var modalTopBar: some View {
-        ZStack {
-            Text("球员对比")
-                .font(.system(size: 16, weight: .heavy))
-                .foregroundStyle(Theme.ink)
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.chip, in: Circle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Button {
-                    pickerSide = .right
-                } label: {
-                    Text("换人")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Theme.mint)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(Theme.active, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Theme.mint.opacity(0.30)) }
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
 
     private func heroVSCard(_ report: PlayerCompareReport) -> some View {
         HStack(spacing: 8) {
