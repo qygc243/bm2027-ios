@@ -124,6 +124,13 @@ public struct WatchlistSummary: Equatable, Sendable {
     public let expiring: Int
     public let freeAgents: Int
     public let injured: Int
+
+    public init(entries: [PlayerDirectoryEntry]) {
+        total = entries.count
+        expiring = entries.lazy.filter { !$0.isFreeAgent && $0.isExpiring }.count
+        freeAgents = entries.lazy.filter(\.isFreeAgent).count
+        injured = entries.lazy.filter { $0.injuryDays > 0 }.count
+    }
 }
 
 public extension Season {
@@ -149,7 +156,7 @@ public extension Season {
         sort: PlayerDirectorySort = .overall,
         ascending: Bool = false
     ) -> [PlayerDirectoryEntry] {
-        let entries = buildDirectoryEntries()
+        let entries = buildDirectoryEntries(watchedOnly: filter.scope == .watched)
         let trimmed = filter.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let filtered = entries.filter { entry in
@@ -199,21 +206,16 @@ public extension Season {
     }
 
     func watchlistEntries() -> [PlayerDirectoryEntry] {
-        let allByID = Dictionary(uniqueKeysWithValues: buildDirectoryEntries().map { ($0.id, $0) })
+        let allByID = Dictionary(uniqueKeysWithValues: buildDirectoryEntries(watchedOnly: true).map { ($0.id, $0) })
         return watchlist.compactMap { allByID[$0] }
     }
 
     func watchlistSummary() -> WatchlistSummary {
-        let items = watchlistEntries()
-        return WatchlistSummary(
-            total: items.count,
-            expiring: items.filter { !$0.isFreeAgent && $0.isExpiring }.count,
-            freeAgents: items.filter { $0.isFreeAgent }.count,
-            injured: items.filter { $0.injuryDays > 0 }.count
-        )
+        WatchlistSummary(entries: watchlistEntries())
     }
 
-    private func buildDirectoryEntries() -> [PlayerDirectoryEntry] {
+    private func buildDirectoryEntries(watchedOnly: Bool) -> [PlayerDirectoryEntry] {
+        guard !watchedOnly || !watchlist.isEmpty else { return [] }
         let teamNameByID = Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0.name) })
         let watchedSet = Set(watchlist)
         let undraftedProspectIDs = pendingProspectIDs
@@ -230,6 +232,7 @@ public extension Season {
         for game in results {
             for side in [game.home, game.away] {
                 for line in side.players where line.minutes > 0 {
+                    if watchedOnly && !watchedSet.contains(line.playerID) { continue }
                     var acc = statsByID[line.playerID] ?? StatAcc()
                     acc.games += 1
                     acc.pts += line.points
@@ -245,7 +248,7 @@ public extension Season {
         let minSal = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
 
         return players.compactMap { player -> PlayerDirectoryEntry? in
-            guard !player.retired else { return nil }
+            guard !player.retired, !watchedOnly || watchedSet.contains(player.id) else { return nil }
             let isFA = player.teamID == 0
             if isFA && undraftedProspectIDs.contains(player.id) { return nil }
             let tName = isFA ? "自由球员" : (teamNameByID[player.teamID] ?? "未知球队")

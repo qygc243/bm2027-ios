@@ -269,6 +269,14 @@ final class TradeTests: XCTestCase {
         XCTAssertEqual(Set(afterDraft.map(\.draftYear)), Set((calendar.startYear + 2)...(calendar.startYear + 6)))
         XCTAssertEqual(beforeDraft.count, 10)
         XCTAssertEqual(afterDraft.count, 10)
+        for pick in Set(beforeDraft + afterDraft) {
+            XCTAssertEqual(season.isTradable(pick, from: season.userTeamID), afterDraft.contains(pick))
+        }
+        let year = calendar.startYear + 2
+        let invalidRound = TradePick(draftYear: year, round: 3, originalTeamID: season.userTeamID)
+        let invalidTeam = TradePick(draftYear: year, round: 1, originalTeamID: -1)
+        XCTAssertFalse(season.isTradable(invalidRound, from: season.userTeamID))
+        XCTAssertFalse(season.isTradable(invalidTeam, from: -1))
     }
 
     func testOffseasonValuationUsesPendingSalaryAndYears() throws {
@@ -837,6 +845,8 @@ final class TradeTests: XCTestCase {
             ))
             XCTAssertEqual(evaluation.verdict, .accept)
             XCTAssertNil(evaluation.failure)
+            XCTAssertEqual(evaluation.userReceivedValue - evaluation.userGivenValue, proposal.userGain, accuracy: 0.001)
+            XCTAssertEqual(evaluation.partnerReceiveValue / evaluation.partnerRequiredValue, proposal.partnerQ, accuracy: 0.001)
         }
     }
 

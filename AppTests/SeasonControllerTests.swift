@@ -1,8 +1,35 @@
 import XCTest
 import UIKit
+import BMCore
 @testable import BM2027
 
 final class SeasonControllerTests: XCTestCase {
+    func testTradePagesPreserveOrderValuesAndAssets() async throws {
+        var season = try Season(roster: .bundled(), userTeamID: 1, seed: 2027)
+        let star = try XCTUnwrap(season.roster(1).max { $0.rating < $1.rating })
+        let proposals = try season.seekOffers(outgoingIDs: [star.id], outgoingPicks: [])
+        let pages = await TradeProposalPage.prepare(proposals, in: season)
+        XCTAssertGreaterThan(pages.count, 2)
+        XCTAssertEqual(pages.map(\.proposal.id), proposals.map(\.id))
+        for page in pages {
+            let result = page.evaluation
+            XCTAssertNil(result.counterProposal)
+            XCTAssertEqual(result.userReceivedValue - result.userGivenValue, page.proposal.userGain, accuracy: 0.001)
+            XCTAssertEqual(result.outgoing.map(\.id), [star.id])
+            XCTAssertEqual(page.partner.id, page.proposal.partnerID)
+            XCTAssertEqual(page.partner.conferenceRank, season.conferenceRank(of: page.partner.id))
+            XCTAssertEqual(page.partner.strategyTitle, season.tradeStrategy(for: page.partner.id))
+            for pick in result.incomingPicks {
+                XCTAssertEqual(page.pickRanges[pick.key], season.tradeValueRange(for: pick))
+            }
+        }
+        XCTAssertTrue(try season.accept(pages[1].proposal))
+        XCTAssertTrue(season.roster(pages[1].partner.id).contains { $0.id == star.id })
+        XCTAssertThrowsError(try season.accept(pages[0].proposal))
+        let stale = await TradeProposalPage.prepare(proposals, in: season)
+        XCTAssertTrue(stale.isEmpty)
+    }
+
     func testAvatarDecodeLimitsLongEdgeAndRejectsInvalidImages() async throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -32,9 +59,10 @@ final class SeasonControllerTests: XCTestCase {
         XCTAssertEqual(game.activeSlot, .first)
         game.message = nil
 
+        // Both scenarios need uninterrupted opening days, without injury or trade-offer stops.
         for index in 1...2 {
             let started = await game.writeSlot(before[index], action: .newLeague(
-                .init(userTeamID: index + 1, scenarioID: index == 1 ? "1996" : "2003")
+                .init(userTeamID: index + 1, scenarioID: index == 1 ? "1996" : "2003", seed: 2028)
             ))
             XCTAssertTrue(started)
             XCTAssertEqual(game.activeSlot, before[index].id)

@@ -226,6 +226,20 @@ public actor AssetPackStore {
         state
     }
 
+    public func installedUsage() -> AssetCategorySummary {
+        guard let state else { return AssetCategorySummary(count: 0, bytes: 0) }
+        var bytes = 0
+        var count = 0
+        for path in state.shas.keys {
+            guard let url = fileURL(path: path),
+                  let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+                  let size = attributes[.size] as? Int else { continue }
+            count += 1
+            bytes += size
+        }
+        return AssetCategorySummary(count: count, bytes: bytes)
+    }
+
     public func checkRemote(
         source: AssetSource,
         categories: Set<AssetCategory>? = nil

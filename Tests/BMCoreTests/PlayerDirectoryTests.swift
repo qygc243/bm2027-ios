@@ -50,6 +50,13 @@ final class PlayerDirectoryTests: XCTestCase {
         let target = all[0]
         let hits = season.playerDirectory(filter: PlayerDirectoryFilter(query: target.player.name))
         XCTAssertTrue(hits.contains(where: { $0.id == target.id }))
+        XCTAssertTrue(season.watchlistEntries().isEmpty)
+        for entry in all.prefix(4).reversed() {
+            XCTAssertTrue(season.toggleWatchlist(entry.id))
+        }
+        let watched = season.watchlistEntries()
+        XCTAssertEqual(watched.map(\.id), all.prefix(4).reversed().map(\.id))
+        XCTAssertEqual(watched.map(\.seasonStatLine), all.prefix(4).reversed().map(\.seasonStatLine))
     }
 
     func testWatchlistToggleSummaryAndPersistence() throws {

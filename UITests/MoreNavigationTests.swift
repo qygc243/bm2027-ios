@@ -97,6 +97,58 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(app.scrollViews.buttons["我的图片"].firstMatch.waitForExistence(timeout: 6))
     }
 
+    func testTradeProposalPagingAndLoad() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugMore"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["交易"].waitForExistence(timeout: 12))
+        app.buttons["交易"].tap()
+        let addAssets = app.buttons["球员 / 选秀权"].firstMatch
+        XCTAssertTrue(addAssets.waitForExistence(timeout: 8))
+        addAssets.tap()
+        let player = app.cells.buttons.firstMatch
+        XCTAssertTrue(player.waitForExistence(timeout: 8))
+        player.tap()
+        app.buttons["完成"].tap()
+        let seek = app.buttons["寻求报价（全联盟）"]
+        XCTAssertTrue(seek.waitForExistence(timeout: 8))
+        seek.tap()
+        func number(_ page: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(page) / ")).firstMatch
+        }
+        XCTAssertTrue(number(1).waitForExistence(timeout: 20))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.43))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.43))
+        for (index, left) in [(2, true), (3, true), (2, false)] {
+            let from = left ? start : end
+            let to = left ? end : start
+            from.press(forDuration: 0.05, thenDragTo: to)
+            let current = number(index)
+            XCTAssertTrue(current.waitForExistence(timeout: 5))
+            XCTAssertTrue(current.isHittable)
+        }
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "切换报价"
+        image.lifetime = .keepAlways
+        add(image)
+        let outgoing = app.staticTexts["trade-player-2"]
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
+        if !outgoing.isHittable { app.swipeUp() }
+        outgoing.press(forDuration: 0.6)
+        XCTAssertTrue(app.staticTexts["球员详情"].waitForExistence(timeout: 5))
+        app.buttons["返回"].firstMatch.tap()
+        XCTAssertTrue(number(2).waitForExistence(timeout: 5))
+        let load = app.buttons["load-trade-2"]
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        if !load.isHittable { app.swipeUp() }
+        load.tap()
+        XCTAssertTrue(number(2).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
+    }
+
     func testTradePageUsesSharedGutters() {
         continueAfterFailure = false
         let app = XCUIApplication()
