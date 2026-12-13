@@ -62,7 +62,14 @@ final class MoreNavigationTests: XCTestCase {
         guard photo.waitForExistence(timeout: 8) else {
             throw XCTSkip("模拟器没有可选择的相册照片")
         }
-        photo.tap()
+        func tapPhoto() {
+            // iOS 26 can report a visible Photos grid cell as not hittable.
+            let frame = photo.frame
+            XCTAssertTrue(app.frame.contains(frame))
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        }
+        tapPhoto()
         let crop = app.staticTexts["调整头像"]
         XCTAssertTrue(crop.waitForExistence(timeout: 10))
         app.buttons["cancel-avatar-crop"].tap()
@@ -70,7 +77,7 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: 6))
         picker.tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 8))
-        photo.tap()
+        tapPhoto()
         XCTAssertTrue(crop.waitForExistence(timeout: 10))
         let image = XCTAttachment(screenshot: app.screenshot())
         image.name = "本地相册裁剪"
