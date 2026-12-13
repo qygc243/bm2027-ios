@@ -150,7 +150,7 @@ public extension Season {
         52.1, 52.1, 52.1, 48.1, 42.1, 37.2, 31.9, 26.3, 20.3, 13.9, 9.4, 7.1, 4.8, 2.4
     ]
 
-    private var previewDraftYear: Int {
+    var previewDraftYear: Int {
         leagueCalendar.startYear + 1
     }
 
@@ -187,13 +187,20 @@ public extension Season {
         return Double(player.rating) * 1.35 + Double(player.potential) * 4.2 + ageBonus
     }
 
-    private func projectedOrderTeamIDs() -> (order: [Int], locked: Bool) {
-        if let lottery = lotteryResult, !lottery.firstRoundOrder.isEmpty {
-            return (lottery.firstRoundOrder, true)
+    internal func publishedOrder(round: Int) -> [Int]? {
+        if let lotteryResult {
+            let order = round == 1 ? lotteryResult.firstRoundOrder : lotteryResult.secondRoundOrder
+            if !order.isEmpty { return order }
         }
-        if let draft = draftState, draft.orderAnnounced, !draft.order.isEmpty {
-            return (draft.order, true)
-        }
+        guard let draftState, !draftState.order.isEmpty else { return nil }
+        if round == 1 { return draftState.order }
+        let order = draftState.picks.filter { $0.round == 2 }.sorted { $0.position < $1.position }
+            .map { $0.originalTeamID ?? $0.teamID }
+        return order.isEmpty ? nil : order
+    }
+
+    private func projectedOrderTeamIDs(round: Int = 1) -> (order: [Int], locked: Bool) {
+        if let order = publishedOrder(round: round) { return (order, true) }
         let ordered = teams.map(\.id).sorted { lhs, rhs in
             let l = records[lhs]
             let r = records[rhs]
@@ -230,6 +237,8 @@ public extension Season {
                     )
                 )
             }
+        }
+        for (idx, originID) in projectedOrderTeamIDs(round: 2).order.enumerated() {
             let pick2 = TradePick(draftYear: draftYear, round: 2, originalTeamID: originID)
             if owner(of: pick2) == userTeamID {
                 userPicks.append(

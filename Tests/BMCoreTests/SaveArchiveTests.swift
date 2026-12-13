@@ -9,6 +9,67 @@ final class SaveArchiveTests: XCTestCase {
         return (GameStore(url: url), dir)
     }
 
+    func testInterruptedAdvanceAndStaleJournal() async throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("season-v1.json")
+        let journal = url.appendingPathExtension("advance")
+        for _ in 0..<12 { _ = try await store.simulateNextDay() }
+        let interrupted = try await store.load()
+        let oldJournal = try Data(contentsOf: journal)
+        let restarted = GameStore(url: url)
+        let restored = try await restarted.load()
+        XCTAssertEqual(restored.day, 12)
+        XCTAssertEqual(restored.results, interrupted.results)
+        XCTAssertEqual(restored.avatarNamespace, interrupted.avatarNamespace)
+        let new = try await restarted.startNewLeague(options: .init(seed: 17))
+        XCTAssertNotEqual(new.season.avatarNamespace, restored.avatarNamespace)
+        try oldJournal.write(to: journal)
+        let fresh = try await GameStore(url: url).load()
+        XCTAssertEqual(fresh.day, 0)
+        XCTAssertEqual(fresh.avatarNamespace, new.season.avatarNamespace)
+    }
+
+    func testFailedWriteAfterBackupKeepsOriginalLeague() async throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("season-v1.json")
+        let source = try await store.exportSaveData()
+        _ = try await store.switchUserTeam(to: 2)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        do {
+            _ = try await store.importSaveData(source, backupTitle: "导入前")
+            XCTFail("Expected directory to reject atomic file replacement")
+        } catch {}
+        let retained = try await store.load()
+        XCTAssertEqual(retained.userTeamID, 2)
+        let backups = try await store.listSnapshots()
+        let backup = try XCTUnwrap(backups.first)
+        XCTAssertEqual(backup.preview.teamID, 2)
+        try FileManager.default.removeItem(at: url)
+        let restored = try await GameStore(url: url).loadSnapshot(id: backup.id)
+        XCTAssertEqual(restored.season.userTeamID, 2)
+    }
+
+    func testLocalReplayStorageAndPortableJSON() async throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for _ in 0..<35 { _ = try await store.simulateNextDay() }
+        let saved = try await store.save()
+        let exported = try await store.exportSaveData()
+        XCTAssertEqual(exported.first, UInt8(ascii: "{"))
+        let snap = try await store.createSnapshot(title: "回放")
+        #if canImport(Compression)
+        XCTAssertLessThan(snap.preview.byteCount, exported.count / 2)
+        #endif
+        let cold = GameStore(url: dir.appendingPathComponent("season-v1.json"))
+        let loaded = try await cold.load()
+        XCTAssertEqual(loaded.results, saved.results)
+        let restored = try await cold.loadSnapshot(id: snap.id)
+        XCTAssertEqual(restored.season.results, saved.results)
+    }
+
     func testExportInspectAndImportRoundTrip() async throws {
         let (storeA, dirA) = makeStore()
         let (storeB, dirB) = makeStore()

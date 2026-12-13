@@ -407,7 +407,7 @@ private struct TradeProposalCard: View {
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                Text("\(pickHolder(pick)) · 预计 \(pickRange(pick)) 顺位")
+                Text("\(pickHolder(pick)) · \(pickRange(pick))")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -620,7 +620,7 @@ private struct TradeProposalCard: View {
 
     private func pickRange(_ pick: TradePick) -> String {
         let range = season.tradeValueRange(for: pick)
-        return "#\(range.lowerBound)–#\(range.upperBound)"
+        return tradePositionLabel(range)
     }
 
     private func rosterLimitPasses(before: Int, after: Int) -> Bool {

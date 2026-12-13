@@ -24,7 +24,7 @@ struct PlayerLibrarySection: View {
     }
 
     private var activeSeason: Season { game.season ?? season }
-    private var usedNames: Set<String> { activeSeason.activePlayerNames }
+    private var usedNames: Set<String> { activeSeason.activePlayerKeys }
 
     private var displayedPlayers: [LibraryPlayer] {
         let base: [LibraryPlayer]
@@ -121,7 +121,12 @@ struct PlayerLibrarySection: View {
                 }
                 .padding(.bottom, 8)
 
-                if displayedPlayers.isEmpty {
+                if scope == .custom, let error = game.libraryError {
+                    Text(error)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.loss)
+                        .padding(.vertical, 16)
+                } else if displayedPlayers.isEmpty {
                     Text(scope == .custom
                          ? "还没有自建球员。点右上角「+ 自建」创建后，永久保留在本地，所有存档都能随时添加。"
                          : "没有匹配的球员")
@@ -131,12 +136,13 @@ struct PlayerLibrarySection: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 28)
                 } else {
+                    let keys = usedNames
                     LazyVStack(spacing: 0) {
                         ForEach(Array(displayedPlayers.prefix(120).enumerated()), id: \.element.id) { idx, player in
                             if idx > 0 {
                                 Divider().overlay(Theme.line)
                             }
-                            libraryRow(player)
+                            libraryRow(player, keys: keys)
                         }
                     }
                 }
@@ -164,9 +170,10 @@ struct PlayerLibrarySection: View {
                 season: activeSeason,
                 excludedTeamID: nil
             ) { teamID in
-                game.addLibraryPlayer(target, to: .team(teamID))
-                let teamName = activeSeason.team(teamID)?.name ?? "球队"
-                flash("已将 \(target.name) 加入 \(teamName)")
+                game.addLibraryPlayer(target, to: .team(teamID)) {
+                    let teamName = activeSeason.team(teamID)?.name ?? "球队"
+                    flash("已将 \(target.name) 加入 \(teamName)")
+                }
             }
         }
         .alert("删除自建球员？", isPresented: Binding(
@@ -176,8 +183,9 @@ struct PlayerLibrarySection: View {
             Button("取消", role: .cancel) { deleteTarget = nil }
             Button("删除", role: .destructive) {
                 if let target = deleteTarget {
-                    game.deleteCustomLibraryPlayer(target.id)
-                    flash("已从我的球员删除 \(target.name)")
+                    game.deleteCustomLibraryPlayer(target.id) {
+                        flash("已从我的球员删除 \(target.name)")
+                    }
                 }
                 deleteTarget = nil
             }
@@ -218,8 +226,8 @@ struct PlayerLibrarySection: View {
         .buttonStyle(.plain)
     }
 
-    private func libraryRow(_ player: LibraryPlayer) -> some View {
-        let alreadyInSave = usedNames.contains(player.name)
+    private func libraryRow(_ player: LibraryPlayer, keys: Set<String>) -> some View {
+        let alreadyInSave = !keys.isDisjoint(with: player.identityKeys)
         return HStack(spacing: 10) {
             LibraryPlayerThumb(name: player.name, imageID: player.imageID, width: 34, height: 40)
 
@@ -258,13 +266,16 @@ struct PlayerLibrarySection: View {
                 HStack(spacing: 4) {
                     actionChip("加队", accent: true) { teamPickerPlayer = player }
                     actionChip("自由", accent: false) {
-                        game.addLibraryPlayer(player, to: .freeAgency)
-                        flash("已将 \(player.name) 放入自由市场")
+                        game.addLibraryPlayer(player, to: .freeAgency) {
+                            flash("已将 \(player.name) 放入自由市场")
+                        }
                     }
                     actionChip("选秀", accent: false) {
-                        game.addLibraryPlayer(player, to: .draftClass)
-                        flash("已将 \(player.name) 加入本届选秀名单")
+                        game.addLibraryPlayer(player, to: .draftClass) {
+                            flash("已将 \(player.name) 加入本届选秀名单")
+                        }
                     }
+                    .disabled(!activeSeason.canEditDraftClass)
                 }
             }
         }
@@ -277,13 +288,16 @@ struct PlayerLibrarySection: View {
             if !alreadyInSave {
                 Button("加入球队") { teamPickerPlayer = player }
                 Button("放入自由市场") {
-                    game.addLibraryPlayer(player, to: .freeAgency)
-                    flash("已将 \(player.name) 放入自由市场")
+                    game.addLibraryPlayer(player, to: .freeAgency) {
+                        flash("已将 \(player.name) 放入自由市场")
+                    }
                 }
                 Button("加入本届选秀") {
-                    game.addLibraryPlayer(player, to: .draftClass)
-                    flash("已将 \(player.name) 加入本届选秀名单")
+                    game.addLibraryPlayer(player, to: .draftClass) {
+                        flash("已将 \(player.name) 加入本届选秀名单")
+                    }
                 }
+                .disabled(!activeSeason.canEditDraftClass)
             }
         }
     }
@@ -317,6 +331,7 @@ struct CreateLibraryPlayerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var game: GameController
 
+    @State private var saving = false
     @State private var draft: LibraryPlayer
     @State private var addMode: AddMode
     @State private var selectedTeamID: Int
@@ -392,7 +407,7 @@ struct CreateLibraryPlayerSheet: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button { savePlayer() } label: {
+                Button { Task { await savePlayer() } } label: {
                     Text(existing == nil ? "创建" : "保存")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(Theme.onAccent)
@@ -401,7 +416,7 @@ struct CreateLibraryPlayerSheet: View {
                         .background(Theme.mint, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(saving || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Text(existing == nil ? "自建球员" : "编辑自建球员")
                 .font(.system(size: 16, weight: .bold))
@@ -618,29 +633,32 @@ struct CreateLibraryPlayerSheet: View {
         }
     }
 
-    private func savePlayer() {
+    private func savePlayer() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
         var final = draft
         final.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        final.englishName = final.name
-        final.skills.insideTendency = final.skills.interior
-        final.skills.outsideTendency = final.skills.perimeter
-        final.skills.midRangeTendency = final.skills.midRange
-        game.saveCustomLibraryPlayer(final)
+        if existing == nil || final.englishName == existing?.name { final.englishName = final.name }
+        guard await game.saveCustomLibraryPlayer(final) else { return }
 
         if existing == nil {
             switch addMode {
             case .libraryOnly:
                 onSaved("已将 \(final.name) 永久保存到「我的球员」")
             case .team:
-                game.addLibraryPlayer(final, to: .team(selectedTeamID))
-                let tName = season.team(selectedTeamID)?.name ?? "球队"
-                onSaved("已创建 \(final.name) 并加入 \(tName)")
+                game.addLibraryPlayer(final, to: .team(selectedTeamID)) {
+                    let tName = season.team(selectedTeamID)?.name ?? "球队"
+                    onSaved("已创建 \(final.name) 并加入 \(tName)")
+                }
             case .freeAgency:
-                game.addLibraryPlayer(final, to: .freeAgency)
-                onSaved("已创建 \(final.name) 并放入自由市场")
+                game.addLibraryPlayer(final, to: .freeAgency) {
+                    onSaved("已创建 \(final.name) 并放入自由市场")
+                }
             case .draft:
-                game.addLibraryPlayer(final, to: .draftClass)
-                onSaved("已创建 \(final.name) 并加入本届选秀名单")
+                game.addLibraryPlayer(final, to: .draftClass) {
+                    onSaved("已创建 \(final.name) 并加入本届选秀名单")
+                }
             }
         } else {
             onSaved("已更新自建球员 \(final.name)")
@@ -760,6 +778,8 @@ struct DraftClassEditorSection: View {
                 .buttonStyle(.plain)
             }
 
+            .disabled(!activeSeason.canEditDraftClass)
+
             // Filter chips
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -839,7 +859,7 @@ struct DraftClassEditorSection: View {
         }
         .sheet(isPresented: $showHistoricalImport) {
             HistoricalDraftImportSheet(season: activeSeason) { year, count in
-                flash("已导入 \(year) 届历史选秀（新增 \(count) 人，自动跳过重名）")
+                flash("已导入 \(String(year)) 届历史选秀（新增 \(count) 人，自动跳过重名）")
             }
             .environmentObject(game)
         }
@@ -856,8 +876,9 @@ struct DraftClassEditorSection: View {
         .alert("重新生成随机新秀？", isPresented: $showRegenerateConfirm) {
             Button("取消", role: .cancel) {}
             Button("重新生成") {
-                game.regenerateDraftClassKeepingCustom()
-                flash("已重新生成随机新秀，保留了你添加和导入的球员")
+                game.regenerateDraftClassKeepingCustom {
+                    flash("已重新生成随机新秀，保留了你添加和导入的球员")
+                }
             }
         } message: {
             Text("清除本届随机新秀并重新生成；你手动添加、自建和从球员库/历史选秀导入的新秀都会保留。")
@@ -905,7 +926,7 @@ struct DraftClassEditorSection: View {
                     .foregroundStyle(Theme.gold)
             }
 
-            HStack(spacing: 4) {
+            if activeSeason.canEditDraftClass {
                 Button { editPlayer = player } label: {
                     Text("编辑")
                         .font(.system(size: 11, weight: .bold))
@@ -917,8 +938,9 @@ struct DraftClassEditorSection: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    game.removeDraftProspect(player.id)
-                    flash("已将 \(player.name) 移出本届选秀名单")
+                    game.removeDraftProspect(player.id) {
+                        flash("已将 \(player.name) 移出本届选秀名单")
+                    }
                 } label: {
                     Text("删")
                         .font(.system(size: 11, weight: .bold))
@@ -937,12 +959,16 @@ struct DraftClassEditorSection: View {
             Button("查看球员详情") { inspectPlayer = player }
             Button("编辑新秀属性") { editPlayer = player }
             Button("存入「我的球员」") {
-                game.saveCustomLibraryPlayer(LibraryPlayer.fromPlayer(player, pack: .custom))
-                flash("已将 \(player.name) 永久存入「我的球员」")
+                Task {
+                    if await game.saveCustomLibraryPlayer(LibraryPlayer.fromPlayer(player, pack: .custom)) {
+                        flash("已将 \(player.name) 永久存入「我的球员」")
+                    }
+                }
             }
             Button("移出本届选秀", role: .destructive) {
                 game.removeDraftProspect(player.id)
             }
+            .disabled(!activeSeason.canEditDraftClass)
         }
     }
 
@@ -1068,9 +1094,10 @@ struct TeamRosterEditorSection: View {
                 season: activeSeason,
                 excludedTeamID: team.id
             ) { destID in
-                game.godMovePlayer(player.id, toTeamID: destID)
-                let destName = activeSeason.team(destID)?.name ?? "目标球队"
-                flash("已将 \(player.name) 转至 \(destName)")
+                game.godMovePlayer(player.id, toTeamID: destID) {
+                    let destName = activeSeason.team(destID)?.name ?? "目标球队"
+                    flash("已将 \(player.name) 转至 \(destName)")
+                }
             }
         }
         .sheet(item: $inspectPlayer) { p in
@@ -1114,8 +1141,9 @@ struct TeamRosterEditorSection: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    game.godMovePlayer(player.id, toTeamID: 0)
-                    flash("已将 \(player.name) 移至自由市场")
+                    game.godMovePlayer(player.id, toTeamID: 0) {
+                        flash("已将 \(player.name) 移至自由市场")
+                    }
                 } label: {
                     Text("裁")
                         .font(.system(size: 11, weight: .bold))
@@ -1240,7 +1268,7 @@ private struct SinglePickLibraryForTeamSheet: View {
     @State private var selectedPack: PlayerLibraryPack? = nil
     @State private var searchText = ""
 
-    private var usedNames: Set<String> { (game.season ?? season).activePlayerNames }
+    private var usedNames: Set<String> { (game.season ?? season).activePlayerKeys }
 
     private var candidates: [LibraryPlayer] {
         let all = game.customLibrary + BuiltInPlayerPacks.all
@@ -1296,13 +1324,15 @@ private struct SinglePickLibraryForTeamSheet: View {
 
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 8) {
+                            let keys = usedNames
                             ForEach(candidates.prefix(120)) { item in
-                                let used = usedNames.contains(item.name)
+                                let used = !keys.isDisjoint(with: item.identityKeys)
                                 Button {
                                     guard !used else { return }
-                                    game.addLibraryPlayer(item, to: .team(team.id))
-                                    onAdded(item.name)
-                                    dismiss()
+                                    game.addLibraryPlayer(item, to: .team(team.id)) {
+                                        onAdded(item.name)
+                                        dismiss()
+                                    }
                                 } label: {
                                     HStack(spacing: 10) {
                                         LibraryPlayerThumb(name: item.name, imageID: item.imageID, width: 32, height: 38)
@@ -1363,8 +1393,9 @@ private struct TransferInPlayerSheet: View {
 
     private var candidates: [Player] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let locked: Set<Int> = activeSeason.canEditDraftClass ? [] : activeSeason.pendingProspectIDs
         return activeSeason.players
-            .filter { !$0.retired && $0.teamID != targetTeam.id }
+            .filter { !$0.retired && $0.teamID != targetTeam.id && !locked.contains($0.id) }
             .filter { p in
                 if q.isEmpty { return true }
                 return p.name.localizedCaseInsensitiveContains(q) || p.englishName.localizedCaseInsensitiveContains(q)
@@ -1408,9 +1439,10 @@ private struct TransferInPlayerSheet: View {
                         LazyVStack(spacing: 8) {
                             ForEach(candidates.prefix(100)) { p in
                                 Button {
-                                    game.godMovePlayer(p.id, toTeamID: targetTeam.id)
-                                    onMoved(p.name)
-                                    dismiss()
+                                    game.godMovePlayer(p.id, toTeamID: targetTeam.id) {
+                                        onMoved(p.name)
+                                        dismiss()
+                                    }
                                 } label: {
                                     HStack(spacing: 10) {
                                         PlayerThumb(playerID: p.id, name: p.name, imageID: p.imageID, width: 32, height: 38)
@@ -1459,7 +1491,7 @@ private struct MultiPickLibraryForDraftSheet: View {
     @State private var searchText = ""
     @State private var pickedIDs: Set<UUID> = []
 
-    private var usedNames: Set<String> { (game.season ?? season).activePlayerNames }
+    private var usedNames: Set<String> { (game.season ?? season).activePlayerKeys }
 
     private var allItems: [LibraryPlayer] {
         game.customLibrary + BuiltInPlayerPacks.all
@@ -1492,9 +1524,11 @@ private struct MultiPickLibraryForDraftSheet: View {
                             Spacer()
                             Button {
                                 let chosen = allItems.filter { pickedIDs.contains($0.id) }
-                                game.addLibraryPlayersToDraft(chosen)
-                                onAdded(chosen.count)
-                                dismiss()
+                                Task {
+                                    guard let count = await game.addLibraryPlayersToDraft(chosen) else { return }
+                                    onAdded(count)
+                                    dismiss()
+                                }
                             } label: {
                                 Text("加入(\(pickedIDs.count))")
                                     .font(.system(size: 12.5, weight: .bold))
@@ -1538,8 +1572,9 @@ private struct MultiPickLibraryForDraftSheet: View {
 
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 8) {
+                            let keys = usedNames
                             ForEach(candidates.prefix(150)) { item in
-                                let used = usedNames.contains(item.name)
+                                let used = !keys.isDisjoint(with: item.identityKeys)
                                 let checked = pickedIDs.contains(item.id)
                                 Button {
                                     guard !used else { return }
@@ -1602,6 +1637,9 @@ private struct HistoricalDraftImportSheet: View {
     @EnvironmentObject private var game: GameController
 
     @State private var replaceExistingRandom = true
+    @State private var selectedYear = 0
+    @State private var preview: DraftImportPreview?
+    @State private var importing = false
     @State private var searchText = ""
 
     private let classicYears = [1984, 1996, 2003, 2009, 2018, 2023, 2025, 2026]
@@ -1643,7 +1681,7 @@ private struct HistoricalDraftImportSheet: View {
                             Text("替换现有随机新秀")
                                 .font(.system(size: 13.5, weight: .bold))
                                 .foregroundStyle(Theme.ink)
-                            Text("开启时清掉默认随机新秀再导入（保留你手动加的）")
+                            Text("仅替换随机新秀，保留真实和自建球员")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.muted)
                         }
@@ -1659,7 +1697,7 @@ private struct HistoricalDraftImportSheet: View {
                         HStack(spacing: 6) {
                             ForEach(classicYears, id: \.self) { yr in
                                 Button {
-                                    importYear(yr)
+                                    previewYear(yr)
                                 } label: {
                                     Text("\(yr) 经典届")
                                         .font(.system(size: 12, weight: .bold))
@@ -1686,7 +1724,7 @@ private struct HistoricalDraftImportSheet: View {
                         LazyVStack(spacing: 8) {
                             ForEach(classes) { cls in
                                 Button {
-                                    importYear(cls.year)
+                                    previewYear(cls.year)
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text(String(cls.year))
@@ -1724,12 +1762,28 @@ private struct HistoricalDraftImportSheet: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
+        .disabled(importing)
+        .alert("导入 \(String(selectedYear)) 届选秀？", isPresented: Binding(
+            get: { preview != nil }, set: { if !$0 { preview = nil } }
+        ), presenting: preview) { _ in
+            Button("取消", role: .cancel) {}
+            Button("确认导入") {
+                importing = true
+                Task {
+                    defer { importing = false }
+                    if let count = await game.importHistoricalDraftClass(year: selectedYear, replaceExistingRandom: replaceExistingRandom) {
+                        onImported(selectedYear, count)
+                        dismiss()
+                    }
+                }
+            }
+        } message: { plan in
+            Text("新增 \(plan.added) 人，跳过重名 \(plan.skipped) 人，随机补位 \(plan.filler) 人。")
+        }
     }
 
-    private func importYear(_ year: Int) {
-        let count = HistoricalDraftCatalog.draftClass(for: year)?.players.count ?? 0
-        game.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
-        onImported(year, count)
-        dismiss()
+    private func previewYear(_ year: Int) {
+        selectedYear = year
+        preview = (game.season ?? season).historicalDraftPreview(year: year, replaceExistingRandom: replaceExistingRandom)
     }
 }

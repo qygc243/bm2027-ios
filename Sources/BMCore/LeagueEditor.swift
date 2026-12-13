@@ -41,6 +41,10 @@ public enum LeagueDifficulty: String, Codable, CaseIterable, Equatable, Sendable
         }
     }
 
+    func contractAsk(_ base: Int) -> Int {
+        Int((Double(base) * contractAskMultiplier).rounded())
+    }
+
     public var injuryChanceMultiplier: Double {
         switch self {
         case .casual: 0.75
@@ -139,7 +143,7 @@ public struct LeaguePayrollRow: Identifiable, Sendable {
     public let isUserTeam: Bool
 
     public var id: Int { team.id }
-    public var isOverCap: Bool { payroll > payroll + capRoom }
+    public var isOverCap: Bool { capRoom < 0 }
     public var isNearHardCap: Bool { hardCapRoom <= 15_000_000 }
 }
 
@@ -173,7 +177,7 @@ public extension Season {
     }
 
     mutating func setSalaryCap(_ cap: Int) {
-        let clamped = min(max(cap, NewLeagueOptions.minSalaryCap), NewLeagueOptions.maxSalaryCap)
+        let clamped = min(max(cap, NewLeagueOptions.minSalaryCap), max(salaryCap, NewLeagueOptions.maxSalaryCap))
         salaryIndex = Double(clamped) / Double(SalaryRules.baseCap)
     }
 
@@ -188,10 +192,19 @@ public extension Season {
         guard !trimmedCity.isEmpty, !trimmedName.isEmpty, !cleanedCode.isEmpty else {
             throw GameError.invalidTrade
         }
+        try setConference(draft.conference, at: idx)
         teams[idx].city = trimmedCity
         teams[idx].name = trimmedName
         teams[idx].code = cleanedCode
-        teams[idx].conference = draft.conference
+    }
+
+    private mutating func setConference(_ conference: Conference, at index: Int) throws {
+        let source = teams[index].conference
+        guard source != conference else { return }
+        guard teams.filter({ $0.conference == source }).count > 10 else {
+            throw GameError.conferenceMinimum
+        }
+        teams[index].conference = conference
     }
 
     mutating func resetTeamToDefault(_ teamID: Int) throws {
@@ -200,10 +213,10 @@ public extension Season {
               let idx = teams.firstIndex(where: { $0.id == teamID }) else {
             throw GameError.rosterUnavailable
         }
+        try setConference(original.conference, at: idx)
         teams[idx].city = original.city
         teams[idx].name = original.name
         teams[idx].code = original.code
-        teams[idx].conference = original.conference
     }
 
     mutating func switchUserTeam(to teamID: Int) throws {

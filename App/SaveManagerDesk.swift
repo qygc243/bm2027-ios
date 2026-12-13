@@ -40,6 +40,7 @@ struct SaveManagerDesk: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var currentPreview: SavePreview?
+    @State private var snapshotReadFailed = false
     @State private var snapshots: [SaveSnapshot] = []
     @State private var exportDoc: SaveArchiveDocument?
     @State private var exportFileName = "BM2027.bm2027"
@@ -166,7 +167,10 @@ struct SaveManagerDesk: View {
             Button("保存") {
                 let title = newSnapTitle
                 Task {
-                    await game.createSaveSnapshot(title: title)
+                    guard await game.createSaveSnapshot(title: title) else {
+                        showToast("快照保存失败")
+                        return
+                    }
                     await reloadData()
                     showToast("已保存本地快照")
                 }
@@ -183,9 +187,11 @@ struct SaveManagerDesk: View {
                 guard let snap = confirmLoadSnap else { return }
                 confirmLoadSnap = nil
                 Task {
-                    if let newCode = await game.loadSaveSnapshot(id: snap.id) {
-                        themeStore.setTeamCode(newCode)
+                    guard let newCode = await game.loadSaveSnapshot(id: snap.id) else {
+                        showToast("快照恢复失败")
+                        return
                     }
+                    themeStore.setTeamCode(newCode)
                     await reloadData()
                     showToast("已恢复快照「\(snap.title)」")
                 }
@@ -203,9 +209,12 @@ struct SaveManagerDesk: View {
                 onConfirm: { backupFirst in
                     Task {
                         let backupTitle = backupFirst ? "导入前自动备份（\(activeTeam.name)）" : nil
-                        if let newCode = await game.importSaveData(pending.data, backupTitle: backupTitle) {
-                            themeStore.setTeamCode(newCode)
+                        guard let newCode = await game.importSaveData(pending.data, backupTitle: backupTitle) else {
+                            pendingImport = nil
+                            showToast("导入未完成，请检查存档与备份状态")
+                            return
                         }
+                        themeStore.setTeamCode(newCode)
                         pendingImport = nil
                         await reloadData()
                         showToast("已导入「\(pending.preview.teamCity) \(pending.preview.teamName)」存档")
@@ -219,7 +228,9 @@ struct SaveManagerDesk: View {
 
     private func reloadData() async {
         currentPreview = await game.fetchSavePreview()
-        snapshots = await game.fetchSaveSnapshots()
+        let list = await game.fetchSaveSnapshots()
+        snapshotReadFailed = list == nil
+        snapshots = list ?? []
     }
 
     private func showToast(_ text: String) {
@@ -403,9 +414,14 @@ struct SaveManagerDesk: View {
                         .overlay(Capsule().stroke(Theme.mint.opacity(0.3), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .disabled(snapshotReadFailed)
             }
 
-            if snapshots.isEmpty {
+            if snapshotReadFailed {
+                Text("无法读取快照列表，已暂停新建。请先将当前生涯导出备份。")
+                    .font(.footnote).foregroundStyle(Theme.loss)
+                Button("重新读取") { Task { await reloadData() } }
+            } else if snapshots.isEmpty {
                 Text("暂无本地快照。在重大交易、季后赛或换季前点右上角「+ 新建快照」，即可随时在 App 内回档。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.muted)
