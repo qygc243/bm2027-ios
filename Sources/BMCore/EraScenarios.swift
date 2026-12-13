@@ -276,33 +276,7 @@ public enum EraScenarioCatalog {
 }
 
 public extension Season {
-    /// Replaces the season's random draft pool with the real historical NBA draft class
-    /// for `draftYear` (1947–2026) when available, deduplicating against active players
-    /// and topping up to at least 65 prospects so two 30-team rounds always complete cleanly.
     mutating func applyAutoHistoricalDraftClass(for draftYear: Int, seed: UInt64) {
-        guard HistoricalDraftCatalog.draftClass(for: draftYear) != nil else { return }
-        let added = importHistoricalDraftClass(year: draftYear, replaceExistingRandom: true)
-        guard added > 0 else { return }
-        // Auto-loaded historical rookies are the natural class for this era, not manual God Mode additions.
-        customProspectIDs.removeAll()
-
-        if var state = draftState, state.prospectIDs.count < 65 {
-            let needed = 65 - state.prospectIDs.count
-            let filler = DraftRules.randomProspects(
-                startingID: (players.map(\.id).max() ?? 0) + 1,
-                startYear: draftYear - 1,
-                seed: seed ^ UInt64(draftYear)
-            )
-            var existingNames = activePlayerNames
-            var appended = 0
-            for prospect in filler where appended < needed {
-                guard !existingNames.contains(prospect.name) else { continue }
-                existingNames.insert(prospect.name)
-                players.append(prospect)
-                state.prospectIDs.append(prospect.id)
-                appended += 1
-            }
-            draftState = state
-        }
+        importHistoricalDraftClass(year: draftYear, replaceExistingRandom: true, autoSeed: seed ^ UInt64(draftYear))
     }
 }

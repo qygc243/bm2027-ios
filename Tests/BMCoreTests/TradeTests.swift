@@ -346,7 +346,7 @@ final class TradeTests: XCTestCase {
         season.draftState = DraftState(prospectIDs: [], order: order)
         season = try settingDay(season, day: season.leagueCalendar.draftRound1Day)
         XCTAssertEqual(TradeValuation.pickValue(of: currentPick, in: season), 25.0 + 495.0 * pow(0.88, 4), accuracy: 1e-9)
-        XCTAssertEqual(TradeValuation.pickRange(of: currentPick, in: season), 3...7)
+        XCTAssertEqual(TradeValuation.pickRange(of: currentPick, in: season), 5...5)
     }
 
     func testPickOnlyForceTradeTransfersPicksAndRecordsHistory() throws {

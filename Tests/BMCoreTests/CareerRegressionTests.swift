@@ -55,7 +55,7 @@ final class CareerRegressionTests: XCTestCase {
     }
 
     func testRegenerationPreservesRealAndCustomRookies() throws {
-        var season = try Season(roster: .bundled(), startYear: 2026)
+        var season = try Season(roster: .bundled(), startYear: 2025)
         let originals = season.draftProspects.filter { (3356...3362).contains($0.id) }
         XCTAssertEqual(originals.count, 7)
         var custom = LibraryPlayer.preset(.superRookie)
@@ -142,6 +142,10 @@ final class CareerRegressionTests: XCTestCase {
         XCTAssertEqual(restarted.userTeamID, 1)
         let library = dir.appendingPathComponent("player-library.json")
         try bad.write(to: library)
+        do {
+            _ = try await store.loadCustomLibrary()
+            XCTFail("A damaged library should not look empty")
+        } catch is DecodingError {}
         do {
             _ = try await store.deleteCustomLibraryPlayer(UUID())
             XCTFail("Unreadable library overwritten")

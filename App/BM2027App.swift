@@ -117,6 +117,7 @@ final class GameController: ObservableObject {
     @Published var desk: Desk = .home
     @Published var showLaunchHome: Bool = !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-debug") && $0 != "-debugLaunchHome" })
     @Published var customLibrary: [LibraryPlayer] = []
+    @Published private(set) var libraryError: String?
     @Published var openLeagueBracket = false
     @Published var openLeagueAwards = false
     @Published var openLeagueHistory = false
@@ -158,7 +159,11 @@ final class GameController: ObservableObject {
             let league = try await store.loadLeague()
             season = league.season
             archives = league.history
-            customLibrary = await store.loadCustomLibrary()
+            do { customLibrary = try await store.loadCustomLibrary() }
+            catch {
+                libraryError = "无法读取自建球员库，原文件已保留。请从设备备份恢复球员库；切换联盟存档不会恢复它。"
+                message = libraryError
+            }
             if league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented {
                 showFreeAgencyReport = true
             }
@@ -886,7 +891,7 @@ final class GameController: ObservableObject {
         }
     }
 
-    func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) {
+    func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int? = nil) {
         Task {
             do {
                 season = try await store.updateLeagueRules(difficulty: difficulty, salaryCap: salaryCap)
@@ -946,83 +951,85 @@ final class GameController: ObservableObject {
 
     // MARK: - Permanent Player Library & God Mode Roster / Draft Actions
 
-    func saveCustomLibraryPlayer(_ player: LibraryPlayer) {
-        Task {
-            do {
-                customLibrary = try await store.saveCustomLibraryPlayer(player)
-            } catch {
-                handle(error)
-            }
+    func saveCustomLibraryPlayer(_ player: LibraryPlayer) async -> Bool {
+        do {
+            customLibrary = try await store.saveCustomLibraryPlayer(player)
+            libraryError = nil
+            return true
+        } catch {
+            handle(error)
+            return false
         }
     }
 
-    func deleteCustomLibraryPlayer(_ id: UUID) {
+    func deleteCustomLibraryPlayer(_ id: UUID, onSuccess: @escaping () -> Void) {
         Task {
             do {
                 customLibrary = try await store.deleteCustomLibraryPlayer(id)
-            } catch {
-                handle(error)
-            }
+                onSuccess()
+            } catch { handle(error) }
         }
     }
 
-    func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) {
+    func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination, onSuccess: @escaping () -> Void) {
         Task {
             do {
                 season = try await store.addLibraryPlayer(item, to: destination)
-            } catch {
-                handle(error)
-            }
+                onSuccess()
+            } catch { handle(error) }
         }
     }
 
-    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) {
-        Task {
-            do {
-                let (updated, _) = try await store.addLibraryPlayersToDraft(items)
-                season = updated
-            } catch {
-                handle(error)
-            }
+    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) async -> Int? {
+        do {
+            let (updated, count) = try await store.addLibraryPlayersToDraft(items)
+            season = updated
+            return count
+        } catch {
+            handle(error)
+            return nil
         }
     }
 
-    func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) {
+    func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int, onSuccess: @escaping () -> Void = {}) {
         Task {
             do {
                 season = try await store.godMovePlayer(playerID, toTeamID: targetTeamID)
+                onSuccess()
             } catch {
                 handle(error)
             }
         }
     }
 
-    func removeDraftProspect(_ playerID: Int) {
+    func removeDraftProspect(_ playerID: Int, onSuccess: @escaping () -> Void = {}) {
         Task {
             do {
                 season = try await store.removeDraftProspect(playerID)
+                onSuccess()
             } catch {
                 handle(error)
             }
         }
     }
 
-    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) {
-        Task {
-            do {
-                let (updated, _) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
-                season = updated
-            } catch {
-                handle(error)
-            }
+    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) async -> Int? {
+        do {
+            let (updated, count) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
+            season = updated
+            return count
+        } catch {
+            handle(error)
+            return nil
         }
     }
 
-    func regenerateDraftClassKeepingCustom() {
+    func regenerateDraftClassKeepingCustom(onSuccess: @escaping () -> Void) {
         Task {
             do {
                 let (updated, _) = try await store.regenerateDraftClassKeepingCustom()
                 season = updated
+                onSuccess()
             } catch {
                 handle(error)
             }
@@ -1124,6 +1131,7 @@ private struct TabPageScrollOffsetKey: PreferenceKey {
 
 @MainActor
 struct Dashboard: View {
+    @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var game: GameController
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
@@ -1273,7 +1281,10 @@ struct Dashboard: View {
             #endif
             updateThemeTeam()
         }
-        .onReceive(game.$season) { assets.bindSeason($0) }
+        .onReceive(game.$season) {
+            assets.bindSeason($0)
+            avatars.bindSeason($0)
+        }
         .onChange(of: game.season?.leagueCalendar.startYear) { _ in
             didDismissSummaryAlert = false
         }

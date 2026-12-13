@@ -841,7 +841,7 @@ struct TradeDesk: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · 预计 \(tradePickRange(pick, season: season))")
+                Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · \(tradePickRange(pick, season: season))")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -1446,7 +1446,7 @@ private struct TradeAssetPicker: View {
         labels.reserveCapacity(picksList.count)
         for pick in picksList {
             if let r = ranges[pick.key] {
-                labels[pick.key] = "\(r.lowerBound)–\(r.upperBound) 顺位"
+                labels[pick.key] = tradePositionLabel(r)
             }
         }
         self.pickRangeLabels = labels
@@ -1515,7 +1515,7 @@ private struct TradeAssetPicker: View {
                                     Text(tradePickTitle(pick, season: season))
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundStyle(Theme.ink)
-                                    Text("\(tradePickHolder(pick, season: season, holderID: teamID)) · 预计 \(pickRangeLabels[pick.key] ?? "")")
+                                    Text("\(tradePickHolder(pick, season: season, holderID: teamID)) · \(pickRangeLabels[pick.key] ?? "")")
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(Theme.muted)
                                 }
@@ -1665,7 +1665,11 @@ private func tradePickHolder(_ pick: TradePick, season: Season, holderID: Int? =
     return currentHolderID == pick.originalTeamID ? "\(holder.name)自有" : "\(holder.name)持有"
 }
 
+func tradePositionLabel(_ range: ClosedRange<Int>) -> String {
+    range.lowerBound == range.upperBound ? "已定 #\(range.lowerBound)" : "预计 #\(range.lowerBound)–#\(range.upperBound)"
+}
+
 private func tradePickRange(_ pick: TradePick, season: Season) -> String {
     let range = season.tradeValueRange(for: pick)
-    return "#\(range.lowerBound)–#\(range.upperBound)"
+    return tradePositionLabel(range)
 }

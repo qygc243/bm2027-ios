@@ -401,6 +401,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
     case tradeWindowClosed, tradePartnerUnavailable, tradeAssetLimit
     case shortRoster(String)
     case conferenceMinimum
+    case draftLocked
     case duplicatePlayerName(String)
 
     public var errorDescription: String? {
@@ -424,6 +425,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .tradeWindowClosed: return "现在不在交易窗口内。"
         case .tradePartnerUnavailable: return "对方暂停谈判，耐心恢复后再来。"
         case .tradeAssetLimit: return "每方最多 5 名球员、4 个选秀权。"
+        case .draftLocked: return "选秀已开始，不能再调整本届名单。"
         case .duplicatePlayerName(let name): return "「\(name)」已在当前存档中，不能重复添加。"
         }
     }

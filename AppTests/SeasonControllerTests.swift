@@ -3,6 +3,30 @@ import XCTest
 
 final class SeasonControllerTests: XCTestCase {
     @MainActor
+    func testAvatarMigrationAndIsolationAcrossSaves() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = GameController(saveURL: dir.appendingPathComponent("first.json"))
+        let second = GameController(saveURL: dir.appendingPathComponent("second.json"))
+        await first.load()
+        await second.load()
+        let id = try XCTUnwrap(first.season?.players.first?.id)
+        let manifest = dir.appendingPathComponent("avatars.json")
+        try JSONEncoder().encode([String(id): AvatarReference.card(42)]).write(to: manifest)
+        let avatars = AvatarStore(root: dir)
+        avatars.bindSeason(first.season)
+        XCTAssertEqual(avatars.reference(for: id), .card(42))
+        avatars.bindSeason(second.season)
+        XCTAssertNil(avatars.reference(for: id))
+        try avatars.set(.custom("second.png"), for: id)
+        let restored = AvatarStore(root: dir)
+        restored.bindSeason(first.season)
+        XCTAssertEqual(restored.reference(for: id), .card(42))
+        restored.bindSeason(second.season)
+        XCTAssertEqual(restored.reference(for: id), .custom("second.png"))
+    }
+
+    @MainActor
     func testSingleRolloverRequestSettlesFinalDayAndPersists() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

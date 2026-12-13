@@ -225,17 +225,16 @@ public enum DraftRules {
     static func generateProspects(
         startingID: Int, startYear: Int, seed: UInt64, roster: [Player]? = nil
     ) -> [Player] {
-        guard startYear == 2026 else {
-            return randomProspects(startingID: startingID, startYear: startYear, seed: seed)
-        }
         let occupied = roster.map { Set($0.map(\.id)) }
-        let active = (roster ?? []).filter { !$0.retired }
-        let names = Set(active.map(\.name))
-        let englishNames = Set(active.map(\.englishName))
+        var keys = Set((roster ?? []).lazy.filter { !$0.retired }.flatMap(\.identityKeys))
+        guard startYear == 2026 else {
+            return randomProspects(startingID: startingID, startYear: startYear, seed: seed, excluding: keys)
+        }
         var nextID = max(startingID, (realProspects2026.map(\.id).max() ?? 0) + 1)
         var rookies: [Player] = []
         for rookie in realProspects2026 {
-            guard !names.contains(rookie.name), !englishNames.contains(rookie.englishName) else { continue }
+            guard keys.isDisjoint(with: rookie.identityKeys) else { continue }
+            keys.formUnion(rookie.identityKeys)
             // A high custom ID does not mean every lower ID is taken.
             if occupied?.contains(rookie.id) ?? (rookie.id < startingID) {
                 rookies.append(rookie.assigningDraftID(nextID))
@@ -244,14 +243,16 @@ public enum DraftRules {
                 rookies.append(rookie)
             }
         }
-        return randomProspects(startingID: nextID, startYear: startYear, seed: seed, including: rookies)
+        return randomProspects(startingID: nextID, startYear: startYear, seed: seed, including: rookies, excluding: keys)
     }
 
     static func randomProspects(
-        startingID: Int, startYear: Int, seed: UInt64, including rookies: [Player] = []
+        startingID: Int, startYear: Int, seed: UInt64, including rookies: [Player] = [],
+        excluding keys: Set<String> = []
     ) -> [Player] {
         var random = GameRandom(state: seed ^ UInt64(startYear))
         var players = rookies
+        var used = keys
         var nextGeneratedID = startingID
         let rookieWeights = [
             [11, 7, 14, 10, 17, 9, 14, 11],
@@ -268,7 +269,10 @@ public enum DraftRules {
                 if (8...9).contains(potential), Season.randomInt(0...2, random: &random) == 0 {
                     potential += 1
                 }
-                let identity = internationalNameAndNationality(random: &random)
+                var identity = internationalNameAndNationality(random: &random)
+                while !used.insert(PlayerIdentity.keys(identity.name, "").first ?? "").inserted {
+                    identity = internationalNameAndNationality(random: &random)
+                }
                 let secondaryDraw = Season.randomInt(1...5, random: &random)
                 let adjustedSecondaryDraw = potential >= 5 ? secondaryDraw - 1 : secondaryDraw
                 let secondary: Position? = {

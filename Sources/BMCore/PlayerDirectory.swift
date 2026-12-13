@@ -216,7 +216,7 @@ public extension Season {
     private func buildDirectoryEntries() -> [PlayerDirectoryEntry] {
         let teamNameByID = Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0.name) })
         let watchedSet = Set(watchlist)
-        let undraftedProspectIDs = Set(draftState?.prospectIDs ?? [])
+        let undraftedProspectIDs = pendingProspectIDs
 
         struct StatAcc {
             var games = 0
@@ -253,7 +253,7 @@ public extension Season {
             let g = acc?.games ?? 0
             let dg = Double(max(1, g))
             let fgPct = (acc?.fga ?? 0) > 0 ? Double(acc?.fgm ?? 0) / Double(acc?.fga ?? 1) : 0
-            let ask = max(minSal, player.salary)
+            let ask = max(minSal, RenewalRules.salary(base: FreeAgencyRules.marketSalaryBase(for: player, in: self), step: 0))
 
             return PlayerDirectoryEntry(
                 id: player.id,

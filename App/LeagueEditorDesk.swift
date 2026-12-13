@@ -89,7 +89,7 @@ struct LeagueEditorDesk: View {
         self.openNewCareerOnAppear = openNewCareerOnAppear
         _tab = State(initialValue: LeagueEditorTab(rawValue: initialTab) ?? .rulesAndTeams)
         _selectedDifficulty = State(initialValue: season.difficulty)
-        _sliderCap = State(initialValue: Double(min(max(season.salaryCap, NewLeagueOptions.minSalaryCap), NewLeagueOptions.maxSalaryCap)))
+        _sliderCap = State(initialValue: Double(season.salaryCap))
     }
 
     private var currentSeason: Season { game.season ?? season }
@@ -157,7 +157,7 @@ struct LeagueEditorDesk: View {
             }
         }
         .onChange(of: currentSeason.salaryCap) { newVal in
-            let clamped = Double(min(max(newVal, NewLeagueOptions.minSalaryCap), NewLeagueOptions.maxSalaryCap))
+            let clamped = Double(newVal)
             if abs(sliderCap - clamped) > 100_000 {
                 sliderCap = clamped
             }
@@ -286,7 +286,7 @@ struct LeagueEditorDesk: View {
                 Spacer(minLength: 8)
                 difficultyPicker(selection: selectedDifficulty) { next in
                     selectedDifficulty = next
-                    game.updateLeagueRules(difficulty: next, salaryCap: capVal)
+                    game.updateLeagueRules(difficulty: next)
                 }
             }
 
@@ -305,7 +305,7 @@ struct LeagueEditorDesk: View {
 
                 CapTrackSlider(
                     value: $sliderCap,
-                    range: Double(NewLeagueOptions.minSalaryCap)...Double(NewLeagueOptions.maxSalaryCap),
+                    range: Double(NewLeagueOptions.minSalaryCap)...Double(max(currentSeason.salaryCap, NewLeagueOptions.maxSalaryCap)),
                     step: 5_000_000
                 ) { finalVal in
                     let rounded = Int((finalVal / 1_000_000).rounded()) * 1_000_000

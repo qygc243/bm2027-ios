@@ -91,6 +91,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var userTeamID: Int
     public internal(set) var difficulty: LeagueDifficulty = .standard
     public let leagueCalendar: LeagueCalendar
+    public private(set) var avatarNamespace = UUID()
     public internal(set) var foundingYear: Int
     public internal(set) var openingRatings: [Int: Int] = [:]
     public internal(set) var openingSkills: [Int: PlayerSkills] = [:]
@@ -141,6 +142,8 @@ public struct Season: Codable, Sendable {
     public internal(set) var midLevelExceptionUsedTeamIDs: Set<Int> = []
     public internal(set) var releasedPlayerIDs: [Int] = []
     public internal(set) var draftState: DraftState? = nil
+    var historicalProspectIDs: Set<Int> = []
+    var lastRemovedProspectID = 0
     public internal(set) var customProspectIDs: Set<Int> = []
     public internal(set) var scenarioID: String = EraScenarioCatalog.defaultScenarioID
     public internal(set) var autoHistoricalDrafts: Bool = false
@@ -170,7 +173,7 @@ public struct Season: Codable, Sendable {
         teams = roster.teams
         let prospects = DraftRules.generateProspects(
             after: initialPlayers,
-            startYear: startYear,
+            startYear: startYear + 1,
             seed: seed
         )
         players = initialPlayers + prospects
@@ -191,6 +194,7 @@ public struct Season: Codable, Sendable {
         })
         random = GameRandom(state: seed)
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
+        historicalProspectIDs = Set(prospects.filter { $0.englishName != $0.name || $0.imageID != nil }.map(\.id))
     }
 
     init(rollingOver previous: Season) throws {
@@ -200,6 +204,7 @@ public struct Season: Codable, Sendable {
         let nextSalaryIndex = previous.salaryIndex * (1 + growthRate)
 
         var nextPlayers = previous.players
+        let enteringClass = Set(previous.draftState?.prospectIDs ?? []).union(previous.draftState?.picks.compactMap(\.playerID) ?? [])
         let skippedOffseasonDays = max(
             0,
             previous.leagueCalendar.nextOpeningDay - previous.leagueCalendar.offseasonEndDay
@@ -214,7 +219,9 @@ public struct Season: Codable, Sendable {
                 )
             }
             nextPlayers[index].age += 1
-            nextPlayers[index].yearsLeague += 1
+            if !enteringClass.contains(nextPlayers[index].id) {
+                nextPlayers[index].yearsLeague += 1
+            }
             if let pending = nextPlayers[index].pendingContract {
                 nextPlayers[index].salary = pending.salary
                 nextPlayers[index].contractYears = pending.years
@@ -252,9 +259,9 @@ public struct Season: Codable, Sendable {
 
         teams = previous.teams
         let prospects = DraftRules.generateProspects(
-            after: nextPlayers,
-            startYear: nextLeagueCalendar.startYear,
-            seed: scheduleSeed
+            startingID: previous.nextPlayerID,
+            startYear: nextLeagueCalendar.startYear + 1,
+            seed: scheduleSeed, roster: nextPlayers
         )
         players = nextPlayers + prospects
         coaches = nextCoaches
@@ -283,6 +290,7 @@ public struct Season: Codable, Sendable {
         trainingEnabled = previous.trainingEnabled
         preseasonStrength = AwardCalculations.preseasonStrength(teams: previous.teams, players: nextPlayers)
         leagueCalendar = nextLeagueCalendar
+        avatarNamespace = previous.avatarNamespace
         foundingYear = previous.foundingYear
         calendar = try SeasonSchedule.makeCalendar(
             teams: previous.teams,
@@ -306,6 +314,7 @@ public struct Season: Codable, Sendable {
         rotations = nextRotations
         random = GameRandom(state: scheduleSeed)
         draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
+        historicalProspectIDs = Set(prospects.filter { $0.englishName != $0.name || $0.imageID != nil }.map(\.id))
         if autoHistoricalDrafts {
             applyAutoHistoricalDraftClass(for: nextLeagueCalendar.startYear + 1, seed: scheduleSeed)
         }
@@ -320,7 +329,14 @@ public struct Season: Codable, Sendable {
 
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
     public var userResults: [GameResult] { results.filter { $0.fixture.includes(userTeamID) } }
-    public var freeAgents: [Player] { players.filter { $0.teamID == 0 && !$0.retired } }
+    public var pendingProspectIDs: Set<Int> {
+        guard let draftState, !draftState.finished else { return [] }
+        return Set(draftState.prospectIDs).subtracting(draftState.picks.compactMap(\.playerID))
+    }
+    public var freeAgents: [Player] {
+        let pending = pendingProspectIDs
+        return players.filter { $0.teamID == 0 && !$0.retired && !pending.contains($0.id) }
+    }
     public var draftProspects: [Player] {
         let ids = Set(draftState?.prospectIDs ?? [])
         return players.filter { ids.contains($0.id) && !$0.retired }
@@ -616,7 +632,7 @@ public struct Season: Codable, Sendable {
         switch asset.kind {
         case .player:
             guard let player = players.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
-            return RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex)
+            return difficulty.contractAsk(RenewalRules.scaledSalaryBase(for: player, salaryIndex: salaryIndex))
         case .coach:
             guard let coach = coaches.first(where: { $0.id == asset.assetID && !$0.retired }) else { return nil }
             return RenewalRules.scaledSalaryBase(for: coach, salaryIndex: salaryIndex)
@@ -1058,8 +1074,15 @@ public struct Season: Codable, Sendable {
         skills.outsideTendency = Self.clamp(skills.outsideTendency, 25...99)
         skills.midRangeTendency = Self.clamp(skills.midRangeTendency, 25...99)
 
-        player.name = edit.name
-        player.englishName = edit.englishName
+        let name = edit.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let english = edit.englishName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw GameError.playerNotFound }
+        let changedKeys = PlayerIdentity.keys(name, english).subtracting(original.identityKeys)
+        if !changedKeys.isEmpty && !activePlayerKeys.isDisjoint(with: changedKeys) {
+            throw GameError.duplicatePlayerName(name)
+        }
+        player.name = name
+        player.englishName = english
         player.position = edit.position
         player.secondaryPosition = edit.secondaryPosition
         player.age = Self.clamp(edit.age, 16...50)
@@ -1806,13 +1829,14 @@ public struct Season: Codable, Sendable {
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
         case rotations, random
-        case foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, watchlist, seasonEndProcessed, seasonTransitionReport
+        case avatarNamespace, foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, watchlist, seasonEndProcessed, seasonTransitionReport
         case pickOwners, tradeOffers, tradeHistory, tradePatience, tradePatienceRestoredDay, recentlyTradedDay
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
         case releasedPlayerIDs
         case draftState, draftNews, lotteryResult, customProspectIDs, scenarioID, autoHistoricalDrafts
+        case historicalProspectIDs, lastRemovedProspectID
     }
 
     public init(from decoder: Decoder) throws {
@@ -1838,6 +1862,7 @@ public struct Season: Codable, Sendable {
         postseason = try container.decodeIfPresent(Postseason.self, forKey: .postseason)
         awards = try container.decodeIfPresent(SeasonAwards.self, forKey: .awards)
         summary = try container.decodeIfPresent(SeasonSummary.self, forKey: .summary)
+        avatarNamespace = try container.decodeIfPresent(UUID.self, forKey: .avatarNamespace) ?? UUID()
         foundingYear = try container.decodeIfPresent(Int.self, forKey: .foundingYear) ?? leagueCalendar.startYear
         openingRatings = try container.decodeIfPresent([Int: Int].self, forKey: .openingRatings) ?? [:]
         openingSkills = try container.decodeIfPresent([Int: PlayerSkills].self, forKey: .openingSkills) ?? [:]
@@ -1884,6 +1909,8 @@ public struct Season: Codable, Sendable {
         ) ?? []
         releasedPlayerIDs = try container.decodeIfPresent([Int].self, forKey: .releasedPlayerIDs) ?? []
         draftState = try container.decodeIfPresent(DraftState.self, forKey: .draftState)
+        historicalProspectIDs = try container.decodeIfPresent(Set<Int>.self, forKey: .historicalProspectIDs) ?? []
+        lastRemovedProspectID = try container.decodeIfPresent(Int.self, forKey: .lastRemovedProspectID) ?? 0
         customProspectIDs = try container.decodeIfPresent(Set<Int>.self, forKey: .customProspectIDs) ?? []
         scenarioID = try container.decodeIfPresent(String.self, forKey: .scenarioID) ?? EraScenarioCatalog.defaultScenarioID
         autoHistoricalDrafts = try container.decodeIfPresent(Bool.self, forKey: .autoHistoricalDrafts) ?? false
@@ -1894,12 +1921,13 @@ public struct Season: Codable, Sendable {
         if draftState == nil, day <= leagueCalendar.draftRound1Day {
             let prospects = DraftRules.generateProspects(
                 after: players,
-                startYear: leagueCalendar.startYear,
+                startYear: previewDraftYear,
                 seed: random.state
             )
             players.append(contentsOf: prospects)
             draftState = DraftState(prospectIDs: prospects.map(\.id), order: [])
         }
+        if !container.contains(.historicalProspectIDs) { migrateDraftClass() }
         for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
             rotations[team.id] = Self.autoRotation(for: roster(team.id))
         }
@@ -1920,7 +1948,7 @@ public struct Season: Codable, Sendable {
         let years = DraftRules.contractYears(round: pick.round)
         let salary = DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)
         players[index].teamID = userTeamID
-        players[index].draft = leagueCalendar.startYear * 100 + pick.overallPosition
+        players[index].draft = previewDraftYear * 100 + pick.overallPosition
         players[index].yearsLeague = 0
         players[index].pendingContract = pick.round == 1 ? PendingContract(salary: salary, years: years) : nil
         if roster(pick.teamID).count >= 5 {
@@ -2091,7 +2119,7 @@ public struct Season: Codable, Sendable {
         let years = DraftRules.contractYears(round: pick.round)
         let salary = DraftRules.salary(round: pick.round, position: pick.position, salaryIndex: salaryIndex)
         players[playerIndex].teamID = pick.teamID
-        players[playerIndex].draft = leagueCalendar.startYear * 100 + pick.overallPosition
+        players[playerIndex].draft = previewDraftYear * 100 + pick.overallPosition
         players[playerIndex].yearsLeague = 0
         players[playerIndex].pendingContract = pick.round == 1 ? PendingContract(salary: salary, years: years) : nil
         state.picks[pickIndex].playerID = playerID

@@ -1,6 +1,6 @@
 import Foundation
 
-struct GameRandom: Codable, Sendable {
+struct GameRandom: Codable, Sendable, RandomNumberGenerator {
     var state: UInt64
 
     mutating func next() -> UInt64 {
@@ -72,12 +72,12 @@ enum MatchEngine {
                 let ratingAndOffense: Double = ratingContribution + offenseContribution
                 let skillBeforeOutside: Double = ratingAndOffense + insideContribution + outsideContribution
                 let skill: Double = skillBeforeOutside / 75
-                let usageExponent: Double = 4.15
+                let usageExponent: Double = 3.7
                 let baseWeight = Double(participant.slot.minutes) * pow(max(0.1, skill), usageExponent)
                 return starSet.contains(player.id) ? baseWeight * 1.15 : baseWeight
             }
             rebounding = Self.selectionWeights(roster, stat: .rebounding, exponent: 2.5)
-            let basePassing = Self.selectionWeights(roster, stat: .passing, exponent: 4.5)
+            let basePassing = Self.selectionWeights(roster, stat: .passing, exponent: 4.2)
             passing = zip(roster, basePassing).map { participant, weight in
                 participant.player.id == playmakerID ? weight * 1.20 : weight
             }

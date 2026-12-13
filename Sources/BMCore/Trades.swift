@@ -375,19 +375,18 @@ private struct TradeValidationContext {
 private struct TradeValuationContext {
     let neutralPlayerValues: [Int: Double]
     let neutralPickValues: [String: Double]
-    let playerFactorsByTeam: [Int: [Int: Double]]
-    let pickFactorsByTeam: [Int: [String: Double]]
+    let strategies: [Int: TradeStrategy]
     let corePremiaByTeam: [Int: [Int: Double]]
 
     func value(teamID: Int, player: Player, isGiving: Bool) -> Double {
         (neutralPlayerValues[player.id] ?? 0)
-            * playerFactorsByTeam[teamID, default: [:]][player.id, default: 1]
+            * TradeValuation.strategyFactor(for: player, strategy: strategies[teamID] ?? .neutral)
             * (isGiving ? 1 + corePremiaByTeam[teamID, default: [:]][player.id, default: 0] : 1)
     }
 
     func value(teamID: Int, pick: TradePick) -> Double {
         (neutralPickValues[pick.key] ?? 0)
-            * pickFactorsByTeam[teamID, default: [:]][pick.key, default: 1]
+            * TradeValuation.strategyFactor(for: pick, strategy: strategies[teamID] ?? .neutral)
     }
 
     func bundleValue(teamID: Int, players: [Player], picks: [TradePick], isGiving: Bool) -> Double {
@@ -505,6 +504,10 @@ enum TradeValuation {
     }
 
     static func pickRange(of pick: TradePick, in season: Season, strengthRanks: [Int: Int]) -> ClosedRange<Int> {
+        if let rank = season.knownDraftRank(for: pick) {
+            let position = rank + (pick.round == 2 ? 30 : 0)
+            return position...position
+        }
         let currentDraftYear = season.leagueCalendar.startYear + 1
         let yearsAhead = max(0, pick.draftYear - currentDraftYear)
         let expectedRank: Double
@@ -555,8 +558,8 @@ enum TradeValuation {
         strengthRanks(in: season)[teamID] ?? 1
     }
 
-    static func strengthRanks(in season: Season) -> [Int: Int] {
-        let strengths = teamStrengths(in: season)
+    static func strengthRanks(in season: Season, strengths precomputed: [Int: Double]? = nil) -> [Int: Int] {
+        let strengths = precomputed ?? teamStrengths(in: season)
         let ranked = season.teams.sorted {
             let left = strengths[$0.id, default: 0]
             let right = strengths[$1.id, default: 0]
@@ -795,6 +798,7 @@ public extension Season {
             isGiving: true
         )
         let required = partnerGive * (1 + 0.03 * Double(5 - tradePatience(for: partner)))
+            * difficulty.tradeThresholdMultiplier
         let q = required == 0 ? 0 : partnerReceive / required
         let interest = Self.interest(for: q)
         let verdict: TradeVerdict
@@ -903,19 +907,8 @@ fileprivate extension Season {
     }
 
     func knownDraftRank(for pick: TradePick) -> Int? {
-        guard pick.draftYear == leagueCalendar.startYear + 1,
-              let draftState,
-              !draftState.order.isEmpty else { return nil }
-        let order: [Int]
-        if pick.round == 1 {
-            order = draftState.order
-        } else {
-            order = draftState.picks
-                .filter { $0.round == 2 }
-                .sorted { $0.position < $1.position }
-                .map { $0.originalTeamID ?? $0.teamID }
-        }
-        return order.firstIndex(of: pick.originalTeamID).map { $0 + 1 }
+        guard pick.draftYear == previewDraftYear else { return nil }
+        return publishedOrder(round: pick.round)?.firstIndex(of: pick.originalTeamID).map { $0 + 1 }
     }
 }
 
@@ -957,24 +950,16 @@ private extension Season {
     func valuationContext() -> TradeValuationContext {
         let neutralPlayers = Dictionary(uniqueKeysWithValues: players.map { ($0.id, neutralValue(of: $0)) })
         let picks = teams.flatMap { tradablePicks(of: $0.id) }
-        let strengthRanks = TradeValuation.strengthRanks(in: self)
+        let strengths = TradeValuation.teamStrengths(in: self)
+        let strengthRanks = TradeValuation.strengthRanks(in: self, strengths: strengths)
         let neutralPicks = Dictionary(uniqueKeysWithValues: picks.map {
             ($0.key, TradeValuation.pickValue(of: $0, in: self, strengthRanks: strengthRanks))
         })
         let strategies = Dictionary(uniqueKeysWithValues: teams.map {
-            ($0.id, TradeValuation.strategy(for: $0.id, in: self))
+            ($0.id, TradeValuation.strategy(for: $0.id, in: self, strengths: strengths))
         })
-        var playerFactors: [Int: [Int: Double]] = [:]
-        var pickFactors: [Int: [String: Double]] = [:]
         var corePremia: [Int: [Int: Double]] = [:]
         for currentTeam in teams {
-            let strategy = strategies[currentTeam.id] ?? .neutral
-            playerFactors[currentTeam.id] = Dictionary(uniqueKeysWithValues: players.map {
-                ($0.id, TradeValuation.strategyFactor(for: $0, strategy: strategy))
-            })
-            pickFactors[currentTeam.id] = Dictionary(uniqueKeysWithValues: picks.map {
-                ($0.key, TradeValuation.strategyFactor(for: $0, strategy: strategy))
-            })
             let coreIDs = Set(roster(currentTeam.id).sorted {
                 if $0.rating != $1.rating { return $0.rating > $1.rating }
                 return $0.id < $1.id
@@ -986,8 +971,7 @@ private extension Season {
         return TradeValuationContext(
             neutralPlayerValues: neutralPlayers,
             neutralPickValues: neutralPicks,
-            playerFactorsByTeam: playerFactors,
-            pickFactorsByTeam: pickFactors,
+            strategies: strategies,
             corePremiaByTeam: corePremia
         )
     }
@@ -1459,41 +1443,27 @@ private extension Season {
                 valuation: valuation
             )
             let picks = candidatePicks(from: partnerID, valuedFor: userTeamID, valuation: valuation)
-            let packages = tradePackages(
-                candidatePlayers: players,
-                candidatePicks: picks
-            )
-            for partnerPackage in packages {
-                let rules = tradeRuleResult(
-                    teamA: userTeamID,
-                    teamB: partnerID,
-                    packageA: userPackage,
-                    packageB: partnerPackage,
-                    context: validation
-                )
-                guard rules.failure == nil else { continue }
-                let q = partnerQ(
-                    teamID: partnerID,
-                    receives: userPackage,
-                    gives: partnerPackage,
-                    validation: validation,
-                    valuation: valuation
-                )
-                guard q >= 1 else { continue }
-                let card = proposal(
-                    partnerID: partnerID,
-                    userGives: userPackage,
-                    partnerGives: partnerPackage,
-                    partnerQ: q,
-                    validation: validation,
-                    valuation: valuation
-                )
-                if let previous = bestByPartner[partnerID] {
-                    if card.userGain > previous.userGain
-                        || (card.userGain == previous.userGain && card.assetCount < previous.assetCount) {
-                        bestByPartner[partnerID] = card
+            let receive = valuedPackage(userPackage, teamID: partnerID, isGiving: false,
+                                        validation: validation, valuation: valuation)
+            let threshold = (1 + 0.03 * Double(5 - tradePatience(for: partnerID))) * difficulty.tradeThresholdMultiplier
+            let pickSets = tradeSubsets(picks, maximumCount: 2).map { Set($0) }
+            // All candidate picks are tradable; only the players change salary and roster eligibility.
+            for group in tradeSubsets(players, maximumCount: 3) {
+                let ids = Set(group.map(\.id))
+                let sample = TradePackage(playerIDs: ids, picks: ids.isEmpty ? Set(picks.prefix(1)) : [])
+                guard tradeRuleResult(teamA: userTeamID, teamB: partnerID, packageA: userPackage,
+                                      packageB: sample, context: validation).failure == nil else { continue }
+                for selected in pickSets where !ids.isEmpty || !selected.isEmpty {
+                    let give = valuation.bundleValue(teamID: partnerID, players: group, picks: Array(selected), isGiving: true)
+                    let required = give * threshold
+                    guard required > 0, receive >= required else { continue }
+                    let card = proposal(partnerID: partnerID, userGives: userPackage,
+                                        partnerGives: TradePackage(playerIDs: ids, picks: selected),
+                                        partnerQ: receive / required, validation: validation, valuation: valuation)
+                    if let best = bestByPartner[partnerID],
+                       best.userGain > card.userGain || (best.userGain == card.userGain && best.assetCount <= card.assetCount) {
+                        continue
                     }
-                } else {
                     bestByPartner[partnerID] = card
                 }
             }

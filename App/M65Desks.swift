@@ -89,7 +89,7 @@ struct GrowthHistoryDesk: View {
         return Array(sorted.prefix(3))
     }
 
-    private var filteredRows: [GrowthRow] {
+    private func filterRows(_ baseRows: [GrowthRow]) -> [GrowthRow] {
         switch filter {
         case .all:
             let changed = baseRows.filter { $0.delta != 0 || !$0.skillDeltas.isEmpty }
@@ -103,9 +103,11 @@ struct GrowthHistoryDesk: View {
 
     var body: some View {
         let _ = themeStore.revision
-        let upCount = baseRows.filter { $0.delta > 0 }.count
-        let maxUp = baseRows.map(\.delta).max() ?? 0
-        let downCount = baseRows.filter { $0.delta < 0 }.count
+        let rows = baseRows
+        let filteredRows = filterRows(rows)
+        let upCount = rows.filter { $0.delta > 0 }.count
+        let maxUp = rows.map(\.delta).max() ?? 0
+        let downCount = rows.filter { $0.delta < 0 }.count
 
         ZStack {
             Theme.background.ignoresSafeArea()

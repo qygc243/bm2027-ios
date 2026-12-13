@@ -41,6 +41,10 @@ public enum LeagueDifficulty: String, Codable, CaseIterable, Equatable, Sendable
         }
     }
 
+    func contractAsk(_ base: Int) -> Int {
+        Int((Double(base) * contractAskMultiplier).rounded())
+    }
+
     public var injuryChanceMultiplier: Double {
         switch self {
         case .casual: 0.75
@@ -139,7 +143,7 @@ public struct LeaguePayrollRow: Identifiable, Sendable {
     public let isUserTeam: Bool
 
     public var id: Int { team.id }
-    public var isOverCap: Bool { payroll > payroll + capRoom }
+    public var isOverCap: Bool { capRoom < 0 }
     public var isNearHardCap: Bool { hardCapRoom <= 15_000_000 }
 }
 
@@ -173,7 +177,7 @@ public extension Season {
     }
 
     mutating func setSalaryCap(_ cap: Int) {
-        let clamped = min(max(cap, NewLeagueOptions.minSalaryCap), NewLeagueOptions.maxSalaryCap)
+        let clamped = min(max(cap, NewLeagueOptions.minSalaryCap), max(salaryCap, NewLeagueOptions.maxSalaryCap))
         salaryIndex = Double(clamped) / Double(SalaryRules.baseCap)
     }
 

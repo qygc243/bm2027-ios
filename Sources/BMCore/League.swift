@@ -120,10 +120,16 @@ public struct SeasonArchive: Codable, Sendable {
     }
 
     init(season: Season) {
-        let playedLines = season.results.flatMap { result in
-            (result.home.players + result.away.players).filter { $0.minutes > 0 }
+        var linesByPlayer: [Int: [PlayerLine]] = [:]
+        var lastTeam: [Int: Int] = [:]
+        for result in season.results {
+            for side in [result.home, result.away] {
+                for line in side.players where line.minutes > 0 {
+                    linesByPlayer[line.playerID, default: []].append(line)
+                    lastTeam[line.playerID] = side.teamID
+                }
+            }
         }
-        let linesByPlayer = Dictionary(grouping: playedLines, by: \.playerID)
         startYear = season.leagueCalendar.startYear
         userTeamID = season.userTeamID
         records = season.records.values.sorted { $0.teamID < $1.teamID }
@@ -140,7 +146,7 @@ public struct SeasonArchive: Codable, Sendable {
             let pLines = linesByPlayer[player.id, default: []]
             return SeasonPlayerLine(
                 playerID: player.id,
-                teamID: player.teamID,
+                teamID: lastTeam[player.id] ?? player.teamID,
                 totals: PlayerSeasonTotals(lines: pLines),
                 highs: pLines.isEmpty ? nil : PlayerSingleGameHighs(lines: pLines)
             )

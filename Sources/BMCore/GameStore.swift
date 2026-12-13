@@ -4,6 +4,12 @@ public actor GameStore {
     private struct Save: Codable {
         let version: Int
         let league: League
+        var revision: UUID? = nil
+    }
+
+    private struct AdvanceJournal: Codable {
+        let revision: UUID
+        let steps: Int
     }
 
     private struct LegacySave: Decodable {
@@ -17,6 +23,9 @@ public actor GameStore {
 
     private let url: URL
     private var current: League?
+    private var revision = UUID()
+    private var unsavedSteps = 0
+    private var journalURL: URL { url.appendingPathExtension("advance") }
 
     public init(url: URL) { self.url = url }
 
@@ -26,27 +35,30 @@ public actor GameStore {
 
     public func loadLeague() throws -> League {
         if let current { return current }
+        let data: Data
         do {
-            let data = try Data(contentsOf: url)
-            let header = try JSONDecoder().decode(SaveHeader.self, from: data)
-            let league: League
-            switch header.version {
-            case 5:
-                league = try JSONDecoder().decode(Save.self, from: data).league
-            case 4:
-                let legacy = try JSONDecoder().decode(LegacySave.self, from: data)
-                league = League(season: legacy.season)
-                try persist(league)
-            default:
-                throw GameError.unsupportedSave
-            }
-            current = league
-            return league
+            data = try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             let league = League(season: try Season(roster: .bundled()))
             try persist(league)
             return league
         }
+        let save = try Self.decodeSave(from: Self.unpack(data))
+        var league = save.league
+        guard let savedRevision = save.revision else {
+            try persist(league)
+            return league
+        }
+        revision = savedRevision
+        // Between full saves only the deterministic daily advance can change state.
+        if FileManager.default.fileExists(atPath: journalURL.path),
+           let journal = try? JSONDecoder().decode(AdvanceJournal.self, from: Data(contentsOf: journalURL)),
+           journal.revision == savedRevision, (1...league.season.yearLastDay + 2).contains(journal.steps) {
+            for _ in 0..<journal.steps { _ = try league.season.simulateNextDay() }
+            try persist(league)
+        }
+        current = league
+        return league
     }
 
     public func simulateNextDay() throws -> DayReport {
@@ -54,6 +66,9 @@ public actor GameStore {
         var season = league.season
         let report = try season.simulateNextDay()
         league.season = season
+        let journal = AdvanceJournal(revision: revision, steps: unsavedSteps + 1)
+        try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
+        unsavedSteps = journal.steps
         current = league
         return report
     }
@@ -406,11 +421,11 @@ public actor GameStore {
         return league
     }
 
-    public func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int) throws -> Season {
+    public func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int? = nil) throws -> Season {
         var league = try loadLeague()
         var season = league.season
         season.setDifficulty(difficulty)
-        season.setSalaryCap(salaryCap)
+        if let salaryCap, salaryCap != season.salaryCap { season.setSalaryCap(salaryCap) }
         league.season = season
         try persist(league)
         return season
@@ -477,12 +492,12 @@ public actor GameStore {
     }
 
     public func inspectSaveData(_ data: Data) throws -> SavePreview {
-        let (version, league) = try Self.decodeSave(from: data)
-        return SavePreview(version: version, league: league, byteCount: data.count)
+        let save = try Self.decodeSave(from: data)
+        return SavePreview(version: save.version, league: save.league, byteCount: data.count)
     }
 
     public func importSaveData(_ data: Data, backupTitle: String? = nil) throws -> League {
-        let (_, imported) = try Self.decodeSave(from: data)
+        let imported = try Self.decodeSave(from: data).league
         if let backupTitle, !backupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             _ = try createSnapshot(title: backupTitle)
         }
@@ -501,7 +516,7 @@ public actor GameStore {
     @discardableResult
     public func createSnapshot(title: String) throws -> SaveSnapshot {
         let league = try loadLeague()
-        let data = try JSONEncoder().encode(Save(version: 5, league: league))
+        let data = try Self.localData(Save(version: 5, league: league))
         let preview = SavePreview(version: 5, league: league, byteCount: data.count)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalTitle = trimmed.isEmpty ? "\(preview.teamName) · \(preview.wins)胜\(preview.losses)负" : trimmed
@@ -541,7 +556,7 @@ public actor GameStore {
         }
         let fileURL = snapshotsDirectory.appendingPathComponent(snap.fileName)
         let data = try Data(contentsOf: fileURL)
-        let (_, league) = try Self.decodeSave(from: data)
+        let league = try Self.decodeSave(from: Self.unpack(data)).league
         try persist(league)
         return league
     }
@@ -565,11 +580,7 @@ public actor GameStore {
 
     // MARK: - Permanent Cross-Save Custom Player Library
 
-    public func loadCustomLibrary() -> [LibraryPlayer] {
-        (try? readCustomLibrary()) ?? []
-    }
-
-    private func readCustomLibrary() throws -> [LibraryPlayer] {
+    public func loadCustomLibrary() throws -> [LibraryPlayer] {
         do {
             return try JSONDecoder().decode([LibraryPlayer].self, from: Data(contentsOf: playerLibraryURL))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -579,7 +590,7 @@ public actor GameStore {
 
     @discardableResult
     public func saveCustomLibraryPlayer(_ player: LibraryPlayer) throws -> [LibraryPlayer] {
-        var list = try readCustomLibrary()
+        var list = try loadCustomLibrary()
         var normalized = player
         normalized.pack = .custom
         if let idx = list.firstIndex(where: { $0.id == normalized.id }) {
@@ -595,7 +606,7 @@ public actor GameStore {
 
     @discardableResult
     public func deleteCustomLibraryPlayer(_ id: UUID) throws -> [LibraryPlayer] {
-        var list = try readCustomLibrary()
+        var list = try loadCustomLibrary()
         list.removeAll { $0.id == id }
         try FileManager.default.createDirectory(at: playerLibraryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(list)
@@ -617,6 +628,7 @@ public actor GameStore {
     public func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) throws -> (Season, Int) {
         var league = try loadLeague()
         var season = league.season
+        guard season.canEditDraftClass else { throw GameError.draftLocked }
         var added = 0
         for item in items {
             if (try? season.addLibraryPlayer(item, to: .draftClass)) != nil {
@@ -640,7 +652,8 @@ public actor GameStore {
     public func removeDraftProspect(_ playerID: Int) throws -> Season {
         var league = try loadLeague()
         var season = league.season
-        _ = season.removeDraftProspect(playerID)
+        guard season.canEditDraftClass else { throw GameError.draftLocked }
+        guard season.removeDraftProspect(playerID) else { throw GameError.playerNotFound }
         league.season = season
         try persist(league)
         return season
@@ -649,6 +662,7 @@ public actor GameStore {
     public func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) throws -> (Season, Int) {
         var league = try loadLeague()
         var season = league.season
+        guard season.canEditDraftClass else { throw GameError.draftLocked }
         let added = season.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
         league.season = season
         try persist(league)
@@ -658,6 +672,7 @@ public actor GameStore {
     public func regenerateDraftClassKeepingCustom() throws -> (Season, Int) {
         var league = try loadLeague()
         var season = league.season
+        guard season.canEditDraftClass else { throw GameError.draftLocked }
         let added = season.regenerateDraftClassKeepingCustom()
         league.season = season
         try persist(league)
@@ -671,24 +686,48 @@ public actor GameStore {
         try data.write(to: dir.appendingPathComponent("index.json"), options: .atomic)
     }
 
-    private static func decodeSave(from data: Data) throws -> (version: Int, league: League) {
+    private static func decodeSave(from data: Data) throws -> Save {
         let header = try JSONDecoder().decode(SaveHeader.self, from: data)
         switch header.version {
         case 5:
-            let save = try JSONDecoder().decode(Save.self, from: data)
-            return (5, save.league)
+            return try JSONDecoder().decode(Save.self, from: data)
         case 4:
             let legacy = try JSONDecoder().decode(LegacySave.self, from: data)
-            return (4, League(season: legacy.season))
+            return Save(version: 4, league: League(season: legacy.season))
         default:
             throw GameError.unsupportedSave
         }
     }
 
+    private static let compressedHeader = Data("BM-LZFSE\n".utf8)
+
+    private static func localData(_ save: Save) throws -> Data {
+        let data = try JSONEncoder().encode(save)
+        #if canImport(Compression)
+        if data.count >= 4 * 1024 * 1024 {
+            return compressedHeader + (try (data as NSData).compressed(using: .lzfse) as Data)
+        }
+        #endif
+        return data
+    }
+
+    private static func unpack(_ data: Data) throws -> Data {
+        #if canImport(Compression)
+        if data.starts(with: compressedHeader) {
+            return try (data.dropFirst(compressedHeader.count) as NSData).decompressed(using: .lzfse) as Data
+        }
+        #endif
+        return data
+    }
+
     private func persist(_ league: League) throws {
-        let data = try JSONEncoder().encode(Save(version: 5, league: league))
+        let nextRevision = UUID()
+        let data = try Self.localData(Save(version: 5, league: league, revision: nextRevision))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
+        revision = nextRevision
+        unsavedSteps = 0
+        try? FileManager.default.removeItem(at: journalURL)
         current = league
     }
 }

@@ -99,7 +99,7 @@ public struct LibraryPlayer: Codable, Identifiable, Equatable, Sendable {
             loyalty: player.loyalty,
             heightCm: player.height,
             weightKg: player.weight,
-            imageID: player.imageID ?? (player.id > 0 && player.id < 6000 ? player.id : nil),
+            imageID: player.imageID,
             skills: player.skills
         )
     }
@@ -338,10 +338,41 @@ public enum HistoricalDraftCatalog {
     }
 }
 
+enum PlayerIdentity {
+    static func keys(_ name: String, _ englishName: String) -> Set<String> {
+        Set([name, englishName].map {
+            $0.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+                .lowercased().filter { $0.isLetter || $0.isNumber }
+        }.filter { !$0.isEmpty })
+    }
+}
+
+extension Player {
+    var identityKeys: Set<String> { PlayerIdentity.keys(name, englishName) }
+}
+
+public extension LibraryPlayer {
+    var identityKeys: Set<String> { PlayerIdentity.keys(name, englishName) }
+}
+
+public struct DraftImportPreview: Equatable, Sendable {
+    public let added: Int
+    public let skipped: Int
+    public let filler: Int
+}
+
 public extension Season {
     /// All non-retired player names currently present in this save (rostered, free agents, and draft prospects).
     var activePlayerNames: Set<String> {
         Set(players.filter { !$0.retired }.map(\.name))
+    }
+
+    var activePlayerKeys: Set<String> {
+        Set(players.lazy.filter { !$0.retired }.flatMap(\.identityKeys))
+    }
+
+    var canEditDraftClass: Bool {
+        day <= leagueCalendar.draftRound1Day && draftState?.finished != true && draftState?.order.isEmpty != false
     }
 
     private func makePlayer(
@@ -393,19 +424,19 @@ public extension Season {
             rebounding: skills.rebounding,
             perimeter: skills.perimeter,
             interior: skills.interior,
-            outsideTendency: skills.perimeter,
+            outsideTendency: skills.outsideTendency,
             potential: item.potential,
             midRange: skills.midRange,
             physique: skills.physique,
             block: skills.block,
             steal: skills.steal,
-            insideTendency: skills.interior,
-            midRangeTendency: skills.midRange,
+            insideTendency: skills.insideTendency,
+            midRangeTendency: skills.midRangeTendency,
             offense: offense,
             defense: defense,
             yearsLeague: isDraft ? 0 : max(0, assignedAge - 19),
             loyalty: item.loyalty,
-            draft: isDraft ? leagueCalendar.startYear * 100 : 0,
+            draft: isDraft ? previewDraftYear * 100 : 0,
             height: item.heightCm,
             weight: item.weightKg,
             nationality: "国际",
@@ -431,13 +462,14 @@ public extension Season {
     mutating func addLibraryPlayer(_ item: LibraryPlayer, to destination: LibraryDestination) throws -> Player {
         let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw GameError.playerNotFound }
-        if activePlayerNames.contains(trimmed) {
+        guard destination != .draftClass || canEditDraftClass else { throw GameError.draftLocked }
+        if !activePlayerKeys.isDisjoint(with: item.identityKeys) {
             throw GameError.duplicatePlayerName(trimmed)
         }
         if case .team(let tid) = destination, team(tid) == nil {
             throw GameError.playerNotFound
         }
-        let nextID = (players.map(\.id).max() ?? 10_000) + 1
+        let nextID = nextPlayerID
         var normalized = item
         normalized.name = trimmed
         let player = makePlayer(from: normalized, id: nextID, destination: destination)
@@ -474,11 +506,12 @@ public extension Season {
         }
 
         let oldTeamID = players[index].teamID
-        // Remove from draft pool if they were a prospect
-        if var state = draftState, state.prospectIDs.contains(playerID) {
+        if var state = draftState, pendingProspectIDs.contains(playerID) {
+            guard canEditDraftClass else { throw GameError.draftLocked }
             state.prospectIDs.removeAll { $0 == playerID }
             draftState = state
             customProspectIDs.remove(playerID)
+            historicalProspectIDs.remove(playerID)
         }
 
         // Remove from old team's rotation
@@ -505,65 +538,123 @@ public extension Season {
         }
     }
 
-    @discardableResult
-    mutating func removeDraftProspect(_ playerID: Int) -> Bool {
-        guard var state = draftState, state.prospectIDs.contains(playerID) else { return false }
-        state.prospectIDs.removeAll { $0 == playerID }
-        draftState = state
-        customProspectIDs.remove(playerID)
-        // Remove unrostered prospect so name is freed up and no orphaned entry remains
-        players.removeAll { $0.id == playerID && $0.teamID == 0 }
-        return true
+    internal var nextPlayerID: Int {
+        max(lastRemovedProspectID, players.map(\.id).max() ?? 0) + 1
+    }
+
+    private mutating func discardProspects(_ ids: Set<Int>) {
+        guard !ids.isEmpty else { return }
+        lastRemovedProspectID = max(lastRemovedProspectID, ids.max() ?? 0)
+        draftState?.prospectIDs.removeAll { ids.contains($0) }
+        players.removeAll { ids.contains($0.id) && $0.teamID == 0 }
+        watchlist.removeAll { ids.contains($0) }
+        customProspectIDs.subtract(ids)
+        historicalProspectIDs.subtract(ids)
+        for id in ids {
+            openingRatings[id] = nil
+            openingSkills[id] = nil
+        }
     }
 
     @discardableResult
-    mutating func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) -> Int {
-        guard let hist = HistoricalDraftCatalog.draftClass(for: year) else { return 0 }
-        if replaceExistingRandom, var state = draftState {
-            let toDrop = state.prospectIDs.filter { !customProspectIDs.contains($0) }
-            let dropSet = Set(toDrop)
-            state.prospectIDs.removeAll { dropSet.contains($0) }
-            draftState = state
-            players.removeAll { dropSet.contains($0.id) && $0.teamID == 0 }
+    mutating func removeDraftProspect(_ playerID: Int) -> Bool {
+        guard canEditDraftClass, draftState?.prospectIDs.contains(playerID) == true else { return false }
+        discardProspects([playerID])
+        return true
+    }
+
+    private var randomProspectIDs: Set<Int> {
+        Set(draftState?.prospectIDs ?? []).subtracting(customProspectIDs).subtracting(historicalProspectIDs)
+    }
+
+    private mutating func appendProspects(_ prospects: [Player]) {
+        if draftState == nil { draftState = DraftState(prospectIDs: [], order: []) }
+        players.append(contentsOf: prospects)
+        draftState?.prospectIDs.append(contentsOf: prospects.map(\.id))
+        for player in prospects {
+            openingRatings[player.id] = player.rating
+            openingSkills[player.id] = player.skills
         }
-        var added = 0
-        for item in hist.players {
-            if let _ = try? addLibraryPlayer(item, to: .draftClass) {
-                added += 1
-            }
+    }
+
+    @discardableResult
+    private mutating func fillDraftClass(to target: Int, seed: UInt64) -> Int {
+        let needed = target - (draftState?.prospectIDs.count ?? 0)
+        guard needed > 0 else { return 0 }
+        var filler = DraftRules.randomProspects(startingID: nextPlayerID, startYear: previewDraftYear,
+                                               seed: seed, excluding: activePlayerKeys)
+        var rng = GameRandom(state: seed)
+        filler.shuffle(using: &rng)
+        appendProspects(Array(filler.prefix(needed)))
+        return min(needed, filler.count)
+    }
+
+    private func importPlan(_ draft: HistoricalDraftClass, replace: Bool) -> (items: [LibraryPlayer], preview: DraftImportPreview) {
+        let drop = replace ? randomProspectIDs : []
+        var keys = Set(players.lazy.filter { !$0.retired && !drop.contains($0.id) }.flatMap(\.identityKeys))
+        let items = draft.players.filter { item in
+            let incoming = item.identityKeys
+            guard !incoming.isEmpty, keys.isDisjoint(with: incoming) else { return false }
+            keys.formUnion(incoming)
+            return true
         }
-        return added
+        let remaining = (draftState?.prospectIDs.count ?? 0) - drop.count
+        let preview = DraftImportPreview(added: items.count, skipped: draft.players.count - items.count,
+                                         filler: max(0, 75 - remaining - items.count))
+        return (items, preview)
+    }
+
+    func historicalDraftPreview(year: Int, replaceExistingRandom: Bool) -> DraftImportPreview? {
+        guard canEditDraftClass, let draft = HistoricalDraftCatalog.draftClass(for: year) else { return nil }
+        return importPlan(draft, replace: replaceExistingRandom).preview
+    }
+
+    @discardableResult
+    mutating func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool, autoSeed: UInt64? = nil) -> Int {
+        guard canEditDraftClass, let draft = HistoricalDraftCatalog.draftClass(for: year) else { return 0 }
+        let plan = importPlan(draft, replace: replaceExistingRandom)
+        if replaceExistingRandom { discardProspects(randomProspectIDs) }
+        let firstID = nextPlayerID
+        let incoming = plan.items.enumerated().map {
+            makePlayer(from: $0.element, id: firstID + $0.offset, destination: .draftClass)
+        }
+        appendProspects(incoming)
+        historicalProspectIDs.formUnion(incoming.map(\.id))
+        if autoSeed == nil { customProspectIDs.formUnion(incoming.map(\.id)) }
+        if plan.preview.filler > 0 {
+            fillDraftClass(to: 75, seed: autoSeed ?? random.next())
+        }
+        return incoming.count
     }
 
     @discardableResult
     mutating func regenerateDraftClassKeepingCustom() -> Int {
-        if var state = draftState {
-            let toDrop = state.prospectIDs.filter { !customProspectIDs.contains($0) }
-            let dropSet = Set(toDrop)
-            state.prospectIDs.removeAll { dropSet.contains($0) }
-            draftState = state
-            players.removeAll { dropSet.contains($0.id) && $0.teamID == 0 }
-        }
-        let existingNames = activePlayerNames
+        guard canEditDraftClass else { return 0 }
+        discardProspects(randomProspectIDs)
         let seed = random.next()
-        let generated = DraftRules.generateProspects(
-            after: players,
-            startYear: leagueCalendar.startYear,
-            seed: seed
-        ).filter { !existingNames.contains($0.name) }
+        return fillDraftClass(to: 75 + customProspectIDs.subtracting(historicalProspectIDs).count, seed: seed)
+    }
 
-        players.append(contentsOf: generated)
-        for p in generated {
-            openingRatings[p.id] = p.rating
-            openingSkills[p.id] = p.skills
+    internal mutating func migrateDraftClass() {
+        guard let draftState else { return }
+        let ids = Set(draftState.prospectIDs)
+        var keys = Set(players.lazy.filter { !$0.retired && !ids.contains($0.id) }.flatMap(\.identityKeys))
+        var duplicates = Set<Int>()
+        for i in players.indices where ids.contains(players[i].id) {
+            let player = players[i]
+            players[i].draft = previewDraftYear * 100 + player.draft % 100
+            if !customProspectIDs.contains(player.id), player.englishName != player.name || player.imageID != nil {
+                historicalProspectIDs.insert(player.id)
+                if canEditDraftClass && player.teamID == 0 && !keys.isDisjoint(with: player.identityKeys) {
+                    duplicates.insert(player.id)
+                }
+            }
+            keys.formUnion(player.identityKeys)
         }
-        if var state = draftState {
-            state.prospectIDs.append(contentsOf: generated.map(\.id))
-            draftState = state
-        } else {
-            draftState = DraftState(prospectIDs: generated.map(\.id), order: [])
+        discardProspects(duplicates)
+        if canEditDraftClass, !duplicates.isEmpty || ids.count < 60 {
+            fillDraftClass(to: 75, seed: random.state)
         }
-        return generated.count
     }
 
     private mutating func rebuildRotation(for teamID: Int) {
