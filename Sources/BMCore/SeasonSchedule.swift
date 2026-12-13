@@ -38,15 +38,31 @@ enum SeasonSchedule {
         seed: UInt64
     ) throws -> [[Fixture]] {
         let orderedTeams = teams.sorted { $0.id < $1.id }
-        let teamIndex = Dictionary(uniqueKeysWithValues: orderedTeams.enumerated().map { ($1.id, $0) })
-        let pairings = makePairings(teams: orderedTeams, teamIndex: teamIndex)
+        guard orderedTeams.map(\.id) == Array(1...30) else { throw GameError.rosterUnavailable }
+        let east = orderedTeams.indices.filter { orderedTeams[$0].conference == .east }
+        let west = orderedTeams.indices.filter { orderedTeams[$0].conference == .west }
+        // Twelve extra home-and-away opponents require at least 13 scheduling slots.
+        // For more extreme splits, borrow slots only for scheduling, never for standings.
+        let split = min(17, max(13, east.count))
+        let slots = east + west
+        let groups = [Array(slots.prefix(split)), Array(slots.dropFirst(split))]
+        let pairings: [Pairing]
+        let standardAlignment = orderedTeams.allSatisfy { team in
+            team.division == (team.id - 1) / 5 + 1 && team.conference == (team.id <= 15 ? .east : .west)
+        }
+        if standardAlignment {
+            let teamIndex = Dictionary(uniqueKeysWithValues: orderedTeams.enumerated().map { ($1.id, $0) })
+            pairings = makePairings(teams: orderedTeams, teamIndex: teamIndex)
+        } else {
+            pairings = realignedPairings(groups: groups)
+        }
 
         var failures: [String] = []
         for attempt in 0..<scheduleBuildAttemptLimit {
             var random = GameRandom(state: scheduleSeed(seed, attempt: attempt))
             var failureReason: String?
             if let result = buildRoundSchedule(
-                orderedTeams: orderedTeams,
+                groups: groups,
                 pairings: pairings,
                 leagueCalendar: leagueCalendar,
                 random: &random,
@@ -62,6 +78,30 @@ enum SeasonSchedule {
             attempts: scheduleBuildAttemptLimit,
             failures: Array(failures.suffix(4))
         )
+    }
+
+    private static func realignedPairings(groups: [[Int]]) -> [Pairing] {
+        var pairings: [Pairing] = []
+        for east in groups[0] {
+            for west in groups[1] {
+                pairings.append(Pairing(first: east, second: west, games: 2, firstHome: 1))
+            }
+        }
+        for group in groups {
+            // Start with four per opponent. Each ring offset removes one home
+            // and one away game per team, avoiding the four nearest division peers.
+            let offsets = 5..<(5 + (group.count - 13))
+            for i in group.indices {
+                for j in group.indices where j > i {
+                    let home = offsets.contains(j - i) ? 1 : 2
+                    let away = offsets.contains(group.count - (j - i)) ? 1 : 2
+                    pairings.append(Pairing(
+                        first: group[i], second: group[j], games: home + away, firstHome: home
+                    ))
+                }
+            }
+        }
+        return pairings
     }
 
     private static func scheduleSeed(_ seed: UInt64, attempt: Int) -> UInt64 {
@@ -147,13 +187,13 @@ enum SeasonSchedule {
     }
 
     private static func buildRoundSchedule(
-        orderedTeams: [Team],
+        groups: [[Int]],
         pairings: [Pairing],
         leagueCalendar: LeagueCalendar,
         random: inout GameRandom,
         failureReason: inout String?
     ) -> [[Fixture]]? {
-        let teamCount = orderedTeams.count
+        let teamCount = groups[0].count + groups[1].count
         let pairingMatrix = matrix(for: pairings, teamCount: teamCount)
         guard pairingMatrix.games.allSatisfy({ row in row.filter { $0 > 0 }.allSatisfy { $0 >= 2 } }) else {
             failureReason = "opponent pairing counts"
@@ -234,10 +274,15 @@ enum SeasonSchedule {
             reducedExtraRounds.append(first + 1 < 26 ? first + 1 : first - 1)
         }
         reducedExtraRounds.sort()
-        let eastReducedRounds = Set(reducedExtraRounds)
-        let westReducedRounds = eastReducedRounds
-        let postGameCounts = Array(repeating: 15, count: 2)
-            + (0..<26).map { reducedExtraRounds.contains($0) ? 12 : 14 }
+        let gamesByGroup = groups.map { group in
+            (0..<26).map { round -> Int in
+                if group.count == 15 { return reducedExtraRounds.contains(round) ? 6 : 7 }
+                // Distribute 24 games per team over 26 rounds without rounding loss.
+                let games = group.count * 12
+                return (round + 1) * games / 26 - round * games / 26
+            }
+        }
+        let postGameCounts = [15, 15] + (0..<26).map { gamesByGroup[0][$0] + gamesByGroup[1][$0] }
         guard let prePlans = makeRoundPlans(
             on: preBreakDates,
             gamesPerRound: Array(repeating: 15, count: 56),
@@ -301,14 +346,12 @@ enum SeasonSchedule {
                 var playedTeams = Set<Int>()
                 var failed = false
                 var attemptFailure = "conference matching failed"
-                for conferenceRange in [0..<(teamCount / 2), (teamCount / 2)..<teamCount] {
-                    let conferenceName = conferenceRange.lowerBound == 0 ? "East" : "West"
-                    let gamesPerConference = conferenceRange.lowerBound == 0
-                        ? (eastReducedRounds.contains(roundIndex) ? 6 : 7)
-                        : (westReducedRounds.contains(roundIndex) ? 6 : 7)
+                for (index, group) in groups.enumerated() {
+                    let conferenceName = index == 0 ? "East" : "West"
+                    let gamesPerConference = gamesByGroup[index][roundIndex]
                     var candidates: [(team: Int, score: Double)] = []
                     var mustPlay = Set<Int>()
-                    for team in conferenceRange {
+                    for team in group {
                         let degree = extraGames[team].reduce(0, +)
                         guard degree > 0 else { continue }
                         guard degree <= roundsLeft else {
@@ -371,8 +414,8 @@ enum SeasonSchedule {
                         break
                     }
                     let mandatory = mustPlay
-                    for first in conferenceRange {
-                        for second in conferenceRange where second > first {
+                    for first in group {
+                        for second in group where second > first {
                             let sharedDates = plan.dates.filter { date in
                                 canPlay(team: first, day: date, gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: 16)
                                     && canPlay(team: second, day: date, gameDays: gameDays, backToBacks: backToBacks, allStarBreak: leagueCalendar.allStarBreak, backToBackLimit: 16)

@@ -188,10 +188,19 @@ public extension Season {
         guard !trimmedCity.isEmpty, !trimmedName.isEmpty, !cleanedCode.isEmpty else {
             throw GameError.invalidTrade
         }
+        try setConference(draft.conference, at: idx)
         teams[idx].city = trimmedCity
         teams[idx].name = trimmedName
         teams[idx].code = cleanedCode
-        teams[idx].conference = draft.conference
+    }
+
+    private mutating func setConference(_ conference: Conference, at index: Int) throws {
+        let source = teams[index].conference
+        guard source != conference else { return }
+        guard teams.filter({ $0.conference == source }).count > 10 else {
+            throw GameError.conferenceMinimum
+        }
+        teams[index].conference = conference
     }
 
     mutating func resetTeamToDefault(_ teamID: Int) throws {
@@ -200,10 +209,10 @@ public extension Season {
               let idx = teams.firstIndex(where: { $0.id == teamID }) else {
             throw GameError.rosterUnavailable
         }
+        try setConference(original.conference, at: idx)
         teams[idx].city = original.city
         teams[idx].name = original.name
         teams[idx].code = original.code
-        teams[idx].conference = original.conference
     }
 
     mutating func switchUserTeam(to teamID: Int) throws {

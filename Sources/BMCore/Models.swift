@@ -400,6 +400,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
     case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable, invalidTrainingPlan
     case tradeWindowClosed, tradePartnerUnavailable, tradeAssetLimit
     case shortRoster(String)
+    case conferenceMinimum
     case duplicatePlayerName(String)
 
     public var errorDescription: String? {
@@ -407,6 +408,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .rosterUnavailable: return "无法读取内置名单。"
         case .invalidRotation: return "每个位置需要分配 48 分钟，且不能重复安排球员或位置。"
         case .shortRoster(let name): return "「\(name)」可出场球员不足 5 人，请先通过联盟编辑补齐阵容。"
+        case .conferenceMinimum: return "为保证附加赛正常进行，东、西部各需至少 10 支球队。请先从另一分区调入一支球队。"
         case .incompleteLineup: return "首发阵容未满 5 人，请先完成排阵。"
         case .seasonFinished: return "赛季已结束。"
         case .seasonNotFinished: return "本赛季还没结束。"
