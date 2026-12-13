@@ -217,11 +217,42 @@ public enum DraftRules {
         return ("\(givenName)·\(surname)", nationality)
     }
 
-    static func generateProspects(startingID: Int, startYear: Int, seed: UInt64) -> [Player] {
+    static func generateProspects(after roster: [Player], startYear: Int, seed: UInt64) -> [Player] {
+        let nextID = (roster.map(\.id).max() ?? 0) + 1
+        return generateProspects(startingID: nextID, startYear: startYear, seed: seed, roster: roster)
+    }
+
+    static func generateProspects(
+        startingID: Int, startYear: Int, seed: UInt64, roster: [Player]? = nil
+    ) -> [Player] {
+        guard startYear == 2026 else {
+            return randomProspects(startingID: startingID, startYear: startYear, seed: seed)
+        }
+        let occupied = roster.map { Set($0.map(\.id)) }
+        let active = (roster ?? []).filter { !$0.retired }
+        let names = Set(active.map(\.name))
+        let englishNames = Set(active.map(\.englishName))
+        var nextID = max(startingID, (realProspects2026.map(\.id).max() ?? 0) + 1)
+        var rookies: [Player] = []
+        for rookie in realProspects2026 {
+            guard !names.contains(rookie.name), !englishNames.contains(rookie.englishName) else { continue }
+            // A high custom ID does not mean every lower ID is taken.
+            if occupied?.contains(rookie.id) ?? (rookie.id < startingID) {
+                rookies.append(rookie.assigningDraftID(nextID))
+                nextID += 1
+            } else {
+                rookies.append(rookie)
+            }
+        }
+        return randomProspects(startingID: nextID, startYear: startYear, seed: seed, including: rookies)
+    }
+
+    static func randomProspects(
+        startingID: Int, startYear: Int, seed: UInt64, including rookies: [Player] = []
+    ) -> [Player] {
         var random = GameRandom(state: seed ^ UInt64(startYear))
-        // Historical careers and edited rosters may already occupy the fixed rookie IDs.
-        var players = startYear == 2026 ? realProspects2026.filter { $0.id >= startingID } : []
-        var nextGeneratedID = max(startingID, (players.map(\.id).max() ?? 0) + 1)
+        var players = rookies
+        var nextGeneratedID = startingID
         let rookieWeights = [
             [11, 7, 14, 10, 17, 9, 14, 11],
             [11, 5, 13, 10, 15, 10, 15, 12],

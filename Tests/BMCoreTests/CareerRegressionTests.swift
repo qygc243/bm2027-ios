@@ -54,6 +54,38 @@ final class CareerRegressionTests: XCTestCase {
         XCTAssertEqual(Set(prospects.map(\.id)).count, 75)
     }
 
+    func testRegenerationPreservesRealAndCustomRookies() throws {
+        var season = try Season(roster: .bundled(), startYear: 2026)
+        let originals = season.draftProspects.filter { (3356...3362).contains($0.id) }
+        XCTAssertEqual(originals.count, 7)
+        var custom = LibraryPlayer.preset(.superRookie)
+        custom.name = "自建新秀"
+        let added = try season.addLibraryPlayer(custom, to: .draftClass)
+        for _ in 0..<2 {
+            season.regenerateDraftClassKeepingCustom()
+            season = try JSONDecoder().decode(Season.self, from: JSONEncoder().encode(season))
+            XCTAssertEqual(Set(season.players.map(\.id)).count, season.players.count)
+            XCTAssertEqual(season.draftProspects.count, 76)
+            for player in originals + [added] {
+                XCTAssertEqual(season.draftProspects.filter { $0.name == player.name }.map(\.id), [player.id])
+            }
+        }
+    }
+
+    func testOnlyOccupiedRookieIDMovesAndCardFollowsPlayer() throws {
+        let roster = try Roster.bundled()
+        let occupied = try XCTUnwrap(roster.players.first).assigningDraftID(3360)
+        let prospects = DraftRules.generateProspects(after: [occupied], startYear: 2026, seed: 42)
+        let boozer = try XCTUnwrap(prospects.first { $0.name == "卡梅伦·布泽尔" })
+        XCTAssertGreaterThan(boozer.id, 3362)
+        XCTAssertEqual(boozer.imageID, 3389)
+        XCTAssertEqual(prospects.first { $0.name == "赵维伦" }?.id, 3356)
+        XCTAssertEqual(Set((prospects + [occupied]).map(\.id)).count, 76)
+        let next = DraftRules.generateProspects(after: [boozer], startYear: 2026, seed: 42)
+        XCTAssertFalse(next.contains { $0.name == boozer.name })
+        XCTAssertEqual(next.count, 75)
+    }
+
     func testDraftRoundBoundary() throws {
         var s = try Season(roster: .bundled())
         var state = DraftState(prospectIDs: s.draftProspects.map(\.id), order: Array(1...30))

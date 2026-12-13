@@ -169,7 +169,7 @@ public struct Season: Codable, Sendable {
         }
         teams = roster.teams
         let prospects = DraftRules.generateProspects(
-            startingID: (initialPlayers.map(\.id).max() ?? 0) + 1,
+            after: initialPlayers,
             startYear: startYear,
             seed: seed
         )
@@ -252,7 +252,7 @@ public struct Season: Codable, Sendable {
 
         teams = previous.teams
         let prospects = DraftRules.generateProspects(
-            startingID: (nextPlayers.map(\.id).max() ?? 0) + 1,
+            after: nextPlayers,
             startYear: nextLeagueCalendar.startYear,
             seed: scheduleSeed
         )
@@ -1893,7 +1893,7 @@ public struct Season: Codable, Sendable {
         random = try container.decode(GameRandom.self, forKey: .random)
         if draftState == nil, day <= leagueCalendar.draftRound1Day {
             let prospects = DraftRules.generateProspects(
-                startingID: (players.map(\.id).max() ?? 0) + 1,
+                after: players,
                 startYear: leagueCalendar.startYear,
                 seed: random.state
             )

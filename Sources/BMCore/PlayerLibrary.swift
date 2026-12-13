@@ -545,10 +545,9 @@ public extension Season {
             players.removeAll { dropSet.contains($0.id) && $0.teamID == 0 }
         }
         let existingNames = activePlayerNames
-        let nextID = (players.map(\.id).max() ?? 10_000) + 1
         let seed = random.next()
         let generated = DraftRules.generateProspects(
-            startingID: nextID,
+            after: players,
             startYear: leagueCalendar.startYear,
             seed: seed
         ).filter { !existingNames.contains($0.name) }

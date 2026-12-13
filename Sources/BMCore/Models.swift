@@ -60,7 +60,7 @@ public struct PlayerHonors: Codable, Sendable {
 }
 
 public struct Player: Codable, Identifiable, Sendable {
-    public let id: Int
+    public private(set) var id: Int
     public internal(set) var teamID: Int
     public internal(set) var name: String
     public internal(set) var englishName: String
@@ -113,6 +113,12 @@ public struct Player: Codable, Identifiable, Sendable {
 }
 
 extension Player {
+    func assigningDraftID(_ id: Int) -> Player {
+        var copy = self
+        copy.id = id
+        return copy
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(Int.self, forKey: .id)

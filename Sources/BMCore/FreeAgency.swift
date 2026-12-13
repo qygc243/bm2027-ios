@@ -1494,7 +1494,7 @@ public extension Season {
         var generatedCount = 0
         for teamID in teamIDs where roster(teamID).count < 16 && roster(teamID).count < SalaryRules.rosterMax {
             let nextID = (players.map(\.id).max() ?? 0) + 1
-            let generated = DraftRules.generateProspects(
+            let generated = DraftRules.randomProspects(
                 startingID: nextID,
                 startYear: leagueCalendar.startYear + 1,
                 seed: random.next()

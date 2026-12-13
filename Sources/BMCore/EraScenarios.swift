@@ -288,7 +288,7 @@ public extension Season {
 
         if var state = draftState, state.prospectIDs.count < 65 {
             let needed = 65 - state.prospectIDs.count
-            let filler = DraftRules.generateProspects(
+            let filler = DraftRules.randomProspects(
                 startingID: (players.map(\.id).max() ?? 0) + 1,
                 startYear: draftYear - 1,
                 seed: seed ^ UInt64(draftYear)
