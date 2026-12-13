@@ -26,14 +26,14 @@ final class AvatarStore: ObservableObject {
     var customFiles: [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: customURL.path).filter { $0.hasSuffix(".png") }) ?? []
     }
-    func image(for playerID: Int, assets: AssetLibrary) -> UIImage? {
+    func image(for playerID: Int, imageID: Int? = nil, assets: AssetLibrary) -> UIImage? {
         switch reference(for: playerID) {
         case .card(let id): return assets.playerImage(id)
         case .history(let path): return assets.rookieImage(path)
         case .custom(let file):
             guard let data = try? Data(contentsOf: customURL.appendingPathComponent(file)) else { return nil }
             return UIImage(data: data)
-        case nil: return assets.playerImage(playerID)
+        case nil: return assets.playerImage(playerID, imageID: imageID)
         }
     }
 

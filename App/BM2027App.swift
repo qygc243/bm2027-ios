@@ -1273,6 +1273,7 @@ struct Dashboard: View {
             #endif
             updateThemeTeam()
         }
+        .onReceive(game.$season) { assets.bindSeason($0) }
         .onChange(of: game.season?.leagueCalendar.startYear) { _ in
             didDismissSummaryAlert = false
         }
