@@ -3,6 +3,54 @@ import XCTest
 
 final class SeasonControllerTests: XCTestCase {
     @MainActor
+    func testThreeIndependentCareersResumeLastSlotAndProtectFailedSwitch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("league-v4.json")
+        let game = GameController(saveURL: url)
+        await game.load()
+        let original = try XCTUnwrap(game.season)
+        let before = await game.saveSlots()
+        XCTAssertEqual(before.map(\.id), [.first, .second, .third])
+        XCTAssertEqual(before.filter { $0.state == .empty }.count, 2)
+        let missing = await game.switchSlot(to: .third)
+        XCTAssertFalse(missing)
+        XCTAssertEqual(game.activeSlot, .first)
+        game.message = nil
+
+        for index in 1...2 {
+            let started = await game.writeSlot(before[index], action: .newLeague(
+                .init(userTeamID: index + 1, scenarioID: index == 1 ? "1996" : "2003")
+            ))
+            XCTAssertTrue(started)
+            XCTAssertEqual(game.activeSlot, before[index].id)
+            await game.advance(through: index, label: "推进")
+            XCTAssertEqual(game.season?.day, index + 1)
+        }
+        let cold = GameController(saveURL: url)
+        await cold.load()
+        XCTAssertEqual(cold.activeSlot, .third)
+        XCTAssertEqual(cold.season?.leagueCalendar.startYear, 2003)
+        XCTAssertEqual(cold.season?.day, 3)
+        let slots = await cold.saveSlots()
+        XCTAssertEqual(slots.compactMap { $0.preview?.day }, [original.day, 2, 3])
+        let switched = await cold.switchSlot(to: .second)
+        XCTAssertTrue(switched)
+        XCTAssertEqual(cold.season?.leagueCalendar.startYear, 1996)
+        XCTAssertEqual(cold.season?.userTeamID, 2)
+        XCTAssertEqual(cold.season?.day, 2)
+        let restored = await cold.switchSlot(to: .first)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(cold.season?.avatarNamespace, original.avatarNamespace)
+        try Data("damaged".utf8).write(to: url)
+        let recovered = GameController(saveURL: url)
+        await recovered.load()
+        XCTAssertEqual(recovered.activeSlot, .second)
+        XCTAssertEqual(recovered.season?.day, 2)
+        XCTAssertEqual(try Data(contentsOf: url), Data("damaged".utf8))
+    }
+
+    @MainActor
     private func beforeDraft(_ url: URL, noPicks: Bool = false, extraFirst: Bool = false) async throws -> GameController {
         let seed = GameController(saveURL: url)
         await seed.load()
@@ -163,6 +211,13 @@ final class SeasonControllerTests: XCTestCase {
         XCTAssertEqual(restored.reference(for: id), .card(42))
         restored.bindSeason(second.season)
         XCTAssertEqual(restored.reference(for: id), .custom("second.png"))
+        restored.bindSeason(second.season, slot: .second)
+        XCTAssertNil(restored.reference(for: id))
+        try restored.set(.card(77), for: id)
+        restored.bindSeason(second.season, slot: .first)
+        XCTAssertEqual(restored.reference(for: id), .custom("second.png"))
+        restored.bindSeason(second.season, slot: .second)
+        XCTAssertEqual(restored.reference(for: id), .card(77))
     }
 
     @MainActor

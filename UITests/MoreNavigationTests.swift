@@ -56,6 +56,52 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["新建存档"].waitForExistence(timeout: 8))
     }
 
+    func testSaveSlotsFromLaunchHome() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        func tap(_ label: String) {
+            let button = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 12), label)
+            button.tap()
+        }
+        func capture(_ title: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = title
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        tap("新开档")
+        tap("掘金")
+        tap("选择存档位")
+        let first = app.buttons["save-slot-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["save-slot-3"].exists)
+        capture("新建生涯选择存档位")
+        first.tap()
+        app.buttons["confirm-slot"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        app.alerts.buttons["取消"].tap()
+        app.buttons["save-slot-2"].tap()
+        app.buttons["confirm-slot"].tap()
+        XCTAssertTrue(app.staticTexts["新建存档"].waitForNonExistence(timeout: 10))
+
+        app.terminate()
+        app.launch()
+        let active = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '存档 2 ·'")).firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 12))
+        tap("读档/导入")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["save-slot-2"].label.contains("掘金"))
+        capture("切换生涯存档")
+        first.tap()
+        let original = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '存档 1 ·'")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+    }
+
     func testLiveReplayHeaderStaysStillAcrossUpdates() {
         continueAfterFailure = false
         let app = XCUIApplication()

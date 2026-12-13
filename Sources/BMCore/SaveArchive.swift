@@ -1,5 +1,26 @@
 import Foundation
 
+public enum SaveSlot: Int, CaseIterable, Identifiable, Sendable {
+    case first = 1, second, third
+    public var id: Int { rawValue }
+
+    func file(relativeTo original: URL) -> URL {
+        self == .first ? original : original.appendingPathExtension("slot-\(rawValue)")
+    }
+}
+
+public struct SaveSlotInfo: Identifiable, Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case empty, unreadable, occupied(SavePreview)
+    }
+    public let id: SaveSlot
+    public let state: State
+    public var preview: SavePreview? {
+        if case .occupied(let preview) = state { return preview }
+        return nil
+    }
+}
+
 public struct SavePreview: Codable, Equatable, Sendable {
     public let version: Int
     public let teamID: Int

@@ -3,6 +3,79 @@ import XCTest
 @testable import BMCore
 
 final class SaveArchiveTests: XCTestCase {
+    func testSlotsPreserveLegacySaveAndSeparateJournalsAndBackups() async throws {
+        let (original, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("season-v1.json")
+        let old = try await original.load()
+        let snapshot = try await original.createSnapshot(title: "旧档")
+        let custom = LibraryPlayer.fromPlayer(try XCTUnwrap(old.players.first))
+        try await original.saveCustomLibraryPlayer(custom)
+        _ = try await original.simulateNextDay()
+        let second = GameStore(url: url, slot: .second)
+        let third = GameStore(url: url, slot: .third)
+        let empty = await second.slotInfo()
+        XCTAssertEqual(empty.state, .empty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SaveSlot.second.file(relativeTo: url).path))
+        _ = try await second.writeSlot(.newLeague(.init(userTeamID: 2)), replacing: empty)
+        _ = try await second.simulateNextDay()
+        _ = try await second.simulateNextDay()
+        let library = try await second.loadCustomLibrary()
+        XCTAssertEqual(library.map(\.id), [custom.id])
+        let copy = try await second.exportSaveData()
+        _ = try await third.writeSlot(.imported(copy), replacing: third.slotInfo())
+        try await third.rememberSlot()
+        XCTAssertEqual(GameStore.lastSlot(at: url), .third)
+        _ = try await third.switchUserTeam(to: 3)
+        let previews = try await third.listSnapshots()
+        XCTAssertTrue(previews.isEmpty)
+        for (slot, expectedTeam, day) in [(SaveSlot.first, old.userTeamID, 1), (.second, 2, 2), (.third, 3, 2)] {
+            let restarted = GameStore(url: url, slot: slot)
+            let current = try await restarted.loadLeague(createIfMissing: false)
+            XCTAssertEqual(current.season.userTeamID, expectedTeam)
+            XCTAssertEqual(current.season.day, day)
+        }
+        let first = GameStore(url: url)
+        let backups = try await first.listSnapshots()
+        XCTAssertEqual(backups.map(\.id), [snapshot.id])
+        let prior = await third.slotInfo()
+        _ = try await third.writeSlot(.newLeague(.init(userTeamID: 4)), replacing: prior)
+        let thirdBackups = try await third.listSnapshots()
+        XCTAssertEqual(thirdBackups.map(\.preview.teamID), [3])
+        let restored = try await third.loadSnapshot(id: XCTUnwrap(thirdBackups.first).id)
+        XCTAssertEqual(restored.season.userTeamID, 3)
+    }
+
+    func testSlotRejectsStaleSelectionUnreadableFileAndFailedBackup() async throws {
+        let (_, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("season-v1.json")
+        let target = GameStore(url: url, slot: .second)
+        let empty = await target.slotInfo()
+        _ = try await target.writeSlot(.newLeague(.init(userTeamID: 2)), replacing: empty)
+        do {
+            _ = try await target.writeSlot(.newLeague(.init(userTeamID: 3)), replacing: empty)
+            XCTFail("Must not replace a slot shown as empty")
+        } catch {}
+        try Data("invalid".utf8).write(to: dir.appendingPathComponent("snapshots-2"))
+        do {
+            _ = try await target.writeSlot(.newLeague(.init(userTeamID: 3)), replacing: target.slotInfo())
+            XCTFail("Backup failure must prevent replacement")
+        } catch {}
+        let restored = try await GameStore(url: url, slot: .second).load()
+        XCTAssertEqual(restored.userTeamID, 2)
+        let damaged = Data("broken".utf8)
+        try damaged.write(to: url)
+        let first = GameStore(url: url)
+        let info = await first.slotInfo()
+        XCTAssertEqual(info.state, .unreadable)
+        do {
+            _ = try await first.writeSlot(.newLeague(.init()), replacing: info)
+            XCTFail("Do not overwrite unreadable data")
+        } catch {}
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+    }
+
     private func makeStore() -> (GameStore, URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let url = dir.appendingPathComponent("season-v1.json")

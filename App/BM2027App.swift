@@ -4,10 +4,20 @@ import SwiftUI
 @main
 @MainActor
 struct BM2027App: App {
-    @StateObject private var game = GameController()
+    @StateObject private var game = makeController()
     @StateObject private var assetLibrary = AssetLibrary()
     @StateObject private var avatarStore = AvatarStore()
     @StateObject private var themeStore = ThemeStore.shared
+
+    private static func makeController() -> GameController {
+        #if DEBUG
+        if let key = ProcessInfo.processInfo.environment["BM_TEST_SAVE_ID"], let id = UUID(uuidString: key) {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
+            return GameController(saveURL: root.appendingPathComponent("league-v4.json"))
+        }
+        #endif
+        return GameController()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -145,26 +155,44 @@ final class GameController: ObservableObject {
     private var gatedAdvance: (targetDay: Int, label: String)?
     private var pendingNextSeason = false
 
-    private let store: GameStore
+    @Published private(set) var activeSlot: SaveSlot
+    private let saveURL: URL
+    private var store: GameStore
 
     init(saveURL: URL = URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
         .appendingPathComponent("league-v4.json")) {
-        store = GameStore(url: saveURL)
+        self.saveURL = saveURL
+        let slot = GameStore.lastSlot(at: saveURL)
+        activeSlot = slot
+        store = GameStore(url: saveURL, slot: slot)
     }
 
     func load() async {
         guard season == nil else { return }
         await perform("正在读取本地存档…") {
-            let league = try await store.loadLeague()
-            season = league.season
-            archives = league.history
+            do {
+                let league = try await store.loadLeague(createIfMissing: activeSlot == .first)
+                season = league.season
+                archives = league.history
+            } catch {
+                let failed = activeSlot
+                for slot in SaveSlot.allCases where slot != failed {
+                    let alternative = GameStore(url: saveURL, slot: slot)
+                    if let league = try? await alternative.loadLeague(createIfMissing: false) {
+                        await activate(alternative, league: league)
+                        message = "存档 \(failed.rawValue) 读取失败，原文件已保留。已切换到存档 \(slot.rawValue)。"
+                        break
+                    }
+                }
+                if season == nil { throw error }
+            }
             do { customLibrary = try await store.loadCustomLibrary() }
             catch {
                 libraryError = "无法读取自建球员库，原文件已保留。请从设备备份恢复球员库；切换联盟存档不会恢复它。"
                 message = libraryError
             }
-            if league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented {
+            if let season, season.freeAgencyReport != nil && !season.freeAgencyReportPresented {
                 showFreeAgencyReport = true
             }
         }
@@ -883,18 +911,63 @@ final class GameController: ObservableObject {
         }
     }
 
-    func startNewLeague(options: NewLeagueOptions) {
-        Task {
-            await perform("正在开启新存档…") {
-                let league = try await store.startNewLeague(options: options)
-                season = league.season
-                archives = league.history
-                selectedResult = nil
-                liveReplayResult = nil
-                desk = .home
-                showLaunchHome = false
-            }
+    func saveSlots() async -> [SaveSlotInfo] {
+        var slots: [SaveSlotInfo] = []
+        for slot in SaveSlot.allCases {
+            let source = slot == activeSlot ? store : GameStore(url: saveURL, slot: slot)
+            slots.append(await source.slotInfo())
         }
+        return slots
+    }
+
+    func switchSlot(to slot: SaveSlot) async -> Bool {
+        guard !busy, slot != activeSlot else { return false }
+        let target = GameStore(url: saveURL, slot: slot)
+        await perform("正在切换存档…") {
+            let league = try await target.loadLeague(createIfMissing: false)
+            await activate(target, league: league)
+        }
+        return store === target
+    }
+
+    func writeSlot(_ slot: SaveSlotInfo, action: GameStore.SlotWrite) async -> Bool {
+        guard !busy else { return false }
+        let target = GameStore(url: saveURL, slot: slot.id)
+        await perform("正在写入存档…") {
+            let league = try await target.writeSlot(action, replacing: slot)
+            await activate(target, league: league)
+            if case .newLeague = action { showLaunchHome = false }
+        }
+        return store === target
+    }
+
+    private func activate(_ target: GameStore, league: League) async {
+        do { try await target.rememberSlot() }
+        catch { message = "存档已载入，但无法记住本次选择。下次启动请手动切换存档位。" }
+        store = target
+        activeSlot = target.slot
+        season = league.season
+        archives = league.history
+        selectedResult = nil
+        liveReplayResult = nil
+        summary = nil
+        gatedAdvance = nil
+        pendingNextSeason = false
+        pendingRotation = nil
+        showRenewals = false
+        showFreeAgency = false
+        showDraft = false
+        showLottery = false
+        renewalGate = nil
+        draftGate = nil
+        secondRoundGate = nil
+        newSeasonGate = false
+        incompleteLineupAlert = false
+        pendingTradePartnerID = nil
+        pendingTradeTargetPlayerID = nil
+        teamSection = .overview
+        desk = .home
+        showFreeAgencyReport = league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented
     }
 
     func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int? = nil) {
@@ -1065,20 +1138,6 @@ final class GameController: ObservableObject {
         try await store.inspectSaveData(data)
     }
 
-    func importSaveData(_ data: Data, backupTitle: String?) async -> String? {
-        do {
-            let league = try await store.importSaveData(data, backupTitle: backupTitle)
-            season = league.season
-            archives = league.history
-            selectedResult = nil
-            liveReplayResult = nil
-            return league.season.team(league.season.userTeamID)?.code
-        } catch {
-            handle(error)
-            return nil
-        }
-    }
-
     @discardableResult
     func createSaveSnapshot(title: String) async -> Bool {
         do {
@@ -1091,17 +1150,13 @@ final class GameController: ObservableObject {
     }
 
     func loadSaveSnapshot(id: String) async -> String? {
-        do {
+        var code: String?
+        await perform("正在恢复快照…") {
             let league = try await store.loadSnapshot(id: id)
-            season = league.season
-            archives = league.history
-            selectedResult = nil
-            liveReplayResult = nil
-            return league.season.team(league.season.userTeamID)?.code
-        } catch {
-            handle(error)
-            return nil
+            await activate(store, league: league)
+            code = league.season.team(league.season.userTeamID)?.code
         }
+        return code
     }
 
     func deleteSaveSnapshot(id: String) async {
@@ -1171,6 +1226,7 @@ struct Dashboard: View {
                         .transition(.opacity)
                     } else {
                         dashboardPresentedContent(season: season, team: team)
+                        .id(game.activeSlot)
                         .onAppear { presentDebugPlayerIfRequested(in: season) }
                         .overlay {
                             if let progress = game.progress {
@@ -1289,10 +1345,14 @@ struct Dashboard: View {
         }
         .onReceive(game.$season) {
             assets.bindSeason($0)
-            avatars.bindSeason($0)
+            avatars.bindSeason($0, slot: game.activeSlot)
         }
         .onChange(of: game.season?.leagueCalendar.startYear) { _ in
             didDismissSummaryAlert = false
+        }
+        .onChange(of: game.season?.avatarNamespace) { _ in
+            didDismissSummaryAlert = false
+            updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
         .alert(

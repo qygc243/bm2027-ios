@@ -12,7 +12,7 @@ enum AvatarReference: Codable, Equatable {
 @MainActor
 final class AvatarStore: ObservableObject {
     @Published private var references: [String: AvatarReference] = [:]
-    @Published private var namespace: UUID?
+    @Published private var namespace: String?
     private let root: URL
     private var manifestURL: URL { root.appendingPathComponent("avatars.json") }
     private var customURL: URL { root.appendingPathComponent("custom_avatars", isDirectory: true) }
@@ -25,10 +25,12 @@ final class AvatarStore: ObservableObject {
         }
     }
 
-    func bindSeason(_ season: Season?) {
-        guard namespace != season?.avatarNamespace else { return }
-        namespace = season?.avatarNamespace
-        guard let season else { return }
+    func bindSeason(_ season: Season?, slot: SaveSlot = .first) {
+        let prefix = slot == .first ? "" : "slot-\(slot.rawValue):"
+        let next = season.map { prefix + $0.avatarNamespace.uuidString }
+        guard namespace != next else { return }
+        namespace = next
+        guard let season, slot == .first else { return }
         let legacy = references.keys.compactMap(Int.init)
         guard !legacy.isEmpty else { return }
         let active = Set(season.players.map(\.id))
@@ -42,7 +44,7 @@ final class AvatarStore: ObservableObject {
     }
 
     private func key(_ playerID: Int) -> String {
-        "\(namespace?.uuidString ?? "unbound"):\(playerID)"
+        "\(namespace ?? "unbound"):\(playerID)"
     }
 
     func reference(for playerID: Int) -> AvatarReference? { references[key(playerID)] }

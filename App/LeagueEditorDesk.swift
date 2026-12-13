@@ -546,6 +546,7 @@ struct LeagueEditorDesk: View {
 @MainActor
 struct NewCareerDesk: View {
     let season: Season
+    let preferredSlot: SaveSlot?
 
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var avatars: AvatarStore
@@ -562,11 +563,12 @@ struct NewCareerDesk: View {
     @State private var autoHistoricalDrafts: Bool
     @State private var previewRoster: Roster? = nil
     @State private var showScenarioPicker = false
-    @State private var confirmOverwrite = false
+    @State private var chooseSlot = false
     @State private var inspectPlayer: Player? = nil
 
-    init(season: Season) {
+    init(season: Season, preferredSlot: SaveSlot? = nil) {
         self.season = season
+        self.preferredSlot = preferredSlot
         let args = ProcessInfo.processInfo.arguments
         let initialScenario: EraScenario = args.contains("-debugNewCareer1996")
             ? EraScenarioCatalog.scenario(id: "1996")
@@ -666,24 +668,18 @@ struct NewCareerDesk: View {
             EraScenarioPickerSheet(selectedScenario: $selectedScenario)
                 .environmentObject(themeStore)
         }
-        .alert("确认新建存档？", isPresented: $confirmOverwrite) {
-            Button("取消", role: .cancel) {}
-            Button("覆盖并开档", role: .destructive) {
-                let opts = NewLeagueOptions(
-                    userTeamID: selectedTeam.id,
-                    scenarioID: selectedScenario.id,
-                    autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
-                    difficulty: difficulty,
-                    initialSalaryCap: initialCap,
-                    injuriesEnabled: injuriesAndStamina,
-                    staminaEnabled: injuriesAndStamina
-                )
-                game.startNewLeague(options: opts)
-                themeStore.setTeamCode(selectedTeam.code)
-                dismiss()
-            }
-        } message: {
-            Text("将以「\(selectedTeam.city) \(selectedTeam.name)」身份开启「\(selectedScenario.title)」，当前存档进度将被替换。")
+        .sheet(isPresented: $chooseSlot) {
+            let opts = NewLeagueOptions(
+                userTeamID: selectedTeam.id,
+                scenarioID: selectedScenario.id,
+                autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
+                difficulty: difficulty,
+                initialSalaryCap: initialCap,
+                injuriesEnabled: injuriesAndStamina,
+                staminaEnabled: injuriesAndStamina
+            )
+            SaveDestinationSheet(title: "\(selectedTeam.city) \(selectedTeam.name) · \(selectedScenario.title)",
+                                 action: .newLeague(opts), preferred: preferredSlot) { dismiss() }
         }
         .fullScreenCover(item: $inspectPlayer) { target in
             PlayerDetailSheet(
@@ -988,9 +984,9 @@ struct NewCareerDesk: View {
 
     private var bottomCTA: some View {
         Button {
-            confirmOverwrite = true
+            chooseSlot = true
         } label: {
-            Text("以「\(selectedTeam.name)」开启 \(selectedScenario.title)")
+            Text("选择存档位 · 执教\(selectedTeam.name)  ›")
                 .font(.system(size: 15, weight: .heavy))
                 .foregroundStyle(Color(red: 0.02, green: 0.09, blue: 0.05))
                 .frame(maxWidth: .infinity)
@@ -998,6 +994,7 @@ struct NewCareerDesk: View {
                 .background(Theme.mint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("choose-career-slot")
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 12)
