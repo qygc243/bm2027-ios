@@ -60,7 +60,7 @@ public struct PlayerHonors: Codable, Sendable {
 }
 
 public struct Player: Codable, Identifiable, Sendable {
-    public let id: Int
+    public private(set) var id: Int
     public internal(set) var teamID: Int
     public internal(set) var name: String
     public internal(set) var englishName: String
@@ -113,6 +113,12 @@ public struct Player: Codable, Identifiable, Sendable {
 }
 
 extension Player {
+    func assigningDraftID(_ id: Int) -> Player {
+        var copy = self
+        copy.id = id
+        return copy
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(Int.self, forKey: .id)
@@ -393,12 +399,17 @@ public enum GameError: LocalizedError, Equatable, Sendable {
     case invalidTrade, salaryMismatch, rosterLimit, unsupportedSave, playerNotFound
     case playerNotOnUserTeam, rosterMinimum, freeAgencyUnavailable, invalidTrainingPlan
     case tradeWindowClosed, tradePartnerUnavailable, tradeAssetLimit
+    case shortRoster(String)
+    case conferenceMinimum
+    case draftLocked
     case duplicatePlayerName(String)
 
     public var errorDescription: String? {
         switch self {
         case .rosterUnavailable: return "无法读取内置名单。"
         case .invalidRotation: return "每个位置需要分配 48 分钟，且不能重复安排球员或位置。"
+        case .shortRoster(let name): return "「\(name)」可出场球员不足 5 人，请先通过联盟编辑补齐阵容。"
+        case .conferenceMinimum: return "为保证附加赛正常进行，东、西部各需至少 10 支球队。请先从另一分区调入一支球队。"
         case .incompleteLineup: return "首发阵容未满 5 人，请先完成排阵。"
         case .seasonFinished: return "赛季已结束。"
         case .seasonNotFinished: return "本赛季还没结束。"
@@ -414,6 +425,7 @@ public enum GameError: LocalizedError, Equatable, Sendable {
         case .tradeWindowClosed: return "现在不在交易窗口内。"
         case .tradePartnerUnavailable: return "对方暂停谈判，耐心恢复后再来。"
         case .tradeAssetLimit: return "每方最多 5 名球员、4 个选秀权。"
+        case .draftLocked: return "选秀已开始，不能再调整本届名单。"
         case .duplicatePlayerName(let name): return "「\(name)」已在当前存档中，不能重复添加。"
         }
     }

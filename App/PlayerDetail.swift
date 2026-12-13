@@ -335,7 +335,8 @@ struct PlayerDetailSheet: View {
             ("年龄", "\(player.age) 岁"),
             ("身高 / 体重", "\(player.height) cm · \(player.weight) kg"),
             ("国籍", player.nationality),
-            ("选秀", PlayerDraft.label(for: player.draft)),
+            ("选秀", season.draftState?.finished == false && player.teamID == 0 && season.draftState?.prospectIDs.contains(player.id) == true
+                ? "\(season.previewDraftYear) · 待选" : PlayerDraft.label(for: player.draft)),
             ("球龄", "\(player.yearsLeague) 年"),
             ("合同", contract)
         ]

@@ -101,6 +101,8 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(season.draftState?.picks.filter { $0.playerID != nil }.count, 60)
         let pickedProspectIDs = Set(season.draftState?.picks.compactMap(\.playerID) ?? [])
         XCTAssertEqual(season.draftProspects.filter { !pickedProspectIDs.contains($0.id) }.count, 15)
+        let undrafted = Set(season.draftProspects.map(\.id)).subtracting(pickedProspectIDs)
+        XCTAssertTrue(undrafted.isSubset(of: season.playerDirectory().filter(\.isFreeAgent).map(\.id)))
         XCTAssertGreaterThan(season.freeAgents.count, 694)
         XCTAssertEqual(season.results.count, 1_230)
         XCTAssertNil(season.targetDay(for: .day))
@@ -121,6 +123,11 @@ final class LeagueTests: XCTestCase {
         }
 
         try finishYear(&unfinished)
+        let lastSide = try XCTUnwrap(unfinished.results.last?.home)
+        let playedID = try XCTUnwrap(lastSide.players.first { $0.minutes > 0 }?.playerID)
+        var moved = unfinished
+        try moved.godMovePlayer(playedID, toTeamID: 0)
+        XCTAssertEqual(SeasonArchive(season: moved).playerLines.first { $0.playerID == playedID }?.teamID, lastSide.teamID)
         let previous = unfinished
         var league = League(season: previous)
         var deterministicLeague = League(season: previous)
@@ -128,6 +135,7 @@ final class LeagueTests: XCTestCase {
         try deterministicLeague.startNextSeason()
 
         let next = league.season
+        XCTAssertEqual(next.avatarNamespace, previous.avatarNamespace)
         XCTAssertEqual(next.leagueCalendar.startYear, previous.leagueCalendar.startYear + 1)
         XCTAssertEqual(next.day, 0)
         XCTAssertTrue(next.results.isEmpty)
@@ -145,11 +153,18 @@ final class LeagueTests: XCTestCase {
             0,
             previous.leagueCalendar.nextOpeningDay - previous.leagueCalendar.offseasonEndDay
         )
+        let entering = Set(previous.draftProspects.map(\.id))
+        XCTAssertEqual(previous.draftState?.picks.compactMap(\.playerID).count, 60)
         for oldPlayer in previous.players {
             let player = try XCTUnwrap(next.players.first { $0.id == oldPlayer.id })
             XCTAssertEqual(player.teamID, oldPlayer.teamID)
             XCTAssertEqual(player.age, oldPlayer.age + 1)
-            XCTAssertEqual(player.yearsLeague, oldPlayer.yearsLeague + 1)
+            if entering.contains(oldPlayer.id) {
+                XCTAssertEqual(player.yearsLeague, 0)
+                XCTAssertEqual(player.draft / 100, next.leagueCalendar.startYear)
+            } else {
+                XCTAssertEqual(player.yearsLeague, oldPlayer.yearsLeague + 1)
+            }
             XCTAssertEqual(player.contractYears, oldPlayer.pendingContract?.years ?? max(0, oldPlayer.contractYears - 1))
             XCTAssertEqual(player.salary, oldPlayer.pendingContract?.salary ?? oldPlayer.salary)
             XCTAssertNil(player.pendingContract)
@@ -197,6 +212,7 @@ final class LeagueTests: XCTestCase {
 
         var secondSeason = league.season
         try finishYear(&secondSeason)
+        XCTAssertNotNil(secondSeason.awards?.rookie)
         league.season = secondSeason
         try league.startNextSeason()
         XCTAssertEqual(league.history.count, 2)

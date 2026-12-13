@@ -2,14 +2,14 @@
 
 离线、自签自用的原生 SwiftUI 重制版，支持 iPhone / iOS 16 及以上。不包含原 Android 应用代码、图片或球衣标识。
 
-## 先玩这一版
+## 生涯与存档
 
-- **赛程**：以凯尔特人开档。30 支球队，每队 82 场常规赛、41 主 41 客。可以逐场模拟、推进 7/15 场或直接模拟到常规赛结束。日历可打开已结束比赛，东部排名随赛果变化。
-- **阵容**：点首发或替补行换人、调分钟；全队合计 240 分钟后可保存。也可以自动排阵。
-- **比赛**：查看分节比分、最佳球员、双方技术统计和分节回顾。暂不提供动画或逐回合回放。
-- **交易**：选对手及双方球员，查看薪资匹配和 AI 接受意向。对方接受后，名单和受影响的轮换会更新。同一天的同一报价不会因为反复点提交而重抽。
+- **开档**　可选 20 套现代、历史或巅峰剧本。每个剧本有 30 支球队，名单、赛季起始年份及新秀来源会有差异。
+- **比赛**　每队 82 场常规赛，支持模拟、逐回合文字直播与回放。阵容可以自动排阵，也可以手动分配 240 分钟。
+- **跨赛季**　季后赛结束后可参与续约、选秀和自由市场。点“新赛季”会完成休赛期最后一天的结算。如果出现自由市场报告，关闭报告后继续换季。
+- **备份**　进入“更多 → 存档管理与导入导出”。本地最多保留 5 个快照，创建第 6 个会替换最早的一个。卸载应用前请将重要生涯导出到应用之外。导出的生涯文件不包含跨存档自建球员库。
 
-名单来自 `bm2027-mod` 的 `rosters01.csv` 和 `coaches01.csv`，包含 1,191 名球员（含自由球员）及 70 名教练。赛程对阵顺序、交易规则和比赛算法是简化重写，不是官方 NBA 赛制、规则或实况。首版只覆盖一个常规赛，**不含季后赛、换季、选秀、自由市场或旧 Android 存档迁移**。
+默认名单来自 `bm2027-mod` 的 `rosters01.csv` 和 `coaches01.csv`。赛程、交易和比赛算法采用简化规则。不支持旧 Android 存档迁移。
 
 ## 下载 IPA 并在自己的 iPhone 上安装
 
@@ -29,7 +29,10 @@
 ```sh
 # 纯 Swift 核心：Linux 或 macOS，Swift 5.9 以上
 swift build
-swift test
+swift test -c release
+
+# 30 季换季压力测试，关闭 AI 日常交易并为测试经理补员
+BM_STRESS=1 swift test -c release --filter CareerRegressionTests.testRolloverAndReload
 
 # 如需重生成名单（Python 3，可传入其他位置的相同 CSV）
 python3 Scripts/import_rosters.py ../bm2027-mod/decoded/res/raw/01_rosters/rosters01.csv
@@ -42,6 +45,6 @@ open BM2027.xcodeproj
 
 Xcode 中可以选择模拟器运行，或在 **Signing & Capabilities** 中填自己的 Team、用唯一 Bundle ID，然后连接手机运行。命令行无签名打包见 [Actions 配置](.github/workflows/ios.yml)。
 
-SwiftPM 的 `BMCore` 不依赖 SwiftUI 或其他库。比赛和存盘由独立 `GameStore` actor 处理；一次推进只在结束时原子写入一次存档，UI 在主线程只接收状态和结果。存档位于沙盒的 `Application Support/BM2027/league-v4.json`；旧版 `league-v3.json` 不迁移或删除。
+SwiftPM 的 `BMCore` 不依赖 SwiftUI 或其他库。比赛和存盘由独立 `GameStore` actor 处理；一次推进只在结束时原子写入一次存档，UI 在主线程只接收状态和结果。存档位于沙盒的 `Application Support/BM2027/league-v4.json`；当前内部格式为 v5，可读取 v4。旧版 `league-v3.json` 不迁移或删除。
 
 本项目不代表 NBA 或原游戏官方。公开仓库及 GitHub Releases 中的 IPA 可被他人访问。

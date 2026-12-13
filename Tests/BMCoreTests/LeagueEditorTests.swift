@@ -3,6 +3,23 @@ import XCTest
 @testable import BMCore
 
 final class LeagueEditorTests: XCTestCase {
+    func testDifficultyChangePreservesGrownCap() async throws {
+        var season = try Season(roster: .bundled())
+        season.salaryIndex = 2
+        XCTAssertGreaterThan(season.salaryCap, NewLeagueOptions.maxSalaryCap)
+        struct Save: Encodable {
+            let version = 5
+            let league: League
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = GameStore(url: dir.appendingPathComponent("league.json"))
+        _ = try await store.importSaveData(JSONEncoder().encode(Save(league: League(season: season))))
+        let updated = try await store.updateLeagueRules(difficulty: .manager)
+        XCTAssertEqual(updated.salaryCap, season.salaryCap)
+        XCTAssertEqual(updated.difficulty, .manager)
+    }
+
     func testNewLeagueOptionsAppliesTeamDifficultyCapAndToggles() throws {
         let roster = try Roster.bundled()
         let options = NewLeagueOptions(
