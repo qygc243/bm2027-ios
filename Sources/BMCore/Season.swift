@@ -400,6 +400,7 @@ public struct Season: Codable, Sendable {
     }
     public func requiresRenewalGate(whenAdvancingTo targetDay: Int) -> Bool {
         day >= leagueCalendar.renewalsDay
+            && day < leagueCalendar.freeAgencyDay
             && targetDay >= leagueCalendar.freeAgencyDay - 1
             && !outstandingUserRenewalAssets.isEmpty
     }
@@ -407,9 +408,14 @@ public struct Season: Codable, Sendable {
     public var lastDay: Int { calendar.count - 1 }
     // The new-season milestone marks the start of the final offseason day.
     // A rollover must settle that day before League.startNextSeason can run.
-    public func shouldPauseAdvance(from startDay: Int, startingNextSeason: Bool) -> Bool {
+    public func shouldPauseAdvance(from startDay: Int, startingNextSeason: Bool, targetDay: Int? = nil) -> Bool {
         guard day > startDay else { return false }
         if startingNextSeason && day == yearLastDay { return false }
+        if let targetDay, targetDay > day,
+           day == leagueCalendar.draftRound1Day || day == leagueCalendar.draftRound2Day {
+            let round = day == leagueCalendar.draftRound1Day ? 1 : 2
+            return draftState?.completedRounds.contains(round) != true
+        }
         return keyDates.contains { $0.day == day }
     }
 
@@ -615,8 +621,9 @@ public struct Season: Codable, Sendable {
     }
 
     public func renewalAssets(for teamID: Int) -> [RenewalAsset] {
+        let drafted = Set(draftState?.picks.compactMap(\.playerID) ?? [])
         let players = players
-            .filter { $0.teamID == teamID && !$0.retired && $0.contractYears <= 1 }
+            .filter { $0.teamID == teamID && !$0.retired && $0.contractYears <= 1 && !drafted.contains($0.id) }
             .sorted { $0.id < $1.id }
             .map { RenewalAsset(kind: .player, assetID: $0.id) }
         let coach = coaches.first(where: { $0.teamID == teamID && !$0.retired && $0.contractYears <= 1 })

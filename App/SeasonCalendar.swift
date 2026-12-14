@@ -729,7 +729,7 @@ struct AdvanceSummarySheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("模拟完成")
+                    Text(summary.recent.isEmpty ? "推进暂停" : "模拟完成")
                         .font(.system(size: 20, weight: .bold))
                     Text("\(seasonDateLabel(summary.startDate, includeWeekday: false)) → \(seasonDateLabel(summary.endDate, includeWeekday: false)) · \(summary.days) 天")
                         .font(.system(size: 12, weight: .medium))
@@ -754,7 +754,7 @@ struct AdvanceSummarySheet: View {
                         .buttonStyle(.plain)
                     }
                 }
-                summaryStats
+                if !summary.recent.isEmpty { summaryStats }
                 if !summary.injuries.isEmpty {
                     injurySection
                 }

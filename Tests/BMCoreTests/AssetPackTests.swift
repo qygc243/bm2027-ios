@@ -119,6 +119,12 @@ final class AssetPackTests: XCTestCase {
             $0.url?.path == "/repos/test-owner/asset-pack/contents/players/one.webp"
         }
         XCTAssertEqual(changedRequests.count, 1)
+        let usage = await store.installedUsage()
+        XCTAssertEqual(usage.count, savedState?.shas.count)
+        try FileManager.default.removeItem(at: XCTUnwrap(playerURL))
+        let remaining = await store.installedUsage()
+        XCTAssertEqual(remaining.count, usage.count - 1)
+        XCTAssertEqual(usage.bytes - remaining.bytes, files["players/one.webp"]?.count)
     }
 
     func testUnauthorizedNotFoundAndTruncatedTreeErrors() async throws {

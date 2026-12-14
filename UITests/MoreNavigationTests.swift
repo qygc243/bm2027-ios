@@ -1,7 +1,10 @@
 import XCTest
 
 final class MoreNavigationTests: XCTestCase {
-    private func checkPage(_ title: String) {
+    private func checkPage(
+        _ title: String, barTitle: String? = nil, swipeBack: Bool = false,
+        onPage: ((XCUIApplication) -> Void)? = nil
+    ) {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-debugMore"]
@@ -10,12 +13,13 @@ final class MoreNavigationTests: XCTestCase {
         let entry = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label == %@", "more-entry-" + title, title)
         ).firstMatch
+        let more = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "更多")).firstMatch
         if !entry.waitForExistence(timeout: 5) {
-            let more = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "更多")).firstMatch
             if more.exists && more.isHittable { more.tap() }
         }
+        let tabTop = more.exists ? more.frame.minY : app.frame.maxY
         for _ in 0..<4 {
-            if entry.waitForExistence(timeout: 2) && entry.isHittable { break }
+            if entry.waitForExistence(timeout: 2) && entry.isHittable && entry.frame.maxY <= tabTop { break }
             app.swipeUp()
         }
         guard entry.exists && entry.isHittable else {
@@ -23,14 +27,28 @@ final class MoreNavigationTests: XCTestCase {
             return XCTFail("菜单项不可用 " + title)
         }
         entry.tap()
-        let bar = app.navigationBars[title]
+        let bar = app.navigationBars[barTitle ?? title]
         XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        let back = bar.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.isHittable)
+        XCTAssertLessThanOrEqual(back.frame.width, 54, "返回按钮不应带上级页面文字")
+        if title == "联盟编辑" {
+            XCTAssertFalse(bar.buttons["新开档"].exists)
+        }
         XCTAssertEqual(app.state, .runningForeground)
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = title
-        image.lifetime = .keepAlways
-        add(image)
-        bar.buttons.element(boundBy: 0).tap()
+        if title != "素材包导入" {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = title
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        onPage?(app)
+        if swipeBack {
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+            edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        } else {
+            back.tap()
+        }
         XCTAssertTrue(bar.waitForNonExistence(timeout: 8))
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         XCTAssertEqual(app.state, .runningForeground)
@@ -39,5 +57,251 @@ final class MoreNavigationTests: XCTestCase {
     func testGrowth() { checkPage("成长履历") }
     func testPlayerComparison() { checkPage("球员对比") }
     func testHistory() { checkPage("名人堂 · 历史") }
-    func testSettings() { checkPage("游戏设置") }
+    func testSettings() {
+        checkPage("游戏设置") { app in
+            let assets = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "素材包与头像管理")).firstMatch
+            XCTAssertTrue(assets.waitForExistence(timeout: 5))
+            if !assets.isHittable { app.swipeUp() }
+            assets.tap()
+            let bar = app.navigationBars["素材包"]
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            XCTAssertEqual(bar.buttons.count, 1)
+            let back = bar.buttons.firstMatch
+            XCTAssertLessThanOrEqual(back.frame.width, 54)
+            back.tap()
+            XCTAssertTrue(app.navigationBars["游戏设置"].waitForExistence(timeout: 8))
+        }
+    }
+    func testLeagueEditor() { checkPage("联盟编辑") }
+    func testInjuryCenterSwipeBack() { checkPage("伤病中心", swipeBack: true) }
+    func testAssetPackBack() { checkPage("素材包导入", barTitle: "素材包") }
+
+    func testLaunchAssetPackHasOnlyDone() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        defer { app.terminate() }
+        let entry = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "素材包")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let bar = app.navigationBars["素材包"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertEqual(bar.buttons.count, 1)
+        bar.buttons["完成"].tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(entry.isHittable)
+    }
+
+    func testPhotoPickerToAvatarCrop() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugPlayerEditor", "1"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let avatar = app.buttons["换头像"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 12))
+        avatar.tap()
+        let picker = app.buttons["从相册选择"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 8))
+        picker.tap()
+        let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        guard photo.waitForExistence(timeout: 8) else {
+            throw XCTSkip("模拟器没有可选择的相册照片")
+        }
+        func tapPhoto() {
+            // iOS 26 can report a visible Photos grid cell as not hittable.
+            let frame = photo.frame
+            XCTAssertTrue(app.frame.contains(frame))
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        }
+        tapPhoto()
+        let crop = app.staticTexts["调整头像"]
+        XCTAssertTrue(crop.waitForExistence(timeout: 10))
+        app.buttons["cancel-avatar-crop"].tap()
+        XCTAssertTrue(crop.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        picker.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        tapPhoto()
+        XCTAssertTrue(crop.waitForExistence(timeout: 10))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "本地相册裁剪"
+        image.lifetime = .keepAlways
+        add(image)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(avatar.waitForExistence(timeout: 6))
+        app.buttons["保存"].tap()
+        XCTAssertTrue(avatar.waitForNonExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(avatar.waitForExistence(timeout: 12))
+        avatar.tap()
+        let custom = app.segmentedControls.buttons["我的图片"]
+        XCTAssertTrue(custom.waitForExistence(timeout: 8))
+        custom.tap()
+        XCTAssertTrue(app.scrollViews.buttons["我的图片"].firstMatch.waitForExistence(timeout: 6))
+    }
+
+    func testTradeProposalPagingAndLoad() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugMore"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["交易"].waitForExistence(timeout: 12))
+        app.buttons["交易"].tap()
+        let addAssets = app.buttons["球员 / 选秀权"].firstMatch
+        XCTAssertTrue(addAssets.waitForExistence(timeout: 8))
+        addAssets.tap()
+        let player = app.cells.buttons.firstMatch
+        XCTAssertTrue(player.waitForExistence(timeout: 8))
+        player.tap()
+        app.buttons["完成"].tap()
+        let seek = app.buttons["寻求报价（全联盟）"]
+        XCTAssertTrue(seek.waitForExistence(timeout: 8))
+        seek.tap()
+        func number(_ page: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(page) / ")).firstMatch
+        }
+        XCTAssertTrue(number(1).waitForExistence(timeout: 20))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.43))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.43))
+        for (index, left) in [(2, true), (3, true), (2, false)] {
+            let from = left ? start : end
+            let to = left ? end : start
+            from.press(forDuration: 0.05, thenDragTo: to)
+            let current = number(index)
+            XCTAssertTrue(current.waitForExistence(timeout: 5))
+            XCTAssertTrue(current.isHittable)
+        }
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "切换报价"
+        image.lifetime = .keepAlways
+        add(image)
+        let outgoing = app.staticTexts["trade-player-2"]
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
+        if !outgoing.isHittable { app.swipeUp() }
+        outgoing.press(forDuration: 0.6)
+        XCTAssertTrue(app.staticTexts["球员详情"].waitForExistence(timeout: 5))
+        app.buttons["返回"].firstMatch.tap()
+        XCTAssertTrue(number(2).waitForExistence(timeout: 5))
+        let load = app.buttons["load-trade-2"]
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        if !load.isHittable { app.swipeUp() }
+        load.tap()
+        XCTAssertTrue(number(2).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
+    }
+
+    func testTradePageUsesSharedGutters() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugMore"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.buttons["交易"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let partner = app.buttons.matching(NSPredicate(format: "label CONTAINS '选择交易对象'")).firstMatch
+        XCTAssertTrue(partner.waitForExistence(timeout: 8))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "交易台边距"
+        image.lifetime = .keepAlways
+        add(image)
+        let gutter = max(0, (app.frame.width - 540) / 2) + 16
+        XCTAssertEqual(partner.frame.minX, gutter, accuracy: 1)
+        XCTAssertEqual(app.frame.width - partner.frame.maxX, gutter, accuracy: 1)
+    }
+
+    func testNewCareerOpensFromLaunchHome() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        defer { app.terminate() }
+        let button = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "新开档")).firstMatch
+        guard button.waitForExistence(timeout: 10) else { return XCTFail("首页缺少新开档入口") }
+        button.tap()
+        XCTAssertTrue(app.staticTexts["新建存档"].waitForExistence(timeout: 8))
+    }
+
+    func testSaveSlotsFromLaunchHome() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        func tap(_ label: String) {
+            let button = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 12), label)
+            button.tap()
+        }
+        func capture(_ title: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = title
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        tap("新开档")
+        tap("掘金")
+        tap("选择存档位")
+        let first = app.buttons["save-slot-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["save-slot-3"].exists)
+        capture("新建生涯选择存档位")
+        first.tap()
+        app.buttons["confirm-slot"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        app.alerts.buttons["取消"].tap()
+        app.buttons["save-slot-2"].tap()
+        app.buttons["confirm-slot"].tap()
+        XCTAssertTrue(app.staticTexts["新建存档"].waitForNonExistence(timeout: 10))
+
+        app.terminate()
+        app.launch()
+        let active = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '存档 2 ·'")).firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 12))
+        tap("读档/导入")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["save-slot-2"].label.contains("掘金"))
+        capture("切换生涯存档")
+        first.tap()
+        let original = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '存档 1 ·'")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+    }
+
+    func testLiveReplayHeaderStaysStillAcrossUpdates() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLiveReplay"]
+        app.launch()
+        defer { app.terminate() }
+        let skip = app.buttons["跳至终场 ›"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 15))
+        skip.tap()
+        app.buttons["8×"].tap()
+        app.buttons["重播"].tap()
+
+        let counter = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '已播'")).firstMatch
+        let filter = app.buttons.matching(NSPredicate(format: "label CONTAINS '仅看精彩'")).firstMatch
+        let scoreSeparator = app.staticTexts[":"].firstMatch
+        let anchors = [scoreSeparator, skip, filter]
+        let frames = anchors.map(\.frame)
+        for index in 1...2 {
+            let previous = counter.label
+            let changed = NSPredicate(format: "label != %@", previous)
+            let advanced = XCTNSPredicateExpectation(predicate: changed, object: counter)
+            wait(for: [advanced], timeout: 5)
+            XCTAssertEqual(anchors.map(\.frame), frames)
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = "直播刷新\(index)"
+            image.lifetime = .keepAlways
+            add(image)
+        }
+    }
 }

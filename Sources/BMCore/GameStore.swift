@@ -21,24 +21,77 @@ public actor GameStore {
         let version: Int
     }
 
-    private let url: URL
+    private let originalURL: URL
+    public nonisolated let slot: SaveSlot
+    private var url: URL { slot.file(relativeTo: originalURL) }
     private var current: League?
     private var revision = UUID()
     private var unsavedSteps = 0
     private var journalURL: URL { url.appendingPathExtension("advance") }
 
-    public init(url: URL) { self.url = url }
+    public init(url: URL, slot: SaveSlot = .first) {
+        self.originalURL = url
+        self.slot = slot
+    }
+
+    public static func lastSlot(at url: URL) -> SaveSlot {
+        guard let data = try? Data(contentsOf: url.appendingPathExtension("active")),
+              let number = try? JSONDecoder().decode(Int.self, from: data),
+              let slot = SaveSlot(rawValue: number),
+              FileManager.default.fileExists(atPath: slot.file(relativeTo: url).path)
+        else { return .first }
+        return slot
+    }
+
+    public func rememberSlot() throws {
+        try JSONEncoder().encode(slot.rawValue).write(to: originalURL.appendingPathExtension("active"), options: .atomic)
+    }
+
+    public func slotInfo() -> SaveSlotInfo {
+        do {
+            let preview = try currentSavePreview(createIfMissing: false)
+            return SaveSlotInfo(id: slot, state: .occupied(preview))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile
+            && !FileManager.default.fileExists(atPath: url.path) {
+            return SaveSlotInfo(id: slot, state: .empty)
+        } catch {
+            return SaveSlotInfo(id: slot, state: .unreadable)
+        }
+    }
+
+    public enum SlotWrite: Sendable {
+        case newLeague(NewLeagueOptions)
+        case imported(Data)
+    }
+
+    public func writeSlot(_ action: SlotWrite, replacing expected: SaveSlotInfo) throws -> League {
+        guard expected.id == slot, expected.state != .unreadable, slotInfo() == expected else {
+            throw GameError.unsupportedSave
+        }
+        let league: League
+        switch action {
+        case .newLeague(let options):
+            league = try Self.newLeague(options: options)
+        case .imported(let data):
+            league = try Self.decodeSave(from: data).league
+        }
+        if let previous = expected.preview {
+            try createSnapshot(title: "覆盖前备份 · \(previous.teamName) \(previous.seasonLabel)")
+        }
+        try persist(league)
+        return league
+    }
 
     public func load() throws -> Season {
         try loadLeague().season
     }
 
-    public func loadLeague() throws -> League {
+    public func loadLeague(createIfMissing: Bool = true) throws -> League {
         if let current { return current }
         let data: Data
         do {
             data = try Data(contentsOf: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile && createIfMissing {
             let league = League(season: try Season(roster: .bundled()))
             try persist(league)
             return league
@@ -414,11 +467,15 @@ public actor GameStore {
     }
 
     public func startNewLeague(options: NewLeagueOptions) throws -> League {
-        let roster = try EraScenarioCatalog.roster(for: options.scenarioID)
-        let season = try Season(roster: roster, options: options)
-        let league = League(season: season)
+        let league = try Self.newLeague(options: options)
         try persist(league)
         return league
+    }
+
+    private static func newLeague(options: NewLeagueOptions) throws -> League {
+        let roster = try EraScenarioCatalog.roster(for: options.scenarioID)
+        let season = try Season(roster: roster, options: options)
+        return League(season: season)
     }
 
     public func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int? = nil) throws -> Season {
@@ -483,8 +540,8 @@ public actor GameStore {
         return try JSONEncoder().encode(Save(version: 5, league: league))
     }
 
-    public func currentSavePreview() throws -> SavePreview {
-        let league = try loadLeague()
+    public func currentSavePreview(createIfMissing: Bool = true) throws -> SavePreview {
+        let league = try loadLeague(createIfMissing: createIfMissing)
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
             ?? (try? JSONEncoder().encode(Save(version: 5, league: league)).count)
             ?? 0
@@ -571,7 +628,8 @@ public actor GameStore {
     }
 
     private var snapshotsDirectory: URL {
-        url.deletingLastPathComponent().appendingPathComponent("snapshots", isDirectory: true)
+        let folder = slot == .first ? "snapshots" : "snapshots-\(slot.rawValue)"
+        return originalURL.deletingLastPathComponent().appendingPathComponent(folder, isDirectory: true)
     }
 
     private var playerLibraryURL: URL {

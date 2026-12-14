@@ -24,14 +24,15 @@ struct LineupDesk: View {
     @State private var debugCleared = false
     @State private var didInspectDebugScene = false
 
-    private var playersByID: [Int: Player] { Dictionary(uniqueKeysWithValues: season.roster(team.id).map { ($0.id, $0) }) }
-    private var slots: [RotationSlot] { debugCleared ? [] : season.rotation(team.id) }
-    private var starters: [RotationSlot] { slots.filter(\.starter) }
-    private var bench: [RotationSlot] { slots.filter { !$0.starter } }
-    private var resting: [Player] { season.roster(team.id).filter { !Set(slots.map(\.playerID)).contains($0.id) }.sorted { $0.rating > $1.rating } }
-    private var complete: Bool { starters.count == 5 && Set(starters.map(\.position)).count == 5 }
-
     var body: some View {
+        let roster = season.roster(team.id)
+        let playersByID = Dictionary(uniqueKeysWithValues: roster.map { ($0.id, $0) })
+        let slots = debugCleared ? [] : season.rotation(team.id)
+        let starters = slots.filter(\.starter)
+        let bench = slots.filter { !$0.starter }
+        let activeIDs = Set(slots.map(\.playerID))
+        let resting = roster.filter { !activeIDs.contains($0.id) }.sorted { $0.rating > $1.rating }
+        let complete = starters.count == 5 && Set(starters.map(\.position)).count == 5
         VStack(spacing: 0) {
             if !complete {
                 (
@@ -53,8 +54,8 @@ struct LineupDesk: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    lineupGroup(title: "首发", count: "\(starters.count)/5", players: starters, starter: true)
-                    lineupGroup(title: "替补", count: "\(bench.count)/5", players: bench, starter: false)
+                    lineupGroup(title: "首发", count: "\(starters.count)/5", players: starters, starter: true, playersByID: playersByID)
+                    lineupGroup(title: "替补", count: "\(bench.count)/5", players: bench, starter: false, playersByID: playersByID)
                     lineupGroup(title: "轮休", count: "\(resting.count) 人", players: [], starter: false, restingPlayers: resting)
                 }
                 .padding(.horizontal, 14)
@@ -67,7 +68,7 @@ struct LineupDesk: View {
             PlacementSheet(
                 season: season,
                 team: team,
-                players: season.roster(team.id),
+                players: roster,
                 slots: slots,
                 request: request
             ) { updated in
@@ -75,7 +76,7 @@ struct LineupDesk: View {
             }
         }
         .sheet(isPresented: $showingMinutes) {
-            MinutesSheet(slots: slots, players: season.roster(team.id)) { persist($0) }
+            MinutesSheet(slots: slots, players: roster) { persist($0) }
         }
         .confirmationDialog("清除阵容？", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("清除", role: .destructive) { persist([]) }
@@ -91,6 +92,7 @@ struct LineupDesk: View {
         count: String,
         players: [RotationSlot],
         starter: Bool,
+        playersByID: [Int: Player] = [:],
         restingPlayers: [Player] = []
     ) -> some View {
         let groupPlayers = title == "轮休" ? restingPlayers : players.compactMap { playersByID[$0.playerID] }

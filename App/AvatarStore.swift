@@ -12,23 +12,27 @@ enum AvatarReference: Codable, Equatable {
 @MainActor
 final class AvatarStore: ObservableObject {
     @Published private var references: [String: AvatarReference] = [:]
-    @Published private var namespace: UUID?
+    @Published private var namespace: String?
     private let root: URL
     private var manifestURL: URL { root.appendingPathComponent("avatars.json") }
     private var customURL: URL { root.appendingPathComponent("custom_avatars", isDirectory: true) }
+    private let images = NSCache<NSString, UIImage>()
 
     init(root: URL = .applicationSupportDirectory) {
         self.root = root
+        images.countLimit = 24
         if let data = try? Data(contentsOf: manifestURL),
            let decoded = try? JSONDecoder().decode([String: AvatarReference].self, from: data) {
             references = decoded
         }
     }
 
-    func bindSeason(_ season: Season?) {
-        guard namespace != season?.avatarNamespace else { return }
-        namespace = season?.avatarNamespace
-        guard let season else { return }
+    func bindSeason(_ season: Season?, slot: SaveSlot = .first) {
+        let prefix = slot == .first ? "" : "slot-\(slot.rawValue):"
+        let next = season.map { prefix + $0.avatarNamespace.uuidString }
+        guard namespace != next else { return }
+        namespace = next
+        guard let season, slot == .first else { return }
         let legacy = references.keys.compactMap(Int.init)
         guard !legacy.isEmpty else { return }
         let active = Set(season.players.map(\.id))
@@ -42,7 +46,7 @@ final class AvatarStore: ObservableObject {
     }
 
     private func key(_ playerID: Int) -> String {
-        "\(namespace?.uuidString ?? "unbound"):\(playerID)"
+        "\(namespace ?? "unbound"):\(playerID)"
     }
 
     func reference(for playerID: Int) -> AvatarReference? { references[key(playerID)] }
@@ -53,11 +57,16 @@ final class AvatarStore: ObservableObject {
         switch reference(for: playerID) {
         case .card(let id): return assets.playerImage(id)
         case .history(let path): return assets.rookieImage(path)
-        case .custom(let file):
-            guard let data = try? Data(contentsOf: customURL.appendingPathComponent(file)) else { return nil }
-            return UIImage(data: data)
+        case .custom(let file): return customImage(file)
         case nil: return assets.playerImage(playerID, imageID: imageID)
         }
+    }
+
+    func customImage(_ file: String) -> UIImage? {
+        if let cached = images.object(forKey: file as NSString) { return cached }
+        guard let image = UIImage(contentsOfFile: customURL.appendingPathComponent(file).path) else { return nil }
+        images.setObject(image, forKey: file as NSString)
+        return image
     }
 
     func set(_ reference: AvatarReference?, for playerID: Int) throws {

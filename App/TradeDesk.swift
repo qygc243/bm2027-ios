@@ -44,7 +44,7 @@ struct TradeDesk: View {
     @State private var incomingPicks: Set<TradePick> = []
     @State private var activeSheet: TradeDeskSheet?
     @State private var playerDetailRequest: PlayerDetailRequest?
-    @State private var longPressedPlayerID: Int?
+    @State private var sheetPlayerDetail: PlayerDetailRequest?
     @State private var historyFilter = "全部"
     @State private var cachedEvaluation: TradeEvaluation?
 
@@ -95,27 +95,19 @@ struct TradeDesk: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.background.ignoresSafeArea()
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    tabPicker
-                    if !season.tradeWindowOpen {
-                        closedWindowBanner
-                    }
-                    switch tab {
-                    case .desk:
-                        deskContent
-                    case .received:
-                        receivedContent
-                    case .history:
-                        historyContent
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            tabPicker
+            if !season.tradeWindowOpen {
+                closedWindowBanner
+            }
+            switch tab {
+            case .desk:
+                deskContent
+            case .received:
+                receivedContent
+            case .history:
+                historyContent
             }
         }
         .onAppear { refreshEvaluation() }
@@ -151,8 +143,9 @@ struct TradeDesk: View {
                         }
                         activeSheet = nil
                     },
-                    onPlayerDetail: openPlayerDetail
+                    onPlayerDetail: { sheetPlayerDetail = PlayerDetailRequest(playerID: $0) }
                 )
+                .fullScreenCover(item: $sheetPlayerDetail, content: playerDetail)
                 .environmentObject(assets)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -170,27 +163,24 @@ struct TradeDesk: View {
                             clearPackage()
                         }
                     },
-                    onPlayerDetail: openPlayerDetail
+                    onPlayerDetail: { sheetPlayerDetail = PlayerDetailRequest(playerID: $0) }
                 )
+                .fullScreenCover(item: $sheetPlayerDetail, content: playerDetail)
                 .environmentObject(assets)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
         }
-        .fullScreenCover(item: $playerDetailRequest, onDismiss: {
-            longPressedPlayerID = nil
-        }) { request in
-            PlayerDetailSheet(
-                playerID: request.playerID,
-                season: season,
-                team: detailTeam(for: request.playerID)
-            )
+        .fullScreenCover(item: $playerDetailRequest, content: playerDetail)
+        .onAppear(perform: consumePendingTradeTarget)
+        .onChange(of: game.pendingTradeTargetPlayerID) { _ in consumePendingTradeTarget() }
+    }
+
+    private func playerDetail(_ request: PlayerDetailRequest) -> some View {
+        PlayerDetailSheet(playerID: request.playerID, season: season, team: detailTeam(for: request.playerID))
             .environmentObject(game)
             .environmentObject(themeStore)
             .environmentObject(assets)
-        }
-        .onAppear(perform: consumePendingTradeTarget)
-        .onChange(of: game.pendingTradeTargetPlayerID) { _ in consumePendingTradeTarget() }
     }
 
     private func consumePendingTradeTarget() {
@@ -209,32 +199,18 @@ struct TradeDesk: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            TeamMark(team: team, size: 44)
-                .environmentObject(assets)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(team.code) / 交易")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                Text("交易")
-                    .font(.system(size: 26, weight: .heavy))
-                    .tracking(-0.5)
-                    .foregroundStyle(Theme.ink)
+        HStack(spacing: 9) {
+            if assets.teamLogo(team.id) != nil {
+                TeamMark(team: team, size: 58)
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(season.tradeWindowStatus)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(season.tradeWindowOpen ? Theme.mint : Theme.muted)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(2)
-                Text(tradeDate(season.day))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-            }
-            .frame(maxWidth: 150, alignment: .trailing)
+            DeskHeader(overline: "\(team.code) / 球队运营", title: "交易", subtitle: tradeDate(season.day))
+            Text(season.tradeWindowStatus)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(season.tradeWindowOpen ? Theme.mint : Theme.muted)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .frame(maxWidth: 150, alignment: .trailing)
         }
-        .padding(.vertical, 2)
     }
 
     private var tabPicker: some View {
@@ -671,8 +647,8 @@ struct TradeDesk: View {
             .sorted { $0.id < $1.id }
         let userRosterBefore = season.roster(team.id).count
         let rosterAfter = userRosterBefore - givingPlayers.count + incomingPlayers.count
-        let givingSalary = givingPlayers.reduce(0) { $0 + playerSalary($1) }
-        let incomingSalary = incomingPlayers.reduce(0) { $0 + playerSalary($1) }
+        let givingSalary = givingPlayers.reduce(0) { $0 + season.tradeSalary($1) }
+        let incomingSalary = incomingPlayers.reduce(0) { $0 + season.tradeSalary($1) }
         let salaryChange = incomingSalary - givingSalary
         let valid = offerStillValid(offer)
 
@@ -823,7 +799,7 @@ struct TradeDesk: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            Text("\(tradeSalaryMoney(playerSalary(player)))×\(max(1, playerYears(player)))")
+            Text(season.tradeContractText(player))
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
@@ -994,7 +970,7 @@ struct TradeDesk: View {
                         compactPlayerRow(player, onLongPress: onPlayerDetail, notes: playerAssetNotes(player))
                     }
                     ForEach(picks, id: \.key) { pick in
-                        compactPickRow(pick, holderID: team.id, note: pickAssetNote(pick))
+                        compactPickRow(pick, holderID: season.owner(of: pick), note: pickAssetNote(pick))
                     }
                 }
             }
@@ -1017,7 +993,7 @@ struct TradeDesk: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
-                Text(money(players.reduce(0) { $0 + playerSalary($1) }))
+                Text(tradeSalaryMoney(players.reduce(0) { $0 + season.tradeSalary($1) }))
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
@@ -1054,7 +1030,7 @@ struct TradeDesk: View {
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
                         .foregroundStyle(Theme.mint)
                 }
-                Text("\(money(playerSalary(player)))×\(max(1, playerYears(player)))")
+                Text(season.tradeContractText(player))
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -1071,7 +1047,7 @@ struct TradeDesk: View {
         }
     }
 
-    private func compactPickRow(_ pick: TradePick, holderID: Int? = nil, note: String? = nil) -> some View {
+    private func compactPickRow(_ pick: TradePick, holderID: Int, note: String? = nil) -> some View {
         HStack(alignment: .top, spacing: 8) {
             pickYearBadge(pick, size: 34)
             VStack(alignment: .leading, spacing: 2) {
@@ -1264,39 +1240,18 @@ struct TradeDesk: View {
         !incomingIDs.isEmpty || !incomingPicks.isEmpty
     }
 
-    private func rosterLimitPasses(before: Int, after: Int) -> Bool {
-        !(after > SalaryRules.rosterMax && after > before)
-            && !(after < SalaryRules.rosterMin && after < before)
-    }
-
     private func offerStillValid(_ offer: IncomingTradeOffer) -> Bool {
         let partnerIDs = Set(season.roster(offer.teamID).map(\.id))
         let userIDs = Set(season.roster(team.id).map(\.id))
         let playerAssetsRemain = offer.userIncomingIDs.isSubset(of: partnerIDs)
             && offer.userOutgoingIDs.isSubset(of: userIDs)
-        let partnerPicks = Set(season.tradablePicks(of: offer.teamID).map(\.key))
-        let userPicks = Set(season.tradablePicks(of: team.id).map(\.key))
         return playerAssetsRemain
-            && offer.userIncomingPicks.allSatisfy { partnerPicks.contains($0.key) }
-            && offer.userOutgoingPicks.allSatisfy { userPicks.contains($0.key) }
+            && offer.userIncomingPicks.allSatisfy { season.isTradable($0, from: offer.teamID) }
+            && offer.userOutgoingPicks.allSatisfy { season.isTradable($0, from: team.id) }
     }
 
     private func tradeDate(_ day: Int) -> String {
         fixtureDate(season.leagueCalendar.date(of: day))
-    }
-
-    private func playerSalary(_ player: Player) -> Int {
-        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.salary }
-        return player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
-    }
-
-    private func playerYears(_ player: Player) -> Int {
-        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.contractYears }
-        return player.pendingContract?.years ?? (player.contractYears - 1)
-    }
-
-    private func money(_ amount: Int) -> String {
-        tradeSalaryMoney(amount)
     }
 
     private func signedTradeSalary(_ amount: Int) -> String {
@@ -1376,7 +1331,6 @@ struct TradeDesk: View {
     }
 
     private func openPlayerDetail(_ playerID: Int) {
-        longPressedPlayerID = playerID
         playerDetailRequest = PlayerDetailRequest(playerID: playerID)
     }
 
@@ -1397,8 +1351,6 @@ struct TradeDesk: View {
 private struct TradeAssetPicker: View {
     let season: Season
     let teamID: Int
-    let selectedPlayerIDs: Set<Int>
-    let selectedPicks: Set<TradePick>
     let title: String
     let onSave: (Set<Int>, Set<TradePick>) -> Void
     let onPlayerDetail: (Int) -> Void
@@ -1420,8 +1372,6 @@ private struct TradeAssetPicker: View {
     ) {
         self.season = season
         self.teamID = teamID
-        self.selectedPlayerIDs = selectedPlayerIDs
-        self.selectedPicks = selectedPicks
         self.title = title
         self.onSave = onSave
         self.onPlayerDetail = onPlayerDetail
@@ -1477,7 +1427,7 @@ private struct TradeAssetPicker: View {
                                             .font(.system(size: 14, weight: .heavy, design: .rounded))
                                             .foregroundStyle(Theme.mint)
                                     }
-                                    Text("\(player.position.code) · \(player.age) 岁 · \(money(playerSalary(player)))×\(max(1, playerYears(player)))")
+                                    Text("\(player.position.code) · \(player.age) 岁 · \(season.tradeContractText(player))")
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(Theme.muted)
                                 }
@@ -1562,20 +1512,6 @@ private struct TradeAssetPicker: View {
             picks.insert(pick)
         }
     }
-
-    private func playerSalary(_ player: Player) -> Int {
-        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.salary }
-        return player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
-    }
-
-    private func playerYears(_ player: Player) -> Int {
-        guard season.day > season.leagueCalendar.tradeDeadlineDay else { return player.contractYears }
-        return player.pendingContract?.years ?? (player.contractYears - 1)
-    }
-
-    private func money(_ amount: Int) -> String {
-        tradeSalaryMoney(amount)
-    }
 }
 
 private struct TradePartnerPicker: View {
@@ -1651,18 +1587,15 @@ private func tradePickSort(_ lhs: TradePick, _ rhs: TradePick) -> Bool {
     return lhs.originalTeamID < rhs.originalTeamID
 }
 
-private func tradePickTitle(_ pick: TradePick, season: Season) -> String {
+func tradePickTitle(_ pick: TradePick, season: Season) -> String {
     let round = pick.round == 1 ? "首轮" : "次轮"
     let original = season.team(pick.originalTeamID)?.name ?? "球队"
     return "\(String(pick.draftYear)) \(round)（\(original)）"
 }
 
-private func tradePickHolder(_ pick: TradePick, season: Season, holderID: Int? = nil) -> String {
-    let currentHolderID = holderID ?? season.teams.first {
-        season.tradablePicks(of: $0.id).contains(pick)
-    }?.id
-    guard let currentHolderID, let holder = season.team(currentHolderID) else { return "持有者未知" }
-    return currentHolderID == pick.originalTeamID ? "\(holder.name)自有" : "\(holder.name)持有"
+func tradePickHolder(_ pick: TradePick, season: Season, holderID: Int) -> String {
+    guard let holder = season.team(holderID) else { return "持有者未知" }
+    return holderID == pick.originalTeamID ? "\(holder.name)自有" : "\(holder.name)持有"
 }
 
 func tradePositionLabel(_ range: ClosedRange<Int>) -> String {
@@ -1672,4 +1605,25 @@ func tradePositionLabel(_ range: ClosedRange<Int>) -> String {
 private func tradePickRange(_ pick: TradePick, season: Season) -> String {
     let range = season.tradeValueRange(for: pick)
     return tradePositionLabel(range)
+}
+
+func rosterLimitPasses(before: Int, after: Int) -> Bool {
+    !(after > SalaryRules.rosterMax && after > before)
+        && !(after < SalaryRules.rosterMin && after < before)
+}
+
+extension Season {
+    func tradeSalary(_ player: Player) -> Int {
+        guard day > leagueCalendar.tradeDeadlineDay else { return player.salary }
+        return player.pendingContract?.salary ?? (player.contractYears >= 2 ? player.salary : 0)
+    }
+
+    func tradeYears(_ player: Player) -> Int {
+        guard day > leagueCalendar.tradeDeadlineDay else { return player.contractYears }
+        return player.pendingContract?.years ?? (player.contractYears - 1)
+    }
+
+    func tradeContractText(_ player: Player) -> String {
+        "\(tradeSalaryMoney(tradeSalary(player)))×\(max(1, tradeYears(player)))"
+    }
 }

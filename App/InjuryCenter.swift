@@ -24,7 +24,6 @@ struct InjuryCenter: View {
     let season: Season
     let team: Team
 
-    @Environment(\.dismiss) private var dismiss
     @State private var section: InjuryCenterSection = .current
     @State private var leagueFilter: InjuryLeagueFilter = .all
     @State private var historyScope: InjuryHistoryScope = .myTeam
@@ -73,27 +72,6 @@ struct InjuryCenter: View {
         .scrollIndicators(.hidden)
         .background(Theme.background)
         .navigationTitle("伤病中心")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden()
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    dismiss()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("更多")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    .fixedSize()
-                    .foregroundStyle(Theme.mint)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("更多")
-            }
-        }
     }
 
     private var sectionPicker: some View {

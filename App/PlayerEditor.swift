@@ -1,10 +1,28 @@
 import BMCore
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UIKit
 
 enum PlayerEditorScene: String {
     case basic, skills, loyalty, avatar, crop
+}
+
+enum AvatarPhoto {
+    static func decode(_ data: Data) async -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard !Task.isCancelled,
+              let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2160,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
 }
 
 @MainActor
@@ -22,7 +40,7 @@ struct PlayerEditorView: View {
     @State private var baseline: PlayerEdit
     @State private var showLoyalty = false
     @State private var showAvatars = false
-    @State private var showCrop = false
+    @State private var photoFailed = false
     @State private var cropImage: UIImage?
     @State private var cropData: Data?
     @State private var photo: PhotosPickerItem?
@@ -91,33 +109,19 @@ struct PlayerEditorView: View {
                     if scene == .skills { proxy.scrollTo("skills", anchor: .top) }
                     if scene == .loyalty { showLoyalty = true }
                     if scene == .avatar { showAvatars = true }
-                    if scene == .crop { cropImage = Self.sampleCropImage(); showCrop = true }
+                    if scene == .crop { cropImage = Self.sampleCropImage(); showAvatars = true }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showLoyalty) { loyaltyPicker }
-        .sheet(isPresented: $showAvatars) { avatarPicker }
-        .fullScreenCover(isPresented: $showCrop) {
-            if let cropImage {
-                AvatarCropView(image: cropImage) {
-                    cropData = $0
-                    pendingReference = nil
-                    pendingDefault = false
-                    showCrop = false
-                }
-            }
-        }
-        .onChange(of: photo) { item in
-            Task {
-                if let data = try? await item?.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    cropImage = image
-                    showAvatars = false
-                    await Task.yield()
-                    showCrop = true
-                }
-            }
+        .sheet(isPresented: $showAvatars, onDismiss: {
+            photo = nil
+            cropImage = nil
+            photoFailed = false
+        }) {
+            avatarSheet
         }
         .confirmationDialog("放弃修改？", isPresented: $discard, titleVisibility: .visible) {
             Button("放弃修改", role: .destructive) { dismiss() }
@@ -214,9 +218,7 @@ struct PlayerEditorView: View {
         switch pendingReference {
         case .card(let id): return assets.playerImage(id)
         case .history(let path): return assets.rookieImage(path)
-        case .custom(let file):
-            let url = URL.applicationSupportDirectory.appendingPathComponent("custom_avatars").appendingPathComponent(file)
-            return (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
+        case .custom(let file): return avatars.customImage(file)
         case nil: return avatars.image(for: playerID, assets: assets)
         }
     }
@@ -353,11 +355,49 @@ struct PlayerEditorView: View {
         }.padding(14).presentationDetents([.medium, .large])
     }
 
+    private var avatarSheet: some View {
+        ZStack {
+            avatarPicker
+                .allowsHitTesting(photo == nil && cropImage == nil)
+                .accessibilityHidden(photo != nil || cropImage != nil)
+            if let cropImage {
+                AvatarCropView(image: cropImage, cancel: { self.cropImage = nil }) { data in
+                    cropData = data
+                    pendingReference = nil
+                    pendingDefault = false
+                    showAvatars = false
+                }
+            } else if photo != nil {
+                VStack(spacing: 16) {
+                    ProgressView("正在读取照片…")
+                    Button("取消") { photo = nil }
+                }
+                .padding(24)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+        .presentationDetents([.large])
+        .task(id: photo) {
+            guard let item = photo else { return }
+            let data = try? await item.loadTransferable(type: Data.self)
+            let image: UIImage? = if let data { await AvatarPhoto.decode(data) } else { nil }
+            guard !Task.isCancelled, photo == item, showAvatars else { return }
+            photo = nil
+            cropImage = image
+            photoFailed = image == nil
+        }
+        .alert("无法读取照片", isPresented: $photoFailed) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("请确认照片已下载到本机，或换一张图片重试。原头像未改变。")
+        }
+    }
+
     private var avatarPicker: some View {
         NavigationStack {
             VStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    PhotosPicker(selection: $photo, matching: .images) {
+                    PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
                         Text("从相册选择").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.onAccent)
                             .frame(maxWidth: .infinity).padding(8).background(Theme.mint, in: RoundedRectangle(cornerRadius: 10))
                     }
@@ -402,9 +442,7 @@ struct PlayerEditorView: View {
                             }
                         } else {
                             ForEach(avatars.customFiles, id: \.self) { file in
-                                let url = URL.applicationSupportDirectory.appendingPathComponent("custom_avatars").appendingPathComponent(file)
-                                let image = (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
-                                avatarTile(name: "我的图片", image: image, selected: selectedAvatar == .custom(file)) {
+                                avatarTile(name: "我的图片", image: avatars.customImage(file), selected: selectedAvatar == .custom(file)) {
                                     pendingReference = .custom(file); pendingDefault = false; cropData = nil; showAvatars = false
                                 }
                             }
@@ -413,7 +451,7 @@ struct PlayerEditorView: View {
                 }
             }.padding(12).background(Theme.background)
                 .navigationTitle("换头像").navigationBarTitleDisplayMode(.inline)
-        }.presentationDetents([.large])
+        }
     }
 
     private var selectedAvatar: AvatarReference {
@@ -482,8 +520,9 @@ private extension View {
 @MainActor
 private struct AvatarCropView: View {
     let image: UIImage
+    let cancel: () -> Void
     let save: (Data) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @State private var encodingFailed = false
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var baseScale: CGFloat = 1
@@ -493,11 +532,15 @@ private struct AvatarCropView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("取消") { dismiss() }.font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Button("取消", action: cancel).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    .accessibilityIdentifier("cancel-avatar-crop")
                 Spacer()
                 Text("调整头像").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
                 Spacer()
-                Button("完成") { save(crop().pngData() ?? Data()) }
+                Button("完成") {
+                    if let data = crop().pngData() { save(data) }
+                    else { encodingFailed = true }
+                }
                     .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 14).padding(.vertical, 5).background(Theme.mint, in: Capsule())
             }.padding(.horizontal, 16).frame(height: 42)
@@ -525,11 +568,16 @@ private struct AvatarCropView: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 14).background(Theme.background)
         }
         .background(Theme.background.ignoresSafeArea())
+        .alert("无法生成头像，请换一张照片重试", isPresented: $encodingFailed) {
+            Button("知道了", role: .cancel) {}
+        }
     }
 
     private func crop() -> UIImage {
         let size = CGSize(width: 400, height: 539)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { _ in
             let fit = max(size.width / image.size.width, size.height / image.size.height) * scale
             let width = image.size.width * fit

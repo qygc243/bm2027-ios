@@ -202,12 +202,14 @@ struct LaunchHomeDesk: View {
                     .font(.system(size: 12))
                 }
                 Spacer(minLength: 4)
-                Text(activeSeason.difficulty.title)
+                Text("存档 \(game.activeSlot.rawValue) · \(activeSeason.difficulty.title)")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.mint)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(Theme.active, in: Capsule())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 11)

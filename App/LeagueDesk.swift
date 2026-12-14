@@ -311,8 +311,7 @@ struct LeagueDesk: View {
             if let selectedHistorySummary {
                 SeasonSummaryDesk(season: season, archives: archives, team: team, initialYear: selectedHistorySummary.startYear)
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             }
         }
     }

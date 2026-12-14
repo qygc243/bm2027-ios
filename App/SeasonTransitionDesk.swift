@@ -85,8 +85,6 @@ struct SeasonTransitionDesk: View {
             }
             .scrollIndicators(.hidden)
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
     }
 
     private var reportPicker: some View {

@@ -78,8 +78,7 @@ struct SeasonSummaryDesk: View {
                                 initialYear: summary.startYear
                             )
                             .environmentObject(game)
-                            .navigationBarTitleDisplayMode(.inline)
-                            .toolbar(.visible, for: .navigationBar)
+                            .deskNavigationBar()
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "arrow.up.forward.circle.fill")

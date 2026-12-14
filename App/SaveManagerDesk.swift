@@ -28,6 +28,175 @@ struct PendingSaveImport: Identifiable {
 }
 
 @MainActor
+private struct SaveSlotCards: View {
+    @EnvironmentObject private var game: GameController
+    let slots: [SaveSlotInfo]
+    let selection: SaveSlot?
+    let choosingDestination: Bool
+    let onTap: (SaveSlotInfo) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if slots.isEmpty {
+                ProgressView("正在读取存档位…").frame(maxWidth: .infinity, minHeight: 170)
+            }
+            ForEach(slots) { slot in
+                let selected = selection == slot.id
+                let active = game.activeSlot == slot.id
+                Button { onTap(slot) } label: {
+                    HStack(spacing: 12) {
+                        Text(String(format: "%02d", slot.id.rawValue))
+                            .font(.system(size: 17, weight: .heavy, design: .rounded))
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                            .frame(width: 38, height: 38)
+                            .background(selected ? Theme.mint : Theme.chip, in: RoundedRectangle(cornerRadius: 11))
+                        VStack(alignment: .leading, spacing: 4) {
+                            switch slot.state {
+                            case .occupied(let p):
+                                HStack(spacing: 6) {
+                                    Text("\(p.teamCity) \(p.teamName)")
+                                    if active {
+                                        Text("当前").font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(Theme.mint)
+                                    }
+                                }
+                                Text("\(p.seasonLabel) · \(p.phaseTitle) · \(p.wins)胜\(p.losses)负")
+                                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.muted)
+                            case .empty:
+                                Text("空存档位").foregroundStyle(selected ? Theme.mint : Theme.muted)
+                            case .unreadable:
+                                Text("无法读取 · 已保护原档").foregroundStyle(Theme.loss)
+                            }
+                        }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                        Spacer(minLength: 2)
+                        Image(systemName: icon(slot, selected: selected))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(selected ? Theme.mint : Theme.muted)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .background(selected ? Theme.active : Theme.panel, in: RoundedRectangle(cornerRadius: 15))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 15)
+                            .strokeBorder(selected ? Theme.mint.opacity(0.48) : Theme.line,
+                                          style: StrokeStyle(lineWidth: 1, dash: slot.state == .empty && !selected ? [5, 4] : []))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("save-slot-\(slot.id.rawValue)")
+                .disabled(game.busy || slot.state == .unreadable)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityHint(!choosingDestination && active ? "返回当前生涯" : "")
+            }
+        }
+    }
+
+    private func icon(_ slot: SaveSlotInfo, selected: Bool) -> String {
+        if slot.state == .unreadable { return "lock" }
+        if selected { return "checkmark.circle.fill" }
+        if choosingDestination { return "circle" }
+        return slot.state == .empty ? "plus" : "arrow.right"
+    }
+}
+
+@MainActor
+struct SaveDestinationSheet: View {
+    let title: String
+    let action: GameStore.SlotWrite
+    var preferred: SaveSlot? = nil
+    let onSuccess: () -> Void
+    @EnvironmentObject private var game: GameController
+    @Environment(\.dismiss) private var dismiss
+    @State private var slots: [SaveSlotInfo] = []
+    @State private var selection: SaveSlotInfo?
+    @State private var confirm = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("选择存档位").font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.ink)
+                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Theme.ink).frame(width: 34, height: 34)
+                        .background(Theme.chip, in: Circle())
+                }
+            }
+            SaveSlotCards(slots: slots, selection: selection?.id, choosingDestination: true) {
+                selection = $0
+            }
+            Text(selection?.preview == nil ? "每个存档位独立保存进度和快照。" : "覆盖前自动备份，最多保留最近 5 个快照。")
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Button {
+                if selection?.preview != nil { confirm = true } else { save() }
+            } label: {
+                Text(game.busy ? "正在保存…" : buttonTitle)
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(Theme.onAccent)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(Theme.mint, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .disabled(selection == nil)
+            .opacity(selection == nil ? 0.45 : 1)
+            .accessibilityIdentifier("confirm-slot")
+        }
+        .disabled(game.busy)
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background.ignoresSafeArea())
+        .presentationDetents([.height(430), .large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(game.busy)
+        .task {
+            slots = await game.saveSlots()
+            let empty = slots.filter { $0.state == .empty }
+            selection = empty.first { $0.id == preferred } ?? empty.first
+        }
+        .alert("覆盖存档 \(selection?.id.rawValue ?? 0)？", isPresented: $confirm) {
+            Button("取消", role: .cancel) {}
+            Button("备份并覆盖", role: .destructive) { save() }
+        } message: {
+            if let p = selection?.preview {
+                Text("将替换\(p.seasonLabel) 的\(p.teamName)生涯。若快照已满，最早的快照会被移除。其他存档位不受影响。")
+            }
+        }
+        .alert("存档未写入", isPresented: $failed) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("请检查可用空间和原档备份状态，再重新选择存档位。")
+        }
+    }
+
+    private var buttonTitle: String {
+        guard let selection else { return "请选择存档位" }
+        if selection.preview != nil { return "覆盖存档 \(selection.id.rawValue)…" }
+        if case .imported = action { return "导入到 \(selection.id.rawValue) 号位" }
+        return "存入 \(selection.id.rawValue) 号位并开始执教"
+    }
+
+    private func save() {
+        guard let selection else { return }
+        Task {
+            if await game.writeSlot(selection, action: action) {
+                dismiss()
+                onSuccess()
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+@MainActor
 struct SaveManagerDesk: View {
     let season: Season
     let team: Team
@@ -40,6 +209,8 @@ struct SaveManagerDesk: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var currentPreview: SavePreview?
+    @State private var slots: [SaveSlotInfo] = []
+    @State private var newSlot: SaveSlot?
     @State private var snapshotReadFailed = false
     @State private var snapshots: [SaveSnapshot] = []
     @State private var exportDoc: SaveArchiveDocument?
@@ -90,6 +261,26 @@ struct SaveManagerDesk: View {
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.mint.opacity(0.3), lineWidth: 1))
                         }
 
+                        HStack {
+                            Text("生涯存档").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.ink)
+                            Spacer()
+                            Text("点选切换 · 空位新建").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        }
+                        SaveSlotCards(slots: slots, selection: game.activeSlot, choosingDestination: false) { slot in
+                            if slot.id == game.activeSlot {
+                                dismiss()
+                            } else if slot.state == .empty {
+                                newSlot = slot.id
+                            } else {
+                                Task {
+                                    guard await game.switchSlot(to: slot.id) else {
+                                        showToast("未能切换，已保留原存档")
+                                        return
+                                    }
+                                    dismiss()
+                                }
+                            }
+                        }
                         currentSaveHero
                         fileIOCard
                         snapshotsCard
@@ -101,6 +292,10 @@ struct SaveManagerDesk: View {
             }
         }
         .navigationTitle(isModal ? "" : "存档管理")
+        .disabled(game.busy)
+        .fullScreenCover(item: $newSlot) { slot in
+            NewCareerDesk(season: activeSeason, preferredSlot: slot)
+        }
         .task {
             await reloadData()
             #if DEBUG
@@ -204,18 +399,10 @@ struct SaveManagerDesk: View {
         .fullScreenCover(item: $pendingImport) { pending in
             ImportPreviewDesk(
                 pending: pending,
-                currentTeam: activeTeam,
                 teams: activeSeason.teams,
-                onConfirm: { backupFirst in
+                onSuccess: {
+                    pendingImport = nil
                     Task {
-                        let backupTitle = backupFirst ? "导入前自动备份（\(activeTeam.name)）" : nil
-                        guard let newCode = await game.importSaveData(pending.data, backupTitle: backupTitle) else {
-                            pendingImport = nil
-                            showToast("导入未完成，请检查存档与备份状态")
-                            return
-                        }
-                        themeStore.setTeamCode(newCode)
-                        pendingImport = nil
                         await reloadData()
                         showToast("已导入「\(pending.preview.teamCity) \(pending.preview.teamName)」存档")
                     }
@@ -227,6 +414,7 @@ struct SaveManagerDesk: View {
     }
 
     private func reloadData() async {
+        slots = await game.saveSlots()
         currentPreview = await game.fetchSavePreview()
         let list = await game.fetchSaveSnapshots()
         snapshotReadFailed = list == nil
@@ -273,7 +461,7 @@ struct SaveManagerDesk: View {
                         Text("\(activeTeam.city) \(activeTeam.name)")
                             .font(.system(size: 16, weight: .heavy))
                             .foregroundStyle(Theme.ink)
-                        Text("当前存档")
+                        Text("存档 \(game.activeSlot.rawValue)")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Theme.mint)
                             .padding(.horizontal, 6)
@@ -497,9 +685,9 @@ struct SaveManagerDesk: View {
 @MainActor
 private struct ImportPreviewDesk: View {
     let pending: PendingSaveImport
-    let currentTeam: Team
     let teams: [Team]
-    let onConfirm: (Bool) -> Void
+    let onSuccess: () -> Void
+    @State private var chooseSlot = false
 
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var themeStore: ThemeStore
@@ -593,23 +781,10 @@ private struct ImportPreviewDesk: View {
                         .padding(14)
                         .deskCard()
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("导入将替换当前正在进行的存档")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Color(red: 0.72, green: 0.36, blue: 0.02))
-                            Text("建议先将当前\(currentTeam.name)进度存为「本地快照」，再执行覆盖导入，以便随时切回。")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.muted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(Theme.warm, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.warmBorder, lineWidth: 1))
-
                         Button {
-                            onConfirm(false)
+                            chooseSlot = true
                         } label: {
-                            Text("确认导入并载入\(p.teamName)存档")
+                            Text("选择导入存档位")
                                 .font(.system(size: 15, weight: .heavy))
                                 .foregroundStyle(Theme.onAccent)
                                 .frame(maxWidth: .infinity)
@@ -618,18 +793,10 @@ private struct ImportPreviewDesk: View {
                         }
                         .buttonStyle(.plain)
 
-                        Button {
-                            onConfirm(true)
-                        } label: {
-                            Text("先保存当前快照后再导入")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(Theme.mint)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.mint.opacity(0.32), lineWidth: 1))
+                        .sheet(isPresented: $chooseSlot) {
+                            SaveDestinationSheet(title: "导入 · \(p.teamName) · \(p.seasonLabel)",
+                                                 action: .imported(pending.data), onSuccess: onSuccess)
                         }
-                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 24)

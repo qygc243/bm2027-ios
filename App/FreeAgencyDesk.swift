@@ -30,12 +30,7 @@ struct FreeAgencyDesk: View {
 
     private var season: Season { game.season ?? initialSeason }
     private var isBidDay: Bool { season.day == season.leagueCalendar.freeAgencyDay && !season.freeAgencyResolved }
-    private var signingOpen: Bool {
-        (season.phase == .freeAgency
-            && season.day > season.leagueCalendar.freeAgencyDay
-            && season.day <= season.leagueCalendar.freeAgencyLastDay)
-            || (season.phase == .regularSeason && season.day <= season.lastDay)
-    }
+    private var signingOpen: Bool { season.isFreeAgencySigningWindow }
 
     var body: some View {
         ZStack {
@@ -1125,6 +1120,7 @@ private struct FreeAgencyNegotiationSheet: View {
     @State private var step: Double
     @State private var contentHeight: CGFloat = 0
     @State private var playerDetailRequest: PlayerDetailRequest?
+    @State private var offerError: String?
 
     init(asset: RenewalAsset, team: Team, season: Season, initialNegotiation: RenewalNegotiation) {
         self.asset = asset
@@ -1211,9 +1207,25 @@ private struct FreeAgencyNegotiationSheet: View {
         return current - replacedSalary + penalty + salary
     }
     private var cap: Int { season.phase == .freeAgency ? season.renewalCap : season.salaryCap }
-    private var canOffer: Bool {
-        signingDecision != .rejected && years <= maximumOfferYears
-            && (asset.kind != .player || season.roster(team.id).count < SalaryRules.rosterMax)
+    private var offerRestriction: String? {
+        if !season.isFreeAgencySigningWindow { return "当前不在直接签约期。" }
+        if asset.kind == .player && season.roster(team.id).count >= SalaryRules.rosterMax {
+            return "阵容已满 \(SalaryRules.rosterMax) 人，请先腾出名额。"
+        }
+        if years > maximumOfferYears { return "请将合同缩短至 \(maximumOfferYears) 年以内。" }
+        guard signingDecision == .rejected else { return nil }
+        return payrollAfter > season.hardCap
+            ? "签约后将超过硬工资帽，请降低报价。"
+            : "工资空间不足，且报价不符合可用特例。"
+    }
+
+    private func showFailure(_ result: RenewalOfferOutcome.Result?) {
+        switch result {
+        case .capExceeded: offerError = "合同不符合工资帽或特例条件。"
+        case .unavailable: offerError = "当前无法签约，请检查球员状态和合同年限。"
+        case nil: offerError = game.message ?? "报价未提交，请稍后重试。"
+        default: offerError = nil
+        }
     }
     private var detents: Set<PresentationDetent> {
         contentHeight > 0 && contentHeight < 720 ? [.height(contentHeight + 20), .large] : [.large]
@@ -1277,6 +1289,9 @@ private struct FreeAgencyNegotiationSheet: View {
             step = Double(value)
             years = negotiation.counterYears ?? years
         }
+        .alert("未能提交合同", isPresented: Binding(
+            get: { offerError != nil }, set: { if !$0 { offerError = nil } }
+        )) { Button("确定", role: .cancel) {} } message: { Text(offerError ?? "") }
         .onChange(of: maximumOfferYears) { value in
             years = min(years, value)
         }
@@ -1392,7 +1407,8 @@ private struct FreeAgencyNegotiationSheet: View {
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.mint)
             }
-            Slider(value: $step, in: -20...20, step: 1).tint(Theme.mint)
+            let steps = FreeAgencyRules.negotiationSteps
+            Slider(value: $step, in: Double(steps.lowerBound)...Double(steps.upperBound), step: 1).tint(Theme.mint)
             HStack {
                 Text(salaryMoney(FreeAgencyRules.salary(for: asset, step: -20, in: season) ?? 0))
                 Spacer()
@@ -1440,7 +1456,7 @@ private struct FreeAgencyNegotiationSheet: View {
                 Text("工资帽 \(salaryMoney(cap))")
             }
             .font(.system(size: 8, weight: .medium))
-            .foregroundStyle(canOffer ? Theme.muted : Theme.loss)
+            .foregroundStyle(offerRestriction == nil ? Theme.muted : Theme.loss)
             HStack {
                 Text("硬工资帽 \(salaryMoney(season.hardCap))")
                 Spacer()
@@ -1448,6 +1464,11 @@ private struct FreeAgencyNegotiationSheet: View {
             }
             .font(.system(size: 8, weight: .medium))
             .foregroundStyle(midLevelCaption == nil ? Theme.muted : Theme.gold)
+            if let offerRestriction {
+                Label(offerRestriction, systemImage: "exclamationmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.loss)
+            }
         }
         .padding(10)
         .deskCard()
@@ -1461,21 +1482,21 @@ private struct FreeAgencyNegotiationSheet: View {
                 Button("接受还价") {
                     Task {
                         let outcome = await game.acceptFreeAgencyCounter(asset)
-                        if outcome?.result == .capExceeded { game.message = "接受还价后工资总额超出限制。" }
+                        showFailure(outcome?.result)
                     }
                 }
                 .buttonStyle(FreeAgencyActionStyle(primary: false))
-                .disabled(game.busy || !canOffer)
+                .disabled(game.busy)
             }
             if !finished {
                 Button("提出报价") {
                     Task {
                         let outcome = await game.submitFreeAgencyOffer(asset, years: years, step: offerStep)
-                        if outcome?.result == .capExceeded { game.message = "报价不符合工资帽、硬帽或特例条件。" }
+                        showFailure(outcome?.result)
                     }
                 }
                 .buttonStyle(FreeAgencyActionStyle(primary: true))
-                .disabled(game.busy || !canOffer)
+                .disabled(game.busy || offerRestriction != nil)
             }
         }
         .padding(.horizontal, 12)

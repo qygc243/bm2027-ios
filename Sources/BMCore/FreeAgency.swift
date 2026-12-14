@@ -143,6 +143,7 @@ public enum FreeAgencySigningDecision: Equatable, Sendable {
 }
 
 public enum FreeAgencyRules {
+    public static let negotiationSteps = -20...20
     public static let bidSteps = Array(stride(from: -20, through: 20, by: 5))
 
     public static func askingMultiplier(in season: Season) -> Double {
@@ -206,17 +207,16 @@ public enum FreeAgencyRules {
         if offer.asset.kind == .player,
            let player = season.players.first(where: {
                $0.id == offer.asset.assetID && !$0.retired
-           }),
-           season.players.contains(where: {
-               let overall = PlayerRatings.overall(position: $0.position, skills: $0.skills)
-               let freeAgentOverall = PlayerRatings.overall(position: player.position, skills: player.skills)
-               return !$0.retired && $0.teamID == offer.teamID
-                   && $0.position == player.position
-                   && overall >= 80
-                   && overall > freeAgentOverall
-                   && $0.age < player.age
            }) {
-            probability /= 3
+            let freeAgentOverall = PlayerRatings.overall(position: player.position, skills: player.skills)
+            if season.players.contains(where: {
+                guard !$0.retired, $0.teamID == offer.teamID,
+                      $0.position == player.position, $0.age < player.age else { return false }
+                let overall = PlayerRatings.overall(position: $0.position, skills: $0.skills)
+                return overall >= 80 && overall > freeAgentOverall
+            }) {
+                probability /= 3
+            }
         }
         return probability
     }
@@ -230,25 +230,25 @@ public extension Season {
             || (phase == .regularSeason && day <= leagueCalendar.regularSeasonLastDay)
     }
 
-    public func freeAgencyNegotiation(for asset: RenewalAsset) -> RenewalNegotiation? {
+    func freeAgencyNegotiation(for asset: RenewalAsset) -> RenewalNegotiation? {
         freeAgencyNegotiations.first {
             $0.startYear == leagueCalendar.startYear && $0.asset == asset
         }
     }
 
-    public func freeAgencyBid(for asset: RenewalAsset) -> FreeAgencyBid? {
+    func freeAgencyBid(for asset: RenewalAsset) -> FreeAgencyBid? {
         freeAgencyBids.first { $0.asset == asset }
     }
 
-    public var freeAgencyMarketOffers: [FreeAgencyOffer] {
+    var freeAgencyMarketOffers: [FreeAgencyOffer] {
         freeAgencyMarket?.offers ?? []
     }
 
-    public func freeAgencyOfferCount(for asset: RenewalAsset) -> Int {
+    func freeAgencyOfferCount(for asset: RenewalAsset) -> Int {
         freeAgencyMarketOffers.filter { $0.asset == asset }.count
     }
 
-    public mutating func prepareFreeAgency() {
+    mutating func prepareFreeAgency() {
         guard day >= leagueCalendar.freeAgencyDay, freeAgencyMarket == nil else { return }
         finishRenewalsIfNeeded()
         var offers = prepareAICoachOffers()
@@ -256,7 +256,7 @@ public extension Season {
         freeAgencyMarket = FreeAgencyMarket(offers: offers)
     }
 
-    public mutating func submitFreeAgencyBid(
+    mutating func submitFreeAgencyBid(
         _ asset: RenewalAsset,
         years: Int,
         step: Int
@@ -304,7 +304,7 @@ public extension Season {
     }
 
     @discardableResult
-    public mutating func withdrawFreeAgencyBid(_ asset: RenewalAsset) -> Bool {
+    mutating func withdrawFreeAgencyBid(_ asset: RenewalAsset) -> Bool {
         guard day == leagueCalendar.freeAgencyDay, !freeAgencyResolved,
               let index = freeAgencyBids.firstIndex(where: { $0.asset == asset }) else { return false }
         freeAgencyBids.remove(at: index)
@@ -312,7 +312,7 @@ public extension Season {
         return true
     }
 
-    public mutating func prepareFreeAgencyNegotiation(for asset: RenewalAsset) -> RenewalNegotiation? {
+    mutating func prepareFreeAgencyNegotiation(for asset: RenewalAsset) -> RenewalNegotiation? {
         guard isFreeAgencySigningWindow,
               isFreeAgencyAssetAvailable(asset) else { return nil }
         if let existing = freeAgencyNegotiation(for: asset) { return existing }
@@ -343,7 +343,7 @@ public extension Season {
         return negotiation
     }
 
-    public mutating func releasePlayer(_ playerID: Int) throws -> Int {
+    mutating func releasePlayer(_ playerID: Int) throws -> Int {
         guard phase == .freeAgency || phase == .regularSeason else {
             throw GameError.freeAgencyUnavailable
         }
@@ -367,7 +367,7 @@ public extension Season {
     }
 
     @discardableResult
-    public mutating func submitFreeAgencyOffer(
+    mutating func submitFreeAgencyOffer(
         _ asset: RenewalAsset,
         years: Int,
         step: Int
@@ -379,9 +379,8 @@ public extension Season {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiation(for: asset))
         }
         let offeredYears = min(5, max(1, years))
-        let offeredStep = min(20, max(-20, step))
-        guard FreeAgencyRules.bidSteps.contains(offeredStep),
-              let salary = FreeAgencyRules.salary(for: asset, step: offeredStep, in: self),
+        guard FreeAgencyRules.negotiationSteps.contains(step),
+              let salary = FreeAgencyRules.salary(for: asset, step: step, in: self),
               freeAgencyNegotiations[index].status == .notStarted
                 || freeAgencyNegotiations[index].status == .negotiating else {
             return RenewalOfferOutcome(result: .unavailable, negotiation: freeAgencyNegotiations[index])
@@ -404,7 +403,7 @@ public extension Season {
         let loyalty = freeAgencyLoyalty(for: asset)
         let probability = RenewalRules.probability(
             years: offeredYears,
-            step: offeredStep,
+            step: step,
             loyalty: loyalty,
             askYears: current.askYears
         )
@@ -413,7 +412,7 @@ public extension Season {
         let result = RenewalRules.respond(
             negotiation: &current,
             offeredYears: offeredYears,
-            offeredStep: offeredStep,
+            offeredStep: step,
             salary: salary,
             accepted: accepted,
             counterSalary: { FreeAgencyRules.salary(for: asset, step: $0, in: self) }
@@ -427,7 +426,7 @@ public extension Season {
     }
 
     @discardableResult
-    public mutating func acceptFreeAgencyCounter(_ asset: RenewalAsset) -> RenewalOfferOutcome {
+    mutating func acceptFreeAgencyCounter(_ asset: RenewalAsset) -> RenewalOfferOutcome {
         guard isFreeAgencySigningWindow,
               let index = freeAgencyNegotiations.firstIndex(where: {
                   $0.startYear == leagueCalendar.startYear && $0.asset == asset
@@ -463,7 +462,7 @@ public extension Season {
     }
 
     @discardableResult
-    public mutating func resolveFreeAgency() -> FreeAgencyReport {
+    mutating func resolveFreeAgency() -> FreeAgencyReport {
         if freeAgencyResolved, let freeAgencyReport { return freeAgencyReport }
         prepareFreeAgency()
         finishRenewalsIfNeeded()
@@ -538,7 +537,7 @@ public extension Season {
         return report
     }
 
-    public mutating func markFreeAgencyReportPresented() {
+    mutating func markFreeAgencyReportPresented() {
         freeAgencyReportPresented = true
     }
 
@@ -865,7 +864,7 @@ public extension Season {
         return offers
     }
 
-    public func freeAgencySigningDecision(
+    func freeAgencySigningDecision(
         for asset: RenewalAsset,
         salary: Int,
         years: Int,

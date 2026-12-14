@@ -513,20 +513,13 @@ struct WatchlistDesk: View {
         game.season ?? season
     }
 
-    private var entries: [PlayerDirectoryEntry] {
-        currentSeason.watchlistEntries()
-    }
-
-    private var summary: WatchlistSummary {
-        currentSeason.watchlistSummary()
-    }
-
     var body: some View {
+        let entries = currentSeason.watchlistEntries()
         ZStack {
             Theme.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
-                    kpiStrip
+                    kpiStrip(WatchlistSummary(entries: entries))
                     if entries.isEmpty {
                         emptyWatchlistCard
                     } else {
@@ -561,7 +554,7 @@ struct WatchlistDesk: View {
         }
     }
 
-    private var kpiStrip: some View {
+    private func kpiStrip(_ summary: WatchlistSummary) -> some View {
         HStack(spacing: 0) {
             kpiCell(value: "\(summary.total)", label: "已关注", color: Theme.ink)
             Divider().overlay(Theme.line).frame(height: 32)

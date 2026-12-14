@@ -4,16 +4,27 @@ import SwiftUI
 @main
 @MainActor
 struct BM2027App: App {
-    @StateObject private var game = GameController()
+    @StateObject private var game = testDirectory.map {
+        GameController(saveURL: $0.appendingPathComponent("league-v4.json"))
+    } ?? GameController()
     @StateObject private var assetLibrary = AssetLibrary()
-    @StateObject private var avatarStore = AvatarStore()
+    @StateObject private var avatarStore = AvatarStore(root: testDirectory ?? .applicationSupportDirectory)
     @StateObject private var themeStore = ThemeStore.shared
+
+    private static var testDirectory: URL? {
+        #if DEBUG
+        if let key = ProcessInfo.processInfo.environment["BM_TEST_SAVE_ID"], let id = UUID(uuidString: key) {
+            return FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
+        }
+        #endif
+        return nil
+    }
 
     var body: some Scene {
         WindowGroup {
             NavigationStack {
                 Dashboard()
-                    .navigationTitle("更多")
+                    .navigationTitle(game.desk.rawValue)
                     .toolbar(.hidden, for: .navigationBar)
             }
             .environmentObject(game)
@@ -145,26 +156,44 @@ final class GameController: ObservableObject {
     private var gatedAdvance: (targetDay: Int, label: String)?
     private var pendingNextSeason = false
 
-    private let store: GameStore
+    @Published private(set) var activeSlot: SaveSlot
+    private let saveURL: URL
+    private var store: GameStore
 
     init(saveURL: URL = URL.applicationSupportDirectory
         .appendingPathComponent("BM2027", isDirectory: true)
         .appendingPathComponent("league-v4.json")) {
-        store = GameStore(url: saveURL)
+        self.saveURL = saveURL
+        let slot = GameStore.lastSlot(at: saveURL)
+        activeSlot = slot
+        store = GameStore(url: saveURL, slot: slot)
     }
 
     func load() async {
         guard season == nil else { return }
         await perform("正在读取本地存档…") {
-            let league = try await store.loadLeague()
-            season = league.season
-            archives = league.history
+            do {
+                let league = try await store.loadLeague(createIfMissing: activeSlot == .first)
+                season = league.season
+                archives = league.history
+            } catch {
+                let failed = activeSlot
+                for slot in SaveSlot.allCases where slot != failed {
+                    let alternative = GameStore(url: saveURL, slot: slot)
+                    if let league = try? await alternative.loadLeague(createIfMissing: false) {
+                        await activate(alternative, league: league)
+                        message = "存档 \(failed.rawValue) 读取失败，原文件已保留。已切换到存档 \(slot.rawValue)。"
+                        break
+                    }
+                }
+                if season == nil { throw error }
+            }
             do { customLibrary = try await store.loadCustomLibrary() }
             catch {
                 libraryError = "无法读取自建球员库，原文件已保留。请从设备备份恢复球员库；切换联盟存档不会恢复它。"
                 message = libraryError
             }
-            if league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented {
+            if let season, season.freeAgencyReport != nil && !season.freeAgencyReportPresented {
                 showFreeAgencyReport = true
             }
         }
@@ -375,13 +404,15 @@ final class GameController: ObservableObject {
     }
 
     func resolveDraftGate(pass: Bool) async {
-        guard let pending = gatedAdvance else { return }
+        guard !busy, let pending = gatedAdvance, let gate = draftGate,
+              season?.currentDraftPick?.overallPosition == gate.overallPosition else { return }
         draftGate = nil
         gatedAdvance = nil
         await perform("正在处理选秀权…") {
             season = try await store.autoResolveDraftPick(pass: pass)
         }
-        await performAdvance(through: pending.targetDay, label: "继续推进")
+        guard season?.currentDraftPick?.overallPosition != gate.overallPosition else { return }
+        await performAdvance(through: pending.targetDay, label: pending.label)
         if pendingNextSeason { await continueNextSeasonAdvance() }
     }
 
@@ -406,7 +437,7 @@ final class GameController: ObservableObject {
     }
 
     func continueSecondRoundAdvance() async {
-        guard let pending = gatedAdvance else { return }
+        guard !busy, secondRoundGate != nil, let pending = gatedAdvance else { return }
         secondRoundGate = nil
         gatedAdvance = nil
         await perform("正在释放未签约次轮新秀…") {
@@ -575,15 +606,6 @@ final class GameController: ObservableObject {
             )
             return
         }
-        if target >= startingSeason.leagueCalendar.freeAgencyDay - 1,
-           !startingSeason.pendingSecondRoundPlayers.isEmpty {
-            gatedAdvance = (target, label)
-            secondRoundGate = SecondRoundGateState(
-                targetDay: target,
-                count: startingSeason.pendingSecondRoundPlayers.count
-            )
-            return
-        }
         await performAdvance(through: target, label: label)
     }
 
@@ -595,7 +617,8 @@ final class GameController: ObservableObject {
         let maximumDay = startDay < startingSeason.leagueCalendar.freeAgencyDay
             ? startingSeason.leagueCalendar.freeAgencyDay : startingSeason.yearLastDay
         let target = min(maximumDay, max(startDay, targetDay))
-        let total = target - startDay + 1
+        let stopsAtMarket = startDay < startingSeason.leagueCalendar.freeAgencyDay && target == maximumDay
+        let total = target - startDay + (stopsAtMarket ? 0 : 1)
         let rankBefore = startingSeason.conferenceRank(of: startingSeason.userTeamID)
         let stopOnInjury = UserDefaults.standard.object(forKey: "stopOnUserInjury") as? Bool ?? true
         progress = AdvanceProgress(
@@ -614,14 +637,47 @@ final class GameController: ObservableObject {
         var reports: [DayReport] = []
         var stopInjury: InjuryRecord?
         var stopTradeOffer: IncomingTradeOffer?
+        var pendingDraft: DraftGateState?
+        var pendingSecondRound: SecondRoundGateState?
+        var openDraft = false
         var cancelled = false
         let stopOnTradeOffer = UserDefaults.standard.object(forKey: "stopOnTradeOffer") as? Bool ?? true
         defer { busy = false }
 
         do {
-            while reports.count < total {
+            var current = startingSeason
+            while true {
                 if progress?.cancelling == true {
                     cancelled = true
+                    break
+                }
+                if current.day == current.leagueCalendar.draftRound1Day
+                    || current.day == current.leagueCalendar.draftRound2Day {
+                    let round = current.day == current.leagueCalendar.draftRound1Day ? 1 : 2
+                    if !current.awaitingUserDraftPick && current.draftState?.completedRounds.contains(round) != true {
+                        current = try await store.prepareDraft()
+                    }
+                    if current.awaitingUserDraftPick, let pick = current.currentDraftPick {
+                        if current.requiresDraftAdvanceGate(
+                            whenAdvancingTo: target,
+                            completingRound: label == "本轮" && current.day == startDay
+                        ) {
+                            pendingDraft = DraftGateState(targetDay: target, overallPosition: pick.overallPosition)
+                        } else if label != "本轮" || current.day == startDay {
+                            openDraft = true
+                        }
+                        break
+                    }
+                }
+                if current.day > target || current.shouldPauseAdvance(
+                    from: startDay, startingNextSeason: pendingNextSeason, targetDay: target
+                ) { break }
+                if current.day < current.leagueCalendar.freeAgencyDay,
+                   target >= current.leagueCalendar.freeAgencyDay - 1,
+                   !current.pendingSecondRoundPlayers.isEmpty {
+                    pendingSecondRound = SecondRoundGateState(
+                        targetDay: target, count: current.pendingSecondRoundPlayers.count
+                    )
                     break
                 }
                 let report = try await store.simulateNextDay()
@@ -645,64 +701,43 @@ final class GameController: ObservableObject {
                 if stopInjury != nil || stopTradeOffer != nil {
                     break
                 }
-                var current = try await store.load()
-                if !current.awaitingUserDraftPick,
-                   (current.day == current.leagueCalendar.draftRound1Day
-                    || current.day == current.leagueCalendar.draftRound2Day) {
-                    current = try await store.prepareDraft()
-                }
-                if current.awaitingUserDraftPick {
-                    season = current
-                    if current.requiresDraftAdvanceGate(
-                        whenAdvancingTo: target,
-                        completingRound: label == "本轮"
-                    ) {
-                        gatedAdvance = (target, label)
-                        draftGate = DraftGateState(
-                            targetDay: target,
-                            overallPosition: current.currentDraftPick?.overallPosition ?? 0
-                        )
-                    } else {
-                        showDraft = true
-                    }
-                    break
-                }
-                if current.shouldPauseAdvance(from: startDay, startingNextSeason: pendingNextSeason) {
-                    break
-                }
+                current = try await store.load()
             }
             let updatedSeason = try await store.save()
             season = updatedSeason
             desk = stopTradeOffer == nil ? .home : .trade
+            if pendingDraft != nil || pendingSecondRound != nil {
+                gatedAdvance = (target, label)
+                draftGate = pendingDraft
+                secondRoundGate = pendingSecondRound
+            }
+            if openDraft { showDraft = true }
             let presentMarketReport = updatedSeason.freeAgencyReport != nil
                 && !updatedSeason.freeAgencyReportPresented
                 && updatedSeason.day > updatedSeason.leagueCalendar.freeAgencyDay
                 && stopTradeOffer == nil
-            if presentMarketReport {
-                showFreeAgencyReport = true
-                summary = nil
-            }
-            let endingDay = reports.last?.day ?? startDay
+            if presentMarketReport { showFreeAgencyReport = true }
             let endingDate = reports.last?.date ?? startingSeason.currentDate
-            let recent = (updatedSeason.userResults + updatedSeason.userPostseasonResults).filter {
-                $0.fixture.day >= startDay && $0.fixture.day <= endingDay
-            }.sorted { $0.fixture.day < $1.fixture.day }
+            let recent = reports.compactMap(\.userResult)
             if cancelled || stopInjury != nil || stopTradeOffer != nil { pendingNextSeason = false }
-            if !presentMarketReport && !pendingNextSeason {
+            if !presentMarketReport && !pendingNextSeason,
+               !recent.isEmpty || stopInjury != nil || stopTradeOffer != nil {
                 summary = AdvanceSummary(
-                startDate: startingSeason.leagueCalendar.date(of: startDay),
-                endDate: endingDate,
-                days: reports.count,
-                stopInjury: stopInjury,
-                stopTradeOffer: stopTradeOffer,
-                cancelled: cancelled,
-                wins: reports.compactMap(\.userResult).filter { $0.winnerID == startingSeason.userTeamID }.count,
-                losses: reports.compactMap(\.userResult).filter { $0.winnerID != startingSeason.userTeamID }.count,
-                rankBefore: rankBefore,
-                rankAfter: updatedSeason.conferenceRank(of: startingSeason.userTeamID),
-                injuries: reports.flatMap(\.userInjuries),
-                recent: Array(recent.suffix(2).reversed())
+                    startDate: startingSeason.leagueCalendar.date(of: startDay),
+                    endDate: endingDate,
+                    days: reports.count,
+                    stopInjury: stopInjury,
+                    stopTradeOffer: stopTradeOffer,
+                    cancelled: cancelled,
+                    wins: recent.filter { $0.winnerID == startingSeason.userTeamID }.count,
+                    losses: recent.filter { $0.winnerID != startingSeason.userTeamID }.count,
+                    rankBefore: rankBefore,
+                    rankAfter: updatedSeason.conferenceRank(of: startingSeason.userTeamID),
+                    injuries: reports.flatMap(\.userInjuries),
+                    recent: Array(recent.suffix(2).reversed())
                 )
+            } else {
+                summary = nil
             }
             progress = nil
         } catch {
@@ -877,18 +912,63 @@ final class GameController: ObservableObject {
         }
     }
 
-    func startNewLeague(options: NewLeagueOptions) {
-        Task {
-            await perform("正在开启新存档…") {
-                let league = try await store.startNewLeague(options: options)
-                season = league.season
-                archives = league.history
-                selectedResult = nil
-                liveReplayResult = nil
-                desk = .home
-                showLaunchHome = false
-            }
+    func saveSlots() async -> [SaveSlotInfo] {
+        var slots: [SaveSlotInfo] = []
+        for slot in SaveSlot.allCases {
+            let source = slot == activeSlot ? store : GameStore(url: saveURL, slot: slot)
+            slots.append(await source.slotInfo())
         }
+        return slots
+    }
+
+    func switchSlot(to slot: SaveSlot) async -> Bool {
+        guard !busy, slot != activeSlot else { return false }
+        let target = GameStore(url: saveURL, slot: slot)
+        await perform("正在切换存档…") {
+            let league = try await target.loadLeague(createIfMissing: false)
+            await activate(target, league: league)
+        }
+        return store === target
+    }
+
+    func writeSlot(_ slot: SaveSlotInfo, action: GameStore.SlotWrite) async -> Bool {
+        guard !busy else { return false }
+        let target = GameStore(url: saveURL, slot: slot.id)
+        await perform("正在写入存档…") {
+            let league = try await target.writeSlot(action, replacing: slot)
+            await activate(target, league: league)
+            if case .newLeague = action { showLaunchHome = false }
+        }
+        return store === target
+    }
+
+    private func activate(_ target: GameStore, league: League) async {
+        do { try await target.rememberSlot() }
+        catch { message = "存档已载入，但无法记住本次选择。下次启动请手动切换存档位。" }
+        store = target
+        activeSlot = target.slot
+        season = league.season
+        archives = league.history
+        selectedResult = nil
+        liveReplayResult = nil
+        summary = nil
+        gatedAdvance = nil
+        pendingNextSeason = false
+        pendingRotation = nil
+        showRenewals = false
+        showFreeAgency = false
+        showDraft = false
+        showLottery = false
+        renewalGate = nil
+        draftGate = nil
+        secondRoundGate = nil
+        newSeasonGate = false
+        incompleteLineupAlert = false
+        pendingTradePartnerID = nil
+        pendingTradeTargetPlayerID = nil
+        teamSection = .overview
+        desk = .home
+        showFreeAgencyReport = league.season.freeAgencyReport != nil && !league.season.freeAgencyReportPresented
     }
 
     func updateLeagueRules(difficulty: LeagueDifficulty, salaryCap: Int? = nil) {
@@ -1059,20 +1139,6 @@ final class GameController: ObservableObject {
         try await store.inspectSaveData(data)
     }
 
-    func importSaveData(_ data: Data, backupTitle: String?) async -> String? {
-        do {
-            let league = try await store.importSaveData(data, backupTitle: backupTitle)
-            season = league.season
-            archives = league.history
-            selectedResult = nil
-            liveReplayResult = nil
-            return league.season.team(league.season.userTeamID)?.code
-        } catch {
-            handle(error)
-            return nil
-        }
-    }
-
     @discardableResult
     func createSaveSnapshot(title: String) async -> Bool {
         do {
@@ -1085,17 +1151,13 @@ final class GameController: ObservableObject {
     }
 
     func loadSaveSnapshot(id: String) async -> String? {
-        do {
+        var code: String?
+        await perform("正在恢复快照…") {
             let league = try await store.loadSnapshot(id: id)
-            season = league.season
-            archives = league.history
-            selectedResult = nil
-            liveReplayResult = nil
-            return league.season.team(league.season.userTeamID)?.code
-        } catch {
-            handle(error)
-            return nil
+            await activate(store, league: league)
+            code = league.season.team(league.season.userTeamID)?.code
         }
+        return code
     }
 
     func deleteSaveSnapshot(id: String) async {
@@ -1165,6 +1227,7 @@ struct Dashboard: View {
                         .transition(.opacity)
                     } else {
                         dashboardPresentedContent(season: season, team: team)
+                        .id(game.activeSlot)
                         .onAppear { presentDebugPlayerIfRequested(in: season) }
                         .overlay {
                             if let progress = game.progress {
@@ -1283,10 +1346,14 @@ struct Dashboard: View {
         }
         .onReceive(game.$season) {
             assets.bindSeason($0)
-            avatars.bindSeason($0)
+            avatars.bindSeason($0, slot: game.activeSlot)
         }
         .onChange(of: game.season?.leagueCalendar.startYear) { _ in
             didDismissSummaryAlert = false
+        }
+        .onChange(of: game.season?.avatarNamespace) { _ in
+            didDismissSummaryAlert = false
+            updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
         .alert(
@@ -1339,6 +1406,10 @@ struct Dashboard: View {
                 }
             } else if game.draftGate != nil {
                 Button("取消", role: .cancel) { game.dismissDraftGate() }
+                Button("亲自选") {
+                    game.dismissDraftGate()
+                    game.showDraft = true
+                }
                 Button("代我选") { Task { await game.resolveDraftGate(pass: false) } }
                 Button("放弃这个签", role: .destructive) { Task { await game.resolveDraftGate(pass: true) } }
             } else if game.newSeasonGate {
@@ -1432,16 +1503,19 @@ struct Dashboard: View {
                 } else {
                     0
                 }
-                LeagueEditorDesk(
-                    season: season,
-                    team: team,
-                    isModal: true,
-                    initialTab: tabIdx,
-                    initialEditTeamID: editTeamID,
-                    openNewCareerOnAppear: args.contains("-debugNewCareer") || args.contains("-debugNewCareer1996") || args.contains("-debugEraPicker")
-                )
-                .environmentObject(themeStore)
-                .environmentObject(game)
+                if args.contains("-debugNewCareer") || args.contains("-debugNewCareer1996") || args.contains("-debugEraPicker") {
+                    NewCareerDesk(season: season)
+                } else {
+                    LeagueEditorDesk(
+                        season: season,
+                        team: team,
+                        isModal: true,
+                        initialTab: tabIdx,
+                        initialEditTeamID: editTeamID
+                    )
+                    .environmentObject(themeStore)
+                    .environmentObject(game)
+                }
             }
         }
         .fullScreenCover(isPresented: $debugSaveManagerPresented) {
@@ -1490,8 +1564,7 @@ struct Dashboard: View {
                     initialTeam: debugSummaryTeam
                 )
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             }
         }
     }
@@ -1604,7 +1677,7 @@ struct Dashboard: View {
             return "\(gate.count) 名次轮新秀未决定，继续将进入自由市场。"
         }
         if let gate = game.draftGate {
-            return "继续推进将越过第 \(gate.overallPosition) 顺位。可以让 AI 按最佳可用球员规则代选、放弃这个签，或取消推进。"
+            return "轮到你的第 \(gate.overallPosition) 顺位。亲自选将进入选秀大会，代选或放弃这个签后会继续推进。"
         }
         if game.newSeasonGate {
             return "你的阵容少于 13 人。仍要继续推进并开始新赛季吗？"
@@ -1919,7 +1992,7 @@ private struct AdvanceProgressOverlay: View {
         ZStack {
             Color.black.opacity(0.58).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 10) {
-                Text("SIMULATING / 模拟中")
+                Text(progress.startDay >= season.leagueCalendar.renewalsDay ? "OFFSEASON / 休赛期推进中" : "SIMULATING / 模拟中")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .tracking(1.2)
                     .foregroundStyle(Theme.mint)
@@ -1940,15 +2013,17 @@ private struct AdvanceProgressOverlay: View {
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Theme.muted)
-                HStack(spacing: 8) {
-                    progressStat(title: "本段战绩", value: "\(progress.wins) 胜 \(progress.losses) 负")
-                    progressStat(title: team.conference == .east ? "东部排名" : "西部排名",
-                                 value: "第 \(progress.rank)")
+                if progress.startDay < season.leagueCalendar.renewalsDay {
+                    HStack(spacing: 8) {
+                        progressStat(title: "本段战绩", value: "\(progress.wins) 胜 \(progress.losses) 负")
+                        progressStat(title: team.conference == .east ? "东部排名" : "西部排名",
+                                     value: "第 \(progress.rank)")
+                    }
                 }
                 Button {
                     game.cancelAdvance()
                 } label: {
-                    Text(progress.cancelling ? "正在停下…" : "取消（今天打完后停下）")
+                    Text(progress.cancelling ? "正在停下…" : "取消（处理完当天后停下）")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(Theme.ink)
                         .frame(maxWidth: .infinity, minHeight: 46)

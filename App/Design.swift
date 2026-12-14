@@ -396,6 +396,19 @@ struct MoreModalHeader: View {
 }
 
 extension View {
+    func deskNavigationBar() -> some View {
+        // iOS 26 uses an icon-only back button by default; editor also shifts the title left.
+        let role: ToolbarRole
+        if #available(iOS 26, *) {
+            role = .automatic
+        } else {
+            role = .editor
+        }
+        return navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
+            .toolbarRole(role)
+    }
+
     func morePageContent() -> some View {
         padding(.horizontal, 16)
             .padding(.top, 12)

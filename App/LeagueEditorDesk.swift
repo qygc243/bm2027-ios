@@ -55,7 +55,6 @@ struct LeagueEditorDesk: View {
     let isModal: Bool
     let initialTab: Int
     let initialEditTeamID: Int?
-    let openNewCareerOnAppear: Bool
 
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var avatars: AvatarStore
@@ -70,7 +69,6 @@ struct LeagueEditorDesk: View {
     @State private var payrollAscending = false
     @State private var expandedTeamID: Int? = nil
     @State private var editingTeam: Team? = nil
-    @State private var showNewCareer = false
     @State private var inspectPlayer: Player? = nil
 
     init(
@@ -78,15 +76,13 @@ struct LeagueEditorDesk: View {
         team: Team,
         isModal: Bool = false,
         initialTab: Int = 0,
-        initialEditTeamID: Int? = nil,
-        openNewCareerOnAppear: Bool = false
+        initialEditTeamID: Int? = nil
     ) {
         self.season = season
         self.team = team
         self.isModal = isModal
         self.initialTab = initialTab
         self.initialEditTeamID = initialEditTeamID
-        self.openNewCareerOnAppear = openNewCareerOnAppear
         _tab = State(initialValue: LeagueEditorTab(rawValue: initialTab) ?? .rulesAndTeams)
         _selectedDifficulty = State(initialValue: season.difficulty)
         _sliderCap = State(initialValue: Double(season.salaryCap))
@@ -131,28 +127,8 @@ struct LeagueEditorDesk: View {
             }
         }
         .navigationTitle(isModal ? "" : "联盟编辑")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if !isModal {
-                    Button {
-                        showNewCareer = true
-                    } label: {
-                        Text("新开档")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Theme.mint)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Theme.active, in: Capsule())
-                            .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
         .onAppear {
-            if openNewCareerOnAppear {
-                showNewCareer = true
-            } else if let tid = initialEditTeamID, let found = currentSeason.team(tid) {
+            if let tid = initialEditTeamID, let found = currentSeason.team(tid) {
                 editingTeam = found
             }
         }
@@ -171,13 +147,6 @@ struct LeagueEditorDesk: View {
                 team: target,
                 initialTab: ProcessInfo.processInfo.arguments.contains("-debugTeamRosterEdit") ? 1 : 0
             )
-                .environmentObject(assets)
-                .environmentObject(avatars)
-                .environmentObject(themeStore)
-                .environmentObject(game)
-        }
-        .fullScreenCover(isPresented: $showNewCareer) {
-            NewCareerDesk(season: currentSeason)
                 .environmentObject(assets)
                 .environmentObject(avatars)
                 .environmentObject(themeStore)
@@ -211,16 +180,6 @@ struct LeagueEditorDesk: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button { showNewCareer = true } label: {
-                    Text("新开档")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(Theme.mint)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Theme.active, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.mint.opacity(0.32), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
@@ -587,6 +546,7 @@ struct LeagueEditorDesk: View {
 @MainActor
 struct NewCareerDesk: View {
     let season: Season
+    let preferredSlot: SaveSlot?
 
     @EnvironmentObject private var assets: AssetLibrary
     @EnvironmentObject private var avatars: AvatarStore
@@ -603,11 +563,12 @@ struct NewCareerDesk: View {
     @State private var autoHistoricalDrafts: Bool
     @State private var previewRoster: Roster? = nil
     @State private var showScenarioPicker = false
-    @State private var confirmOverwrite = false
+    @State private var chooseSlot = false
     @State private var inspectPlayer: Player? = nil
 
-    init(season: Season) {
+    init(season: Season, preferredSlot: SaveSlot? = nil) {
         self.season = season
+        self.preferredSlot = preferredSlot
         let args = ProcessInfo.processInfo.arguments
         let initialScenario: EraScenario = args.contains("-debugNewCareer1996")
             ? EraScenarioCatalog.scenario(id: "1996")
@@ -707,24 +668,18 @@ struct NewCareerDesk: View {
             EraScenarioPickerSheet(selectedScenario: $selectedScenario)
                 .environmentObject(themeStore)
         }
-        .alert("确认新建存档？", isPresented: $confirmOverwrite) {
-            Button("取消", role: .cancel) {}
-            Button("覆盖并开档", role: .destructive) {
-                let opts = NewLeagueOptions(
-                    userTeamID: selectedTeam.id,
-                    scenarioID: selectedScenario.id,
-                    autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
-                    difficulty: difficulty,
-                    initialSalaryCap: initialCap,
-                    injuriesEnabled: injuriesAndStamina,
-                    staminaEnabled: injuriesAndStamina
-                )
-                game.startNewLeague(options: opts)
-                themeStore.setTeamCode(selectedTeam.code)
-                dismiss()
-            }
-        } message: {
-            Text("将以「\(selectedTeam.city) \(selectedTeam.name)」身份开启「\(selectedScenario.title)」，当前存档进度将被替换。")
+        .sheet(isPresented: $chooseSlot) {
+            let opts = NewLeagueOptions(
+                userTeamID: selectedTeam.id,
+                scenarioID: selectedScenario.id,
+                autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
+                difficulty: difficulty,
+                initialSalaryCap: initialCap,
+                injuriesEnabled: injuriesAndStamina,
+                staminaEnabled: injuriesAndStamina
+            )
+            SaveDestinationSheet(title: "\(selectedTeam.city) \(selectedTeam.name) · \(selectedScenario.title)",
+                                 action: .newLeague(opts), preferred: preferredSlot) { dismiss() }
         }
         .fullScreenCover(item: $inspectPlayer) { target in
             PlayerDetailSheet(
@@ -1029,9 +984,9 @@ struct NewCareerDesk: View {
 
     private var bottomCTA: some View {
         Button {
-            confirmOverwrite = true
+            chooseSlot = true
         } label: {
-            Text("以「\(selectedTeam.name)」开启 \(selectedScenario.title)")
+            Text("选择存档位 · 执教\(selectedTeam.name)  ›")
                 .font(.system(size: 15, weight: .heavy))
                 .foregroundStyle(Color(red: 0.02, green: 0.09, blue: 0.05))
                 .frame(maxWidth: .infinity)
@@ -1039,6 +994,7 @@ struct NewCareerDesk: View {
                 .background(Theme.mint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("choose-career-slot")
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 12)

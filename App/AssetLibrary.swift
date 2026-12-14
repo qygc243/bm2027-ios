@@ -32,6 +32,7 @@ final class AssetLibrary: ObservableObject {
     private let root: URL
     private let store: AssetPackStore
     private let imageCache = NSCache<NSString, UIImage>()
+    private var missingImages: Set<String> = []
     private var seasonImageIDs: [Int: Int] = [:]
     private var seasonUsesLegacy2025IDs = true
     private var token: String?
@@ -95,11 +96,11 @@ final class AssetLibrary: ObservableObject {
                     }
                 }
                 await reloadInstalled()
-                imageCache.removeAllObjects()
                 await checkRemote(categories: categories)
             } catch is CancellationError {
                 await reloadInstalled()
             } catch {
+                await reloadInstalled()
                 errorMessage = message(for: error)
             }
             isDownloading = false
@@ -120,6 +121,7 @@ final class AssetLibrary: ObservableObject {
             localFileCount = 0
             remoteSummary = nil
             imageCache.removeAllObjects()
+            missingImages.removeAll()
         } catch {
             errorMessage = message(for: error)
         }
@@ -174,9 +176,8 @@ final class AssetLibrary: ObservableObject {
     func playerImageByCode(_ imageCode: Int) -> UIImage? {
         guard imageCode > 0, imageCode != 5001 else { return nil }
         let padded = String(format: "players/IMG%04d.png", imageCode)
-        if let img = image(at: padded) { return img }
-        let raw = "players/IMG\(imageCode).png"
-        return image(at: raw)
+        if imageCode >= 1000 { return image(at: padded) }
+        return image(at: padded) ?? image(at: "players/IMG\(imageCode).png")
     }
 
     func rookieImage(_ path: String) -> UIImage? {
@@ -203,29 +204,27 @@ final class AssetLibrary: ObservableObject {
     private func reloadInstalled() async {
         manifest = await store.installedManifest()
         state = await store.installedState()
+        imageCache.removeAllObjects()
+        missingImages.removeAll()
         if UserDefaults.standard.string(forKey: "assetLogoEra") == nil,
            let defaultEra = manifest?.defaultLogoEra {
             logoEra = defaultEra
         }
-        var bytes = 0
-        var count = 0
-        let installedPaths = state.map { Array($0.shas.keys) } ?? []
-        for path in installedPaths {
-            guard let url = fileURL(path: path),
-                  let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let size = attributes[.size] as? Int else { continue }
-            count += 1
-            bytes += size
-        }
-        localBytes = bytes
-        localFileCount = count
+        let usage = await store.installedUsage()
+        localBytes = usage.bytes
+        localFileCount = usage.count
     }
 
     private func image(at path: String) -> UIImage? {
         let cacheKey = path as NSString
         if let image = imageCache.object(forKey: cacheKey) { return image }
-        guard let url = fileURL(path: path) else { return nil }
-        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
+        guard !missingImages.contains(path), let url = fileURL(path: path) else { return nil }
+        guard let image = UIImage(contentsOfFile: url.path) else {
+            if !isDownloading && !FileManager.default.fileExists(atPath: url.path) {
+                missingImages.insert(path)
+            }
+            return nil
+        }
         imageCache.setObject(image, forKey: cacheKey)
         return image
     }
