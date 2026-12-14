@@ -142,9 +142,6 @@ public enum EraScenarioCatalog {
     private static let cache = CacheBox()
 
     public static func roster(for scenarioID: String) throws -> Roster {
-        if scenarioID == defaultScenarioID {
-            return try Roster.bundled()
-        }
         cache.lock.lock()
         if let hit = cache.rosters[scenarioID] {
             cache.lock.unlock()
@@ -153,6 +150,13 @@ public enum EraScenarioCatalog {
         cache.lock.unlock()
 
         let base = try Roster.bundled()
+        if scenarioID == defaultScenarioID {
+            let built = RosterNormalization.normalized(base, scenarioID: scenarioID)
+            cache.lock.lock()
+            cache.rosters[scenarioID] = built
+            cache.lock.unlock()
+            return built
+        }
         guard let raw = rawScenarios.first(where: { $0.id == scenarioID }), !raw.players.isEmpty else {
             return base
         }
@@ -263,10 +267,9 @@ public enum EraScenarioCatalog {
             )
         }
 
-        let built = Roster(
-            teams: base.teams,
-            players: players,
-            coaches: base.coaches
+        let built = RosterNormalization.normalized(
+            Roster(teams: base.teams, players: players, coaches: base.coaches),
+            scenarioID: scenarioID
         )
         cache.lock.lock()
         cache.rosters[scenarioID] = built

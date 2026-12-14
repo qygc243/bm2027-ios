@@ -380,6 +380,24 @@ public extension Season {
         id: Int,
         destination: LibraryDestination
     ) -> Player {
+        Self.makeLibraryPlayer(
+            from: item,
+            id: id,
+            destination: destination,
+            salaryIndex: salaryIndex,
+            salaryCap: salaryCap,
+            draftYear: previewDraftYear
+        )
+    }
+
+    static func makeLibraryPlayer(
+        from item: LibraryPlayer,
+        id: Int,
+        destination: LibraryDestination,
+        salaryIndex: Double,
+        salaryCap: Int,
+        draftYear previewDraftYear: Int
+    ) -> Player {
         let skills = item.skills
         let rating = PlayerRatings.overall(position: item.position, skills: skills)
         let offense = PlayerRatings.offense(position: item.position, skills: skills)

@@ -543,6 +543,8 @@ extension Season {
             rotations[lastTeamID]?.removeAll { $0.playerID == player.id }
             if lastTeamID != userTeamID {
                 rotations[lastTeamID] = Self.autoRotation(for: roster(lastTeamID))
+            } else {
+                repairRotation(for: lastTeamID)
             }
         }
         report.retirees.append(RetireeEntry(

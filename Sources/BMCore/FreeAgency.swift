@@ -1215,6 +1215,7 @@ public extension Season {
         players[index].contractYears = 0
         players[index].pendingContract = nil
         rotations[teamID] = rotation(teamID).filter { $0.playerID != playerID }
+        repairRotation(for: teamID)
         releasedPlayerIDs.append(playerID)
         if let report = freeAgencyReport {
             freeAgencyReport = FreeAgencyReport(
