@@ -68,13 +68,11 @@ struct MoreDesk: View {
         }
         .navigationDestination(isPresented: $game.openWatchlist) {
             WatchlistDesk(season: season, team: team, game: game)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(.visible, for: .navigationBar)
+                .deskNavigationBar()
         }
         .navigationDestination(isPresented: $game.openDraftPreview) {
             DraftPreviewDesk(season: season, team: team, game: game)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(.visible, for: .navigationBar)
+                .deskNavigationBar()
         }
     }
 
@@ -103,8 +101,7 @@ struct MoreDesk: View {
         if item.title == "伤病中心" {
             NavigationLink {
                 InjuryCenter(season: season, team: team)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -112,8 +109,7 @@ struct MoreDesk: View {
         } else if item.title == "外观与主题" {
             NavigationLink {
                 AppearanceDesk(team: team, teams: teams)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -121,8 +117,7 @@ struct MoreDesk: View {
         } else if item.title == "素材包导入" {
             NavigationLink {
                 AssetPackView()
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -131,8 +126,7 @@ struct MoreDesk: View {
             NavigationLink {
                 SeasonSummaryDesk(season: season, archives: archives, team: team)
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -141,8 +135,7 @@ struct MoreDesk: View {
             NavigationLink {
                 SeasonTransitionDesk(season: season, archives: archives, team: team)
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -150,8 +143,7 @@ struct MoreDesk: View {
         } else if item.title == "成长履历" {
             NavigationLink {
                 GrowthHistoryDesk(season: season, team: team)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -161,8 +153,7 @@ struct MoreDesk: View {
         } else if item.title == "我的关注" {
             NavigationLink {
                 WatchlistDesk(season: season, team: team, game: game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -170,8 +161,7 @@ struct MoreDesk: View {
         } else if item.title == "选秀前瞻" {
             NavigationLink {
                 DraftPreviewDesk(season: season, team: team, game: game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -179,8 +169,7 @@ struct MoreDesk: View {
         } else if item.title == "球员对比" {
             NavigationLink {
                 PlayerCompareDesk(season: season, team: team, archives: archives, initialLeftID: nil)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -190,8 +179,7 @@ struct MoreDesk: View {
         } else if item.title == "名人堂 · 历史" {
             NavigationLink {
                 HallOfFameHistoryDesk(season: season, archives: archives, team: team)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -201,8 +189,7 @@ struct MoreDesk: View {
         } else if item.title == "联盟编辑" {
             NavigationLink {
                 LeagueEditorDesk(season: season, team: team)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -210,8 +197,7 @@ struct MoreDesk: View {
         } else if item.title == "存档管理与导入导出" {
             NavigationLink {
                 SaveManagerDesk(season: season, team: team)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }
@@ -219,8 +205,7 @@ struct MoreDesk: View {
         } else if item.title == "游戏设置" {
             NavigationLink {
                 SettingsDesk(season: season, team: team)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             } label: {
                 rowContent(item)
             }

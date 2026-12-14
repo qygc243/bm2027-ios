@@ -302,12 +302,12 @@ struct AllNewsSheet: View {
             .navigationDestination(isPresented: $showTransitionDesk) {
                 SeasonTransitionDesk(season: season, archives: game.archives, team: team)
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
+                    .deskNavigationBar()
             }
             .navigationDestination(isPresented: $showSeasonSummary) {
                 SeasonSummaryDesk(season: season, archives: game.archives, team: team)
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
+                    .deskNavigationBar()
             }
         }
         .presentationDetents([.large])

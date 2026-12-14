@@ -27,8 +27,7 @@ struct ScheduleDesk: View {
                         initialYear: season.leagueCalendar.startYear
                     )
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
                 } label: {
                     offseasonRow(
                         title: "退役与成长",

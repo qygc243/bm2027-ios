@@ -680,8 +680,7 @@ struct SettingsDesk: View {
 
                             NavigationLink {
                                 AppearanceDesk(team: activeTeam, teams: activeSeason.teams)
-                                    .navigationBarTitleDisplayMode(.inline)
-                                    .toolbar(.visible, for: .navigationBar)
+                                    .deskNavigationBar()
                             } label: {
                                 settingLinkRow("外观与球队主题色")
                             }
@@ -691,8 +690,7 @@ struct SettingsDesk: View {
 
                             NavigationLink {
                                 AssetPackView()
-                                    .navigationBarTitleDisplayMode(.inline)
-                                    .toolbar(.visible, for: .navigationBar)
+                                    .deskNavigationBar()
                             } label: {
                                 settingLinkRow("素材包与头像管理")
                             }
@@ -702,8 +700,7 @@ struct SettingsDesk: View {
 
                             NavigationLink {
                                 SaveManagerDesk(season: activeSeason, team: activeTeam)
-                                    .navigationBarTitleDisplayMode(.inline)
-                                    .toolbar(.visible, for: .navigationBar)
+                                    .deskNavigationBar()
                             } label: {
                                 settingLinkRow("存档管理与导入导出")
                             }

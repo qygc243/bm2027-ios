@@ -1,7 +1,10 @@
 import XCTest
 
 final class MoreNavigationTests: XCTestCase {
-    private func checkPage(_ title: String) {
+    private func checkPage(
+        _ title: String, barTitle: String? = nil, swipeBack: Bool = false,
+        onPage: ((XCUIApplication) -> Void)? = nil
+    ) {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-debugMore"]
@@ -10,12 +13,13 @@ final class MoreNavigationTests: XCTestCase {
         let entry = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label == %@", "more-entry-" + title, title)
         ).firstMatch
+        let more = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "更多")).firstMatch
         if !entry.waitForExistence(timeout: 5) {
-            let more = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "更多")).firstMatch
             if more.exists && more.isHittable { more.tap() }
         }
+        let tabTop = more.exists ? more.frame.minY : app.frame.maxY
         for _ in 0..<4 {
-            if entry.waitForExistence(timeout: 2) && entry.isHittable { break }
+            if entry.waitForExistence(timeout: 2) && entry.isHittable && entry.frame.maxY <= tabTop { break }
             app.swipeUp()
         }
         guard entry.exists && entry.isHittable else {
@@ -23,17 +27,28 @@ final class MoreNavigationTests: XCTestCase {
             return XCTFail("菜单项不可用 " + title)
         }
         entry.tap()
-        let bar = app.navigationBars[title]
+        let bar = app.navigationBars[barTitle ?? title]
         XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        let back = bar.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.isHittable)
+        XCTAssertLessThanOrEqual(back.frame.width, 54, "返回按钮不应带上级页面文字")
         if title == "联盟编辑" {
             XCTAssertFalse(bar.buttons["新开档"].exists)
         }
         XCTAssertEqual(app.state, .runningForeground)
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = title
-        image.lifetime = .keepAlways
-        add(image)
-        bar.buttons.element(boundBy: 0).tap()
+        if title != "素材包导入" {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = title
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        onPage?(app)
+        if swipeBack {
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+            edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        } else {
+            back.tap()
+        }
         XCTAssertTrue(bar.waitForNonExistence(timeout: 8))
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         XCTAssertEqual(app.state, .runningForeground)
@@ -42,8 +57,41 @@ final class MoreNavigationTests: XCTestCase {
     func testGrowth() { checkPage("成长履历") }
     func testPlayerComparison() { checkPage("球员对比") }
     func testHistory() { checkPage("名人堂 · 历史") }
-    func testSettings() { checkPage("游戏设置") }
+    func testSettings() {
+        checkPage("游戏设置") { app in
+            let assets = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "素材包与头像管理")).firstMatch
+            XCTAssertTrue(assets.waitForExistence(timeout: 5))
+            if !assets.isHittable { app.swipeUp() }
+            assets.tap()
+            let bar = app.navigationBars["素材包"]
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            XCTAssertEqual(bar.buttons.count, 1)
+            let back = bar.buttons.firstMatch
+            XCTAssertLessThanOrEqual(back.frame.width, 54)
+            back.tap()
+            XCTAssertTrue(app.navigationBars["游戏设置"].waitForExistence(timeout: 8))
+        }
+    }
     func testLeagueEditor() { checkPage("联盟编辑") }
+    func testInjuryCenterSwipeBack() { checkPage("伤病中心", swipeBack: true) }
+    func testAssetPackBack() { checkPage("素材包导入", barTitle: "素材包") }
+
+    func testLaunchAssetPackHasOnlyDone() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        defer { app.terminate() }
+        let entry = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "素材包")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let bar = app.navigationBars["素材包"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertEqual(bar.buttons.count, 1)
+        bar.buttons["完成"].tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(entry.isHittable)
+    }
 
     func testPhotoPickerToAvatarCrop() throws {
         continueAfterFailure = false

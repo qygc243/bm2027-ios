@@ -54,8 +54,6 @@ struct AppearanceDesk: View {
         .padding(.bottom, 20)
         .background(Theme.background)
         .navigationTitle("外观")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
         .onAppear {
             themeStore.setAppearance(appearance)
             themeStore.setUseTeamColor(useTeamColor)

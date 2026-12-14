@@ -4,7 +4,6 @@ import SwiftUI
 @MainActor
 struct AssetPackView: View {
     @EnvironmentObject private var assets: AssetLibrary
-    @Environment(\.dismiss) private var dismiss
     @State private var tokenInput = ""
     @State private var selectedCategories: Set<AssetCategory> = [.players, .coaches, .logos]
     @State private var confirmingRemoval = false
@@ -65,21 +64,6 @@ struct AssetPackView: View {
         .scrollIndicators(.hidden)
         .navigationTitle("素材包")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    dismiss()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                        Text("更多")
-                    }
-                }
-                .foregroundStyle(Theme.mint)
-            }
-        }
         .confirmationDialog("删除本机素材？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button("删除素材", role: .destructive) {
                 Task { await assets.removePack() }

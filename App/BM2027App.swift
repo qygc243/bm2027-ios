@@ -24,7 +24,7 @@ struct BM2027App: App {
         WindowGroup {
             NavigationStack {
                 Dashboard()
-                    .navigationTitle("更多")
+                    .navigationTitle(game.desk.rawValue)
                     .toolbar(.hidden, for: .navigationBar)
             }
             .environmentObject(game)
@@ -1564,8 +1564,7 @@ struct Dashboard: View {
                     initialTeam: debugSummaryTeam
                 )
                     .environmentObject(game)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
+                    .deskNavigationBar()
             }
         }
     }
