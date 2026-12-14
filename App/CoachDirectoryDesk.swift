@@ -46,13 +46,13 @@ struct CoachDirectoryDesk: View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 0) {
                 toolbar
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 10)
 
                 sortBar
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 10)
 
                 summaryHeader
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 10)
 
                 if entries.isEmpty {
                     emptyState
@@ -144,7 +144,7 @@ struct CoachDirectoryDesk: View {
                 }
             }
             .padding(.horizontal, 11)
-            .frame(height: 38)
+            .frame(height: 34)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -174,7 +174,7 @@ struct CoachDirectoryDesk: View {
                 }
                 .foregroundStyle((filter.isActive || showFilterDropdown) ? Theme.mint : Theme.ink)
                 .padding(.horizontal, 12)
-                .frame(height: 38)
+                .frame(height: 34)
                 .background(
                     (filter.isActive || showFilterDropdown) ? Theme.active : Theme.panel,
                     in: RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -192,7 +192,7 @@ struct CoachDirectoryDesk: View {
 
     private var sortBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
+            HStack(spacing: 18) {
                 ForEach(CoachDirectorySort.allCases, id: \.self) { item in
                     let isSelected = sort == item
                     Button {
@@ -228,7 +228,7 @@ struct CoachDirectoryDesk: View {
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Theme.line)
-                .frame(height: 0.75)
+                .frame(height: 1)
         }
     }
 

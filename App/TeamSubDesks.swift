@@ -857,7 +857,8 @@ struct TeamFinancesDesk: View {
     }
 
     private var canReleasePlayers: Bool {
-        (season.phase == .freeAgency || season.phase == .regularSeason)
+        team.id == season.userTeamID
+            && (season.phase == .freeAgency || season.phase == .regularSeason)
             && snapshot.rosterCount > SalaryRules.rosterMin
     }
 

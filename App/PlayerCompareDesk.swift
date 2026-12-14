@@ -448,6 +448,7 @@ struct PlayerCompareDesk: View {
                 }
             }
         }
+        .swipeBackToDismiss(enabled: isModal)
         .navigationTitle(isModal ? "" : "球员对比")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -374,3 +374,163 @@ private struct TeamOverview: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+private enum TeamProfileSection: String, CaseIterable {
+    case roster = "阵容"
+    case stats = "数据"
+    case finances = "薪金"
+    case info = "信息"
+}
+
+/// Read-only page for any other team, opened from the league standings.
+@MainActor
+struct TeamProfileDesk: View {
+    @EnvironmentObject private var assets: AssetLibrary
+    let season: Season
+    let team: Team
+    let userTeam: Team
+    @ObservedObject var game: GameController
+    @State private var section: TeamProfileSection = .roster
+
+    private var conferenceName: String { team.conference == .east ? "东部" : "西部" }
+    private var record: TeamRecord? { season.records[team.id] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 9) {
+                    if assets.teamLogo(team.id) != nil {
+                        TeamMark(team: team, size: 58)
+                    }
+                    DeskHeader(
+                        overline: "\(team.code) / \(conferenceName)",
+                        title: team.name,
+                        subtitle: "\(conferenceName)第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
+                    )
+                }
+                picker
+                switch section {
+                case .roster:
+                    rosterCard
+                case .stats:
+                    TeamStatsDesk(season: season, team: team)
+                case .finances:
+                    TeamFinancesDesk(season: season, team: team, game: game)
+                case .info:
+                    TeamInfoDesk(season: season, team: team, game: game)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .background(Theme.background.ignoresSafeArea())
+        .navigationTitle(team.name)
+        .deskNavigationBar()
+    }
+
+    private var picker: some View {
+        HStack(spacing: 6) {
+            ForEach(TeamProfileSection.allCases, id: \.self) { item in
+                let selected = section == item
+                Button {
+                    section = item
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(selected ? Theme.mint : Theme.panel, in: Capsule())
+                        .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("team-profile-\(item.rawValue)")
+            }
+        }
+    }
+
+    private var rosterPlayers: [Player] {
+        let rotation = season.rotation(team.id)
+        let order = Dictionary(uniqueKeysWithValues: rotation.enumerated().map { ($0.element.playerID, $0.offset) })
+        let starters = Set(rotation.filter(\.starter).map(\.playerID))
+        return season.roster(team.id).sorted { lhs, rhs in
+            let ls = starters.contains(lhs.id), rs = starters.contains(rhs.id)
+            if ls != rs { return ls }
+            if ls, let lo = order[lhs.id], let ro = order[rhs.id], lo != ro { return lo < ro }
+            if lhs.rating != rhs.rating { return lhs.rating > rhs.rating }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private var rosterCard: some View {
+        let players = rosterPlayers
+        let starters = Set(season.rotation(team.id).filter(\.starter).map(\.playerID))
+        return VStack(spacing: 0) {
+            HStack {
+                Text("球员 \(players.count) 人")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("点球员查看详情")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            ForEach(Array(players.enumerated()), id: \.element.id) { index, player in
+                Divider().overlay(Theme.line).padding(.horizontal, 12)
+                rosterRow(player, starter: starters.contains(player.id))
+                    .accessibilityIdentifier("team-profile-player-\(index)")
+            }
+        }
+        .deskCard()
+    }
+
+    private func rosterRow(_ player: Player, starter: Bool) -> some View {
+        let positions = [player.position, player.secondaryPosition].compactMap { $0?.code }.joined(separator: "/")
+        return PlayerDetailButton(playerID: player.id, season: season, team: userTeam) {
+            HStack(spacing: 10) {
+                PlayerThumb(playerID: player.id, name: player.name, imageID: player.imageID, width: 34, height: 40)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(player.name)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(player.injuryState > 0 ? Theme.gold : Theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if starter {
+                            Text("首发")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Theme.mint)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Theme.active, in: Capsule())
+                        }
+                    }
+                    Text("\(positions) · \(player.age)岁 · \(salaryMoney(player.salary))/\(player.contractYears)年")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 6)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text("\(player.rating)")
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.win)
+                    Text("潜 \(PotentialGrade.label(for: player.potential))")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+                .frame(minWidth: 40, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+    }
+}

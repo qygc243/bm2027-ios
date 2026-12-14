@@ -371,16 +371,7 @@ struct MoreModalHeader: View {
             Text(title).font(.headline).foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
             HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.chip, in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("返回")
+                DeskBackButton()
                 Spacer()
                 if let choosePlayer {
                     Button("换人", action: choosePlayer)
@@ -395,7 +386,82 @@ struct MoreModalHeader: View {
     }
 }
 
+/// Matches the system back button so pushed pages and full-screen pages look the same.
+struct DeskBackButton: View {
+    var action: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button {
+            if let action { action() } else { dismiss() }
+        } label: {
+            backLabel
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("返回")
+        .accessibilityIdentifier("desk-back")
+    }
+
+    @ViewBuilder
+    private var backLabel: some View {
+        let icon = Image(systemName: "chevron.left")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Theme.ink)
+            .frame(width: 44, height: 44)
+        if #available(iOS 26, *) {
+            icon.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            icon
+                .background(Theme.chip, in: Circle())
+                .overlay { Circle().strokeBorder(Theme.line) }
+        }
+    }
+}
+
+private struct SwipeBackToDismiss: ViewModifier {
+    var enabled: Bool
+    var action: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @GestureState private var dragX: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if enabled {
+            swipeable(content)
+        } else {
+            content
+        }
+    }
+
+    private func swipeable(_ content: Content) -> some View {
+        content
+            .offset(x: dragX)
+            .overlay(alignment: .leading) {
+                Color.clear
+                    .frame(width: 16)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                            .updating($dragX) { value, state, _ in
+                                state = max(0, value.translation.width)
+                            }
+                            .onEnded { value in
+                                let travelled = max(value.translation.width, value.predictedEndTranslation.width)
+                                guard travelled > 110, abs(value.translation.height) < 120 else { return }
+                                if let action { action() } else { dismiss() }
+                            }
+                    )
+                    .ignoresSafeArea()
+            }
+            .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.86), value: dragX)
+    }
+}
+
 extension View {
+    /// Left-edge swipe for full-screen pages, mirroring the navigation pop gesture.
+    func swipeBackToDismiss(enabled: Bool = true, _ action: (() -> Void)? = nil) -> some View {
+        modifier(SwipeBackToDismiss(enabled: enabled, action: action))
+    }
+
     func deskNavigationBar() -> some View {
         // iOS 26 uses an icon-only back button by default; editor also shifts the title left.
         let role: ToolbarRole

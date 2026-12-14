@@ -126,6 +126,7 @@ struct LeagueEditorDesk: View {
                 }
             }
         }
+        .swipeBackToDismiss(enabled: isModal)
         .navigationTitle(isModal ? "" : "联盟编辑")
         .onAppear {
             if let tid = initialEditTeamID, let found = currentSeason.team(tid) {
@@ -171,14 +172,7 @@ struct LeagueEditorDesk: View {
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Theme.ink)
             HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.chip, in: Circle())
-                }
-                .buttonStyle(.plain)
+                DeskBackButton()
                 Spacer()
             }
         }

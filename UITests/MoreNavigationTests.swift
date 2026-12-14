@@ -231,6 +231,79 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["阵容已满"].exists)
     }
 
+    func testLineupFitsScreenWidth() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLineupScene", "default"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let auto = app.buttons["自动排阵"]
+        let clear = app.buttons["清除"]
+        XCTAssertTrue(auto.waitForExistence(timeout: 15))
+        let width = app.windows.firstMatch.frame.width
+        XCTAssertGreaterThanOrEqual(auto.frame.minX, 8)
+        XCTAssertLessThanOrEqual(clear.frame.maxX, width - 8)
+        XCTAssertEqual(auto.frame.minX, width - clear.frame.maxX, accuracy: 2, "底栏左右边距应对称")
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "阵容页宽度"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    func testLeagueSectionsTour() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLineupScene", "default"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["自动排阵"].waitForExistence(timeout: 15))
+        app.buttons["联盟"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["数据榜"].waitForExistence(timeout: 5))
+        func shot(_ name: String) {
+            sleep(1)
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        shot("排名")
+        for scope in ["对阵图", "奖项榜"] {
+            app.buttons[scope].firstMatch.tap()
+            shot(scope)
+        }
+        for section in ["数据榜", "球员", "教练", "历史"] {
+            app.buttons[section].firstMatch.tap()
+            shot(section)
+        }
+        for scope in ["各项奖项", "名人堂"] {
+            app.buttons[scope].firstMatch.tap()
+            shot(scope)
+        }
+        app.buttons["排名"].firstMatch.tap()
+        app.buttons["全联盟"].firstMatch.tap()
+        let row = app.buttons["standing-LAL"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.buttons["team-profile-阵容"].waitForExistence(timeout: 5), "点排名里的球队应打开球队详情")
+        XCTAssertTrue(app.buttons["team-profile-player-0"].exists)
+        shot("湖人详情")
+        app.buttons["team-profile-薪金"].tap()
+        shot("湖人薪金")
+        app.buttons["team-profile-阵容"].tap()
+        app.buttons["team-profile-player-0"].tap()
+        let back = app.buttons["desk-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "球员详情应使用统一返回按钮")
+        shot("球员详情返回按钮")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        XCTAssertTrue(app.buttons["team-profile-阵容"].waitForExistence(timeout: 5), "球员详情应能侧滑返回")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        XCTAssertTrue(app.buttons["数据榜"].waitForExistence(timeout: 5), "球队详情应能侧滑回到联盟")
+    }
+
     func testTradePageUsesSharedGutters() {
         continueAfterFailure = false
         let app = XCUIApplication()
