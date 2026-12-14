@@ -103,3 +103,36 @@ final class ScenarioCareerStressTests: XCTestCase {
         }
     }
 }
+
+final class OffseasonFlowTests: XCTestCase {
+    func testLotteryHappensAfterTheLatestPossibleFinalsGame() throws {
+        for year in [1971, 1996, 2025, 2026] {
+            let calendar = LeagueCalendar(startYear: year)
+            let finalsGame7 = calendar.playoffsStartDay + PostseasonRound.finals.dayOffset + 12
+            XCTAssertGreaterThan(calendar.lotteryDay, finalsGame7, "\(year)")
+            XCTAssertLessThan(calendar.lotteryDay, calendar.renewalsDay, "\(year)")
+        }
+    }
+
+    func testFreeAgencyEligibilityExplainsWhoCanBeSigned() throws {
+        var season = try Season(roster: EraScenarioCatalog.roster(for: "2025"), options: NewLeagueOptions(userTeamID: 1))
+        let assets = season.freeAgents.map { RenewalAsset(kind: .player, assetID: $0.id) }
+        let states: [FreeAgencyEligibility] = assets.map { season.freeAgencyEligibility(for: $0) }
+        let asking: [Int] = assets.map { FreeAgencyRules.salary(for: $0, step: 0, in: season) ?? Int.max }
+        let cheapest: Int = try XCTUnwrap(asking.indices.min { asking[$0] < asking[$1] })
+        let asset: RenewalAsset = assets[cheapest]
+        print("FA eligibility signable=\(states.filter(\.canSign).count) total=\(states.count)")
+        XCTAssertTrue(season.freeAgencyEligibility(for: asset).canSign)
+        let others: [Int] = season.players.indices.filter { index in
+            let player = season.players[index]
+            return player.teamID == 0 && !player.retired && player.id != asset.assetID
+                && !season.pendingProspectIDs.contains(player.id)
+        }
+        for index in others.prefix(SalaryRules.rosterMax - season.roster(1).count) {
+            season.players[index].teamID = 1
+            season.players[index].salary = SalaryRules.minSalary
+            season.players[index].contractYears = 1
+        }
+        XCTAssertEqual(season.freeAgencyEligibility(for: asset), .rosterFull)
+    }
+}

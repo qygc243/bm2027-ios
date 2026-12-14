@@ -25,7 +25,7 @@ struct LotteryDesk: View {
                     Text(result == nil ? "乐透概率" : "乐透结果")
                         .font(.system(size: 27, weight: .heavy))
                         .foregroundStyle(Theme.ink)
-                    Text(verbatim: "\(season.leagueCalendar.startYear + 1) 选秀 · 5 月 12 日")
+                    Text(verbatim: "\(season.leagueCalendar.startYear + 1) 选秀 · \(fixtureDate(season.leagueCalendar.date(of: season.leagueCalendar.lotteryDay)))")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.muted)
                 }

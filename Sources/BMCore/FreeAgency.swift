@@ -135,6 +135,21 @@ public enum FreeAgencyBidSubmission: Equatable, Sendable {
     case unavailable
 }
 
+public enum FreeAgencyEligibility: Equatable, Sendable {
+    case signable(FreeAgencySigningDecision)
+    case needsDiscount
+    case capBlocked
+    case rosterFull
+    case closed
+
+    public var canSign: Bool {
+        switch self {
+        case .signable, .needsDiscount: return true
+        case .capBlocked, .rosterFull, .closed: return false
+        }
+    }
+}
+
 public enum FreeAgencySigningDecision: Equatable, Sendable {
     case capSpace
     case minimumException
@@ -979,6 +994,19 @@ public extension Season {
         case .player: return players.first(where: { $0.id == asset.assetID && !$0.retired })?.loyalty
         case .coach: return coaches.first(where: { $0.id == asset.assetID && !$0.retired })?.loyalty
         }
+    }
+
+    public func freeAgencyEligibility(for asset: RenewalAsset) -> FreeAgencyEligibility {
+        let bidDay = day == leagueCalendar.freeAgencyDay && !freeAgencyResolved
+        guard bidDay || isFreeAgencySigningWindow, isFreeAgencyAssetAvailable(asset) else { return .closed }
+        if asset.kind == .player && roster(userTeamID).count >= SalaryRules.rosterMax { return .rosterFull }
+        let lowestStep = bidDay ? FreeAgencyRules.bidSteps.first ?? -20 : FreeAgencyRules.negotiationSteps.lowerBound
+        guard let asking = FreeAgencyRules.salary(for: asset, step: 0, in: self),
+              let lowest = FreeAgencyRules.salary(for: asset, step: lowestStep, in: self) else { return .closed }
+        let askingDecision = freeAgencySigningDecision(for: asset, salary: asking, years: 1)
+        if askingDecision != .rejected { return .signable(askingDecision) }
+        if freeAgencySigningDecision(for: asset, salary: lowest, years: 1) != .rejected { return .needsDiscount }
+        return .capBlocked
     }
 
     private func freeAgencyPayrollAllows(asset: RenewalAsset, salary: Int, years: Int) -> Bool {

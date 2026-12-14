@@ -191,10 +191,44 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(number(2).waitForExistence(timeout: 5))
         let load = app.buttons["load-trade-2"]
         XCTAssertTrue(load.waitForExistence(timeout: 5))
-        if !load.isHittable { app.swipeUp() }
+        XCTAssertTrue(load.isHittable)
+        let barFrame = load.frame
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)))
+        XCTAssertEqual(load.frame, barFrame)
+        let fixed = XCTAttachment(screenshot: app.screenshot())
+        fixed.name = "报价卡上滑后底栏固定"
+        fixed.lifetime = .keepAlways
+        add(fixed)
         load.tap()
         XCTAssertTrue(number(2).waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
+    }
+
+    func testFreeAgencyShowsWhoCanBeSigned() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugMore"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let entry = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "more-entry-自由市场", "自由市场")
+        ).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        entry.tap()
+        let filter = app.buttons["fa-only-signable"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        let badge = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '可签'")).firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "自由市场签约资格"
+        image.lifetime = .keepAlways
+        add(image)
+        filter.tap()
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["工资空间不足"].exists)
+        XCTAssertFalse(app.staticTexts["阵容已满"].exists)
     }
 
     func testTradePageUsesSharedGutters() {
