@@ -408,6 +408,7 @@ struct DeskBackButton: View {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(Theme.ink)
             .frame(width: 44, height: 44)
+        #if compiler(>=6.2)
         if #available(iOS 26, *) {
             icon.glassEffect(.regular.interactive(), in: Circle())
         } else {
@@ -415,6 +416,11 @@ struct DeskBackButton: View {
                 .background(Theme.chip, in: Circle())
                 .overlay { Circle().strokeBorder(Theme.line) }
         }
+        #else
+        icon
+            .background(Theme.chip, in: Circle())
+            .overlay { Circle().strokeBorder(Theme.line) }
+        #endif
     }
 }
 
