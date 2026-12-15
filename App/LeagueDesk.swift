@@ -807,12 +807,16 @@ struct LeagueDesk: View {
                 Text(series?.status ?? "\(finalsStartDate) 开始")
                     .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted)
             }
+            let east = finalist(.east)
+            let west = finalist(.west)
             HStack(spacing: 8) {
-                finalsTeamLine(conference: .east)
-                Text(series?.score ?? "—")
-                    .font(.system(size: 13, weight: .heavy))
-                    .foregroundStyle(Theme.muted)
-                finalsTeamLine(conference: .west)
+                finalsTeamLine(east, conference: .east, winnerID: series?.winnerID)
+                Text(finalsScore(series, east: east, west: west))
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize()
+                finalsTeamLine(west, conference: .west, winnerID: series?.winnerID)
             }
         }
         .padding(10)
@@ -820,20 +824,40 @@ struct LeagueDesk: View {
         .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.gold.opacity(0.5)) }
     }
 
-    private func finalsTeamLine(conference: Conference) -> some View {
-        let champion = season.series(round: .conferenceFinals, conference: conference)
+    private func finalist(_ conference: Conference) -> Int? {
+        season.series(round: .conferenceFinals, conference: conference)
             .first(where: \.isComplete)?.winnerID
-        let name = champion.flatMap { season.team($0)?.name }
-            ?? (conference == .east ? "东部冠军" : "西部冠军")
-        return HStack(spacing: 4) {
-            Text("◦").foregroundStyle(Theme.muted)
-            Text(name).foregroundStyle(Theme.ink).lineLimit(1)
-            Spacer(minLength: 0)
-            Text(champion == nil ? "—" : "0")
-                .foregroundStyle(Theme.ink)
+    }
+
+    /// Always east–west, matching the team order on screen.
+    private func finalsScore(_ series: PostseasonSeriesView?, east: Int?, west: Int?) -> String {
+        guard let series, let east, let west else { return "—" }
+        return "\(series.wins(for: east))–\(series.wins(for: west))"
+    }
+
+    private func finalsTeamLine(_ teamID: Int?, conference: Conference, winnerID: Int?) -> some View {
+        let finalsTeam = teamID.flatMap { season.team($0) }
+        let name = finalsTeam?.name ?? (conference == .east ? "东部冠军" : "西部冠军")
+        let lost = winnerID != nil && winnerID != teamID
+        let leading = conference == .east
+        return HStack(spacing: 6) {
+            if !leading { Spacer(minLength: 0) }
+            if leading, let finalsTeam, assets.teamLogo(finalsTeam.id) != nil {
+                TeamMark(team: finalsTeam, size: 22, bare: true)
+            }
+            Text(name)
+                .font(.system(size: 13, weight: winnerID == teamID && teamID != nil ? .heavy : .semibold))
+                .foregroundStyle(lost ? Theme.muted : Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if !leading, let finalsTeam, assets.teamLogo(finalsTeam.id) != nil {
+                TeamMark(team: finalsTeam, size: 22, bare: true)
+            }
+            if leading { Spacer(minLength: 0) }
         }
-        .font(.system(size: 9, weight: .semibold))
+        .opacity(lost ? 0.75 : 1)
         .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("finals-\(conference == .east ? "east" : "west")")
     }
 
     private func playInCard(_ conference: Conference) -> some View {

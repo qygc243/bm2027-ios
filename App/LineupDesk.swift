@@ -49,16 +49,14 @@ struct LineupDesk: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.soft, in: RoundedRectangle(cornerRadius: 11))
                     .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.accentBorder) }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
+                    .padding(.bottom, 8)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
                     lineupGroup(title: "首发", count: "\(starters.count)/5", players: starters, starter: true, playersByID: playersByID)
                     lineupGroup(title: "替补", count: "\(bench.count)/5", players: bench, starter: false, playersByID: playersByID)
                     lineupGroup(title: "轮休", count: "\(resting.count) 人", players: [], starter: false, restingPlayers: resting)
                 }
-                .padding(.horizontal, 14)
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.hidden)
@@ -124,7 +122,6 @@ struct LineupDesk: View {
                 .minimumScaleFactor(0.65)
             }
             .padding(.horizontal, 2)
-            .padding(.top, 12)
             .padding(.bottom, 5)
             VStack(spacing: 0) {
                 if !restingPlayers.isEmpty || title == "轮休" {
@@ -294,8 +291,7 @@ struct LineupDesk: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 14).padding(.top, 9).padding(.bottom, 9)
-        .background(Theme.tab)
+        .padding(.vertical, 9)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 

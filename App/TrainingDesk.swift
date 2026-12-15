@@ -23,13 +23,10 @@ struct TrainingDesk: View {
     private var coachDevelopment: Int { coach?.techDev ?? -2 }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 9) {
-                overviewCard
-                sortHintRow
-                playerList
-            }
-            .padding(.bottom, 8)
+        VStack(spacing: 10) {
+            overviewCard
+            sortHintRow
+            playerList
         }
         .sheet(item: $selectedPlayer) { player in
             TrainingPlanSheet(player: player, initialSeason: season, team: team)

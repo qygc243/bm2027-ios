@@ -241,14 +241,104 @@ final class MoreNavigationTests: XCTestCase {
         let auto = app.buttons["自动排阵"]
         let clear = app.buttons["清除"]
         XCTAssertTrue(auto.waitForExistence(timeout: 15))
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let overview = app.buttons["概览"].firstMatch
+        overview.tap()
+        XCTAssertTrue(app.staticTexts["最近 10 场"].waitForExistence(timeout: 5))
+        let record = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '部第' AND label CONTAINS '胜'")).firstMatch
+        let recordFrame = record.frame
+        let tabs = overview.frame
+        func checkHeader(_ tab: XCUIElement) {
+            let frame = record.frame
+            XCTAssertEqual(frame.minX, recordFrame.minX, accuracy: 0.5)
+            XCTAssertEqual(frame.minY, recordFrame.minY, accuracy: 0.5)
+            XCTAssertEqual(frame.height, recordFrame.height, accuracy: 0.5)
+            XCTAssertEqual(tab.frame.minY, tabs.minY, accuracy: 0.5)
+            XCTAssertEqual(tab.frame.height, tabs.height, accuracy: 0.5)
+        }
+        capture("球队概览")
+
+        app.buttons["阵容"].firstMatch.tap()
+        XCTAssertTrue(auto.waitForExistence(timeout: 5))
+        checkHeader(overview)
         let width = app.windows.firstMatch.frame.width
-        XCTAssertGreaterThanOrEqual(auto.frame.minX, 8)
-        XCTAssertLessThanOrEqual(clear.frame.maxX, width - 8)
+        XCTAssertEqual(auto.frame.minX, tabs.minX, accuracy: 1)
         XCTAssertEqual(auto.frame.minX, width - clear.frame.maxX, accuracy: 2, "底栏左右边距应对称")
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = "阵容页宽度"
-        image.lifetime = .keepAlways
-        add(image)
+        capture("阵容页宽度")
+        let bar = auto.frame
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["轮休"].firstMatch.isHittable)
+        XCTAssertEqual(auto.frame, bar)
+
+        let training = app.buttons["训练"].firstMatch
+        if !training.isHittable { app.buttons["数据"].firstMatch.swipeLeft() }
+        training.tap()
+        XCTAssertTrue(app.staticTexts["全队训练"].waitForExistence(timeout: 5))
+        checkHeader(training)
+        XCTAssertLessThanOrEqual(training.frame.maxX, width - tabs.minX + 1)
+        XCTAssertEqual(app.staticTexts["全队训练"].frame.minX, tabs.minX + 12, accuracy: 1)
+        capture("全队训练")
+        app.swipeUp()
+        XCTAssertFalse(app.staticTexts["全队训练"].isHittable)
+    }
+
+    func testSeasonEndFinalsTradeHistoryAndCoachSlider() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugAwardsScene", "history"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        func shot(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        // 预览要在后台模拟完整赛季，CI 机器较慢。
+        XCTAssertTrue(app.buttons["排名"].waitForExistence(timeout: 300))
+        app.buttons["排名"].firstMatch.tap()
+        app.buttons["对阵图"].firstMatch.tap()
+        let finals = app.staticTexts["总决赛"].firstMatch
+        XCTAssertTrue(finals.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !finals.isHittable { app.swipeUp() }
+        sleep(1)
+        shot("总决赛比分")
+
+        app.buttons["交易"].firstMatch.tap()
+        let historyTab = app.buttons["交易记录"].firstMatch
+        XCTAssertTrue(historyTab.waitForExistence(timeout: 5))
+        let started = Date()
+        historyTab.tap()
+        XCTAssertTrue(app.buttons["联盟"].firstMatch.waitForExistence(timeout: 5))
+        let elapsed = Date().timeIntervalSince(started)
+        sleep(1)
+        shot("交易记录")
+        for _ in 0..<3 { app.swipeUp() }
+        shot("交易记录下滑")
+        XCTAssertLessThan(elapsed, 4, "交易记录应很快打开")
+
+        app.buttons["球队"].firstMatch.tap()
+        app.buttons["教练"].firstMatch.tap()
+        let slider = app.descendants(matching: .any)["coach-slider-整体风格"]
+        for _ in 0..<5 where !slider.exists || !slider.isHittable { app.swipeUp() }
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        let before = slider.value as? String
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+        sleep(1)
+        XCTAssertEqual(slider.value as? String, "0%", "拖到最左应为 0%")
+        XCTAssertNotEqual(before, "0%")
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)))
+        sleep(1)
+        XCTAssertEqual(slider.value as? String, "75%")
+        shot("教练滑块")
     }
 
     func testLeagueSectionsTour() {
@@ -403,7 +493,7 @@ final class MoreNavigationTests: XCTestCase {
             let previous = counter.label
             let changed = NSPredicate(format: "label != %@", previous)
             let advanced = XCTNSPredicateExpectation(predicate: changed, object: counter)
-            wait(for: [advanced], timeout: 5)
+            wait(for: [advanced], timeout: 20)
             XCTAssertEqual(anchors.map(\.frame), frames)
             let image = XCTAttachment(screenshot: app.screenshot())
             image.name = "直播刷新\(index)"

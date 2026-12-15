@@ -1210,6 +1210,7 @@ struct Dashboard: View {
     @State private var tabPageScrollOrigin: CGFloat?
     @State private var showSummaryFromAlert = false
     @State private var didDismissSummaryAlert = false
+    @State private var presentationsIdle = true
     @State private var debugSummaryTeam = false
 
     var body: some View {
@@ -1356,6 +1357,16 @@ struct Dashboard: View {
             updateThemeTeam()
         }
         .onChange(of: game.season?.userTeamID) { _ in updateThemeTeam() }
+        .onChange(of: hasBlockingPresentation) { blocking in
+            if blocking {
+                presentationsIdle = false
+            } else {
+                Task {
+                    try? await Task.sleep(nanoseconds: 650_000_000)
+                    presentationsIdle = !hasBlockingPresentation
+                }
+            }
+        }
         .alert(
             shouldShowSummaryAlert
                 ? seasonSummaryAlertTitle
@@ -1646,7 +1657,12 @@ struct Dashboard: View {
     private var shouldShowSummaryAlert: Bool {
         guard game.desk == .home, let season = game.season,
               season.summary != nil, !season.summaryPromptDismissed else { return false }
-        return !didDismissSummaryAlert
+        return !didDismissSummaryAlert && presentationsIdle && !hasBlockingPresentation
+    }
+
+    /// An alert requested while a sheet is up is dropped, so the season-end prompt waits for them to close.
+    private var hasBlockingPresentation: Bool {
+        game.busy || game.summary != nil || game.selectedResult != nil || game.liveReplayResult != nil
     }
 
     private var globalAlertMessage: String {
