@@ -251,6 +251,59 @@ final class MoreNavigationTests: XCTestCase {
         add(image)
     }
 
+    func testSeasonEndFinalsTradeHistoryAndCoachSlider() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugAwardsScene", "history"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        func shot(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        XCTAssertTrue(app.buttons["排名"].waitForExistence(timeout: 60))
+        app.buttons["排名"].firstMatch.tap()
+        app.buttons["对阵图"].firstMatch.tap()
+        let finals = app.staticTexts["总决赛"].firstMatch
+        XCTAssertTrue(finals.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !finals.isHittable { app.swipeUp() }
+        sleep(1)
+        shot("总决赛比分")
+
+        app.buttons["交易"].firstMatch.tap()
+        let historyTab = app.buttons["交易记录"].firstMatch
+        XCTAssertTrue(historyTab.waitForExistence(timeout: 5))
+        let started = Date()
+        historyTab.tap()
+        XCTAssertTrue(app.buttons["联盟"].firstMatch.waitForExistence(timeout: 5))
+        let elapsed = Date().timeIntervalSince(started)
+        sleep(1)
+        shot("交易记录")
+        for _ in 0..<3 { app.swipeUp() }
+        shot("交易记录下滑")
+        XCTAssertLessThan(elapsed, 4, "交易记录应很快打开")
+
+        app.buttons["球队"].firstMatch.tap()
+        app.buttons["教练"].firstMatch.tap()
+        let slider = app.descendants(matching: .any)["coach-slider-整体风格"]
+        for _ in 0..<5 where !slider.exists || !slider.isHittable { app.swipeUp() }
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        let before = slider.value as? String
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+        sleep(1)
+        XCTAssertEqual(slider.value as? String, "0%", "拖到最左应为 0%")
+        XCTAssertNotEqual(before, "0%")
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)))
+        sleep(1)
+        XCTAssertEqual(slider.value as? String, "75%")
+        shot("教练滑块")
+    }
+
     func testLeagueSectionsTour() {
         continueAfterFailure = false
         let app = XCUIApplication()

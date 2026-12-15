@@ -388,8 +388,7 @@ struct TeamCoachDesk: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.mint)
             }
-            Slider(value: value, in: 0...1, step: 0.05)
-                .tint(Theme.mint)
+            TacticalSlider(title: title, value: value.wrappedValue) { value.wrappedValue = $0 }
             HStack {
                 Text(left)
                 Spacer()
@@ -1377,5 +1376,84 @@ struct TeamInfoDesk: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .background(Theme.tab, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+
+/// Drags locally and saves once on release, so the plan is not rewritten on every step.
+private struct TacticalSlider: View {
+    let title: String
+    let value: Double
+    let onCommit: (Double) -> Void
+    @State private var shown: Double
+    @State private var dragging = false
+
+    private let thumb: CGFloat = 26
+    private let step = 0.05
+
+    init(title: String, value: Double, onCommit: @escaping (Double) -> Void) {
+        self.title = title
+        self.value = value
+        self.onCommit = onCommit
+        _shown = State(initialValue: value)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let usable = max(1, geo.size.width - thumb)
+            let x = CGFloat(shown) * usable
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Theme.line)
+                    .frame(height: 6)
+                    .padding(.horizontal, thumb / 2)
+                Capsule()
+                    .fill(Theme.mint)
+                    .frame(width: x, height: 6)
+                    .offset(x: thumb / 2)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: thumb, height: thumb)
+                    .overlay { Circle().strokeBorder(Theme.mint, lineWidth: 2) }
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                    .scaleEffect(dragging ? 1.12 : 1)
+                    .offset(x: x)
+            }
+            .frame(height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        dragging = true
+                        shown = snapped(Double((drag.location.x - thumb / 2) / usable))
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        if abs(shown - value) > 0.001 { onCommit(shown) }
+                    }
+            )
+            .animation(.easeOut(duration: 0.12), value: dragging)
+        }
+        .frame(height: 32)
+        .onChange(of: value) { newValue in
+            if !dragging { shown = newValue }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue("\(Int((shown * 100).rounded()))%")
+        .accessibilityIdentifier("coach-slider-\(title)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: shown = snapped(shown + step)
+            case .decrement: shown = snapped(shown - step)
+            @unknown default: return
+            }
+            onCommit(shown)
+        }
+    }
+
+    private func snapped(_ raw: Double) -> Double {
+        let clamped = min(1, max(0, raw))
+        return (clamped / step).rounded() * step
     }
 }

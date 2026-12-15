@@ -46,6 +46,7 @@ struct TradeDesk: View {
     @State private var playerDetailRequest: PlayerDetailRequest?
     @State private var sheetPlayerDetail: PlayerDetailRequest?
     @State private var historyFilter = "全部"
+    @State private var historyGroupLimit = 20
     @State private var cachedEvaluation: TradeEvaluation?
 
     private var season: Season { game.season ?? initialSeason }
@@ -846,7 +847,9 @@ struct TradeDesk: View {
             if records.isEmpty {
                 emptyState(icon: "clock.arrow.circlepath", title: "还没有交易记录", detail: "交易完成后，会按日期保存在这里。")
             } else {
-                ForEach(historyGroups(records)) { group in
+                let groups = historyGroups(records)
+                LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(groups.prefix(historyGroupLimit)) { group in
                     VStack(alignment: .leading, spacing: 10) {
                         Text(group.title)
                             .font(.system(size: 13, weight: .bold))
@@ -857,8 +860,23 @@ struct TradeDesk: View {
                         }
                     }
                 }
+                if groups.count > historyGroupLimit {
+                    Button {
+                        historyGroupLimit += 20
+                    } label: {
+                        Text("显示更早的交易（还有 \(groups.count - historyGroupLimit) 天）")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.mint)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line) }
+                    }
+                    .buttonStyle(.plain)
+                }
+                }
             }
         }
+        .onChange(of: historyFilter) { _ in historyGroupLimit = 20 }
     }
 
     private var filteredHistory: [TradeRecord] {
@@ -1137,7 +1155,7 @@ struct TradeDesk: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
-                        Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · \(tradePickRange(pick, season: season))")
+                        Text(tradePickHolder(pick, season: season, holderID: holderID))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
