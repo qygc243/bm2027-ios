@@ -136,39 +136,83 @@ struct TradeProposalCarousel: View {
 
     private func carousel(_ pages: [TradeProposalPage]) -> some View {
         let best = pages.indices.max { pages[$0].proposal.userGain < pages[$1].proposal.userGain }
-        return TabView(selection: $page) {
-            ForEach(pages.indices, id: \.self) { index in
-                let item = pages[index]
-                ScrollView(.vertical, showsIndicators: false) {
-                    TradeProposalCard(
-                        season: season, item: item, index: index + 1, total: pages.count,
-                        isBest: index == best,
-                        onLoad: { onLoad(item.proposal) },
-                        onAccept: { onAccept(item.proposal) },
-                        onPlayerDetail: onPlayerDetail
-                    )
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 6)
-                    HStack(spacing: 6) {
-                        ForEach(pages.indices, id: \.self) { dot in
-                            Capsule()
-                                .fill(dot == index ? Theme.mint : Theme.line)
-                                .frame(width: dot == index ? 22 : 6, height: 6)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                    Text("接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                        .multilineTextAlignment(.center)
+        return VStack(spacing: 0) {
+            TabView(selection: $page) {
+                ForEach(pages.indices, id: \.self) { index in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        TradeProposalCard(
+                            season: season, item: pages[index], index: index + 1, total: pages.count,
+                            isBest: index == best,
+                            onPlayerDetail: onPlayerDetail
+                        )
                         .padding(.horizontal, 18)
-                        .padding(.bottom, 16)
+                        .padding(.vertical, 6)
+                    }
+                    .tag(index)
                 }
-                .tag(index)
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            actionBar(pages)
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
     }
+
+    private func actionBar(_ pages: [TradeProposalPage]) -> some View {
+        let current = min(max(0, page), pages.count - 1)
+        let item = pages[current]
+        return VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(pages.indices, id: \.self) { dot in
+                    Capsule()
+                        .fill(dot == current ? Theme.mint : Theme.line)
+                        .frame(width: dot == current ? 22 : 6, height: 6)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: current)
+            HStack(spacing: 10) {
+                cardButton("载入交易台", icon: "square.and.pencil", primary: false) { onLoad(item.proposal) }
+                    .accessibilityIdentifier("load-trade-\(current + 1)")
+                cardButton(
+                    "接受方案",
+                    icon: "checkmark",
+                    primary: true,
+                    disabled: !item.proposal.rulesCheck.isValid || item.evaluation.failure != nil
+                ) { onAccept(item.proposal) }
+            }
+            Text("接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .background(Theme.background)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func cardButton(
+        _ title: String,
+        icon: String,
+        primary: Bool,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(primary ? Theme.mint : Theme.chip, in: RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    if !primary {
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled || !season.tradeWindowOpen)
+    }
+
 }
 
 @MainActor
@@ -178,8 +222,6 @@ private struct TradeProposalCard: View {
     let index: Int
     let total: Int
     let isBest: Bool
-    let onLoad: () -> Void
-    let onAccept: () -> Void
     let onPlayerDetail: (Int) -> Void
 
     private let tileColumns = [
@@ -226,18 +268,8 @@ private struct TradeProposalCard: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 valuationAndRules
-                HStack(spacing: 10) {
-                    cardButton("载入交易台", icon: "square.and.pencil", primary: false, action: onLoad)
-                        .accessibilityIdentifier("load-trade-\(index)")
-                    cardButton(
-                        "接受方案",
-                        icon: "checkmark",
-                        primary: true,
-                        disabled: !proposal.rulesCheck.isValid || evaluation.failure != nil,
-                        action: onAccept
-                    )
-                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .background(Theme.sub.opacity(0.65))
         }
@@ -516,29 +548,6 @@ private struct TradeProposalCard: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
-    }
-
-    private func cardButton(
-        _ title: String,
-        icon: String,
-        primary: Bool,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(primary ? Theme.mint : Theme.chip, in: RoundedRectangle(cornerRadius: 12))
-                .overlay {
-                    if !primary {
-                        RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled || !season.tradeWindowOpen)
     }
 
     private func assetTag(_ title: String, color: Color) -> some View {

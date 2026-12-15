@@ -25,7 +25,8 @@ public struct LeagueCalendar: Codable, Equatable, Sendable {
     public var offseasonEndDay: Int { freeAgencyDay + 7 }
 
     public var lotteryDay: Int {
-        Self.dayIndex(Self.date(year: startYear + 1, month: 5, day: 12), from: openingDate)
+        let finalsLastGameDay = playoffsStartDay + PostseasonRound.finals.dayOffset + 12
+        return min(renewalsDay - 1, finalsLastGameDay + 1)
     }
 
     public var regularSeasonDays: ClosedRange<Int> { openingDay...regularSeasonLastDay }

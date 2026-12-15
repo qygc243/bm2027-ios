@@ -231,6 +231,11 @@ public struct Season: Codable, Sendable {
             }
             nextPlayers[index].energy = 99
         }
+        RosterNormalization.trimOversizedRosters(
+            &nextPlayers,
+            teamIDs: previous.teams.map(\.id),
+            exempt: previous.userTeamID
+        )
         var nextCoaches = previous.coaches
         for index in nextCoaches.indices {
             nextCoaches[index].age += 1
@@ -1004,6 +1009,7 @@ public struct Season: Codable, Sendable {
             players[index].contractYears = 0
             releasedPlayers += 1
         }
+        for team in teams { repairRotation(for: team.id) }
         for index in coaches.indices {
             let coach = coaches[index]
             let asset = RenewalAsset(kind: .coach, assetID: coach.id)
@@ -1409,6 +1415,11 @@ public struct Season: Codable, Sendable {
             }
         }
         return true
+    }
+
+    mutating func repairRotation(for teamID: Int) {
+        guard !validRotation(rotation(teamID), for: teamID) else { return }
+        rotations[teamID] = Self.autoRotation(for: roster(teamID).filter { $0.injuryState == 0 })
     }
 
     public mutating func setRotation(_ slots: [RotationSlot], for teamID: Int) throws {
@@ -2089,7 +2100,7 @@ public struct Season: Codable, Sendable {
         }), pendingSecondRoundPlayers.contains(where: { $0.id == playerID }) else { return false }
         let name = players[index].name
         players[index].teamID = 0
-        rotations[userTeamID]?.removeAll { $0.playerID == playerID }
+        repairRotation(for: userTeamID)
         draftNews.append("次轮新秀 \(name) 放弃签约，进入自由球员市场。")
         return true
     }
@@ -2114,7 +2125,7 @@ public struct Season: Codable, Sendable {
                 players[index].pendingContract = PendingContract(salary: salary, years: 2)
             } else {
                 players[index].teamID = 0
-                rotations[pick.teamID]?.removeAll { $0.playerID == playerID }
+                repairRotation(for: pick.teamID)
             }
         }
     }

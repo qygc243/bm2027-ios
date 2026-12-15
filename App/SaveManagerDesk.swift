@@ -291,6 +291,7 @@ struct SaveManagerDesk: View {
                 }
             }
         }
+        .swipeBackToDismiss(enabled: isModal)
         .navigationTitle(isModal ? "" : "存档管理")
         .disabled(game.busy)
         .fullScreenCover(item: $newSlot) { slot in
@@ -431,14 +432,7 @@ struct SaveManagerDesk: View {
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Theme.ink)
             HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.chip, in: Circle())
-                }
-                .buttonStyle(.plain)
+                DeskBackButton()
                 Spacer()
             }
         }

@@ -202,7 +202,9 @@ struct LineupDesk: View {
                 Text(player.name)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(player.injuryState > 0 ? Theme.gold : Theme.ink)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .layoutPriority(1)
                 Text(player.archetype)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.muted)
@@ -210,26 +212,10 @@ struct LineupDesk: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 7) {
-                Text(positions(player))
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize()
-                if player.injuryState > 0 {
-                    Text("伤停 \(player.injuryState)天")
-                        .fontWeight(.bold)
-                        .foregroundStyle(Theme.gold)
-                        .fixedSize()
-                } else {
-                    metric("体", value: "\(player.energy)")
-                }
-                metric("龄", value: "\(player.age)")
-                metric("潜", value: PotentialGrade.label(for: player.potential))
-                metric("攻", value: "\(player.offense)")
-                metric("防", value: "\(player.defense)")
-            }
-            .font(.system(size: 10.5))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            metricsLine(player)
+                .font(.system(size: 10.5))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -264,15 +250,22 @@ struct LineupDesk: View {
         .contentShape(Rectangle())
     }
 
-    private func metric(_ label: String, value: String) -> some View {
-        HStack(spacing: 2) {
-            Text(label).foregroundStyle(Theme.muted)
-            Text(value)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .monospacedDigit()
-        }
-        .fixedSize()
+    private func metricsLine(_ player: Player) -> Text {
+        let lead = player.injuryState > 0
+            ? Text("伤停 \(player.injuryState)天").fontWeight(.bold).foregroundColor(Theme.gold)
+            : metric("体", value: "\(player.energy)")
+        return Text(positions(player)).foregroundColor(Theme.muted)
+            + Text("  ") + lead
+            + Text("  ") + metric("龄", value: "\(player.age)")
+            + Text("  ") + metric("潜", value: PotentialGrade.label(for: player.potential))
+            + Text("  ") + metric("攻", value: "\(player.offense)")
+            + Text("  ") + metric("防", value: "\(player.defense)")
+    }
+
+    private func metric(_ label: String, value: String) -> Text {
+        Text(label).foregroundColor(Theme.muted)
+            + Text(" ")
+            + Text(value).fontWeight(.semibold).foregroundColor(Theme.ink).monospacedDigit()
     }
 
     private func detailButton(_ player: Player) -> some View {

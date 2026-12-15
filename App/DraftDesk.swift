@@ -98,6 +98,7 @@ struct DraftDesk: View {
             }
         }
         .background(Theme.background.ignoresSafeArea())
+        .swipeBackToDismiss()
         .sheet(item: Binding(
             get: { selectedPlayer },
             set: { selectedPlayerID = $0?.id }
@@ -146,14 +147,7 @@ struct DraftDesk: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.panel, in: Circle())
-            }
-            .buttonStyle(.plain)
+            DeskBackButton()
             VStack(alignment: .leading, spacing: 2) {
                 Text(isFinished ? "选秀结果" : "选秀大会")
                     .font(.system(size: 18, weight: .heavy))

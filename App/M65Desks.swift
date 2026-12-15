@@ -210,6 +210,7 @@ struct GrowthHistoryDesk: View {
                 }
             }
         }
+        .swipeBackToDismiss(enabled: isModal)
         .navigationTitle(isModal ? "" : "成长履历")
         .fullScreenCover(item: $inspectPlayer) { target in
             PlayerDetailSheet(playerID: target.id, season: activeSeason, team: activeTeam)
@@ -382,6 +383,7 @@ struct HallOfFameHistoryDesk: View {
                 }
             }
         }
+        .swipeBackToDismiss(enabled: isModal)
         .navigationTitle(isModal ? "" : "名人堂 · 历史")
         .fullScreenCover(item: $inspectPlayer) { target in
             PlayerDetailSheet(playerID: target.id, season: activeSeason, team: activeTeam)
@@ -725,6 +727,7 @@ struct SettingsDesk: View {
                 }
             }
         }
+        .swipeBackToDismiss(enabled: isModal)
         .navigationTitle(isModal ? "" : "游戏设置")
     }
 

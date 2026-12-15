@@ -52,6 +52,8 @@ struct LeagueDesk: View {
     @State private var selectedSeries: PostseasonSeriesView?
     @State private var selectedResult: GameResult?
     @State private var seriesResult: GameResult?
+    @State private var profileTeamID: Int?
+    @State private var showTeamProfile = false
 
     init(season: Season, team: Team, archives: [SeasonArchive], game: GameController) {
         self.season = season
@@ -62,7 +64,7 @@ struct LeagueDesk: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 10) {
             DeskHeader(overline: "NBA / 联盟", title: "联盟", subtitle: "\(seasonYearLabel(season)) \(season.phaseTitle)")
             sectionPicker
             if section == .rankings {
@@ -92,7 +94,7 @@ struct LeagueDesk: View {
     }
 
     private var sectionPicker: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             ForEach(LeagueSection.allCases, id: \.self) { item in
                 sectionChip(item.rawValue, selected: section == item) {
                     section = item
@@ -102,8 +104,8 @@ struct LeagueDesk: View {
     }
 
     private var rankingContent: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
                 ForEach(RankingScope.allCases, id: \.self) { item in
                     sectionChip(item.rawValue, selected: scope == item, compact: true) {
                         scope = item
@@ -116,11 +118,17 @@ struct LeagueDesk: View {
                 awardContent
             } else {
                 rankingsTable
-                Text("1–6 直通季后赛 · 7–10 附加赛")
+                Text("1–6 直通季后赛 · 7–10 附加赛 · 点球队查看详情")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 1)
+            }
+        }
+        .navigationDestination(isPresented: $showTeamProfile) {
+            if let profileTeamID, let profileTeam = season.team(profileTeamID) {
+                TeamProfileDesk(season: season, team: profileTeam, userTeam: team, game: game)
+                    .environmentObject(assets)
             }
         }
         .sheet(item: $selectedSeries) { series in
@@ -136,13 +144,11 @@ struct LeagueDesk: View {
 
     private var awardContent: some View {
         let race = season.awardRace(for: selectedAward)
-        return VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(SeasonAwardCategory.allCases) { category in
-                        sectionChip(category.title, selected: selectedAward == category, compact: true) {
-                            selectedAward = category
-                        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(SeasonAwardCategory.allCases) { category in
+                    sectionChip(category.title, selected: selectedAward == category, compact: true) {
+                        selectedAward = category
                     }
                 }
             }
@@ -265,8 +271,8 @@ struct LeagueDesk: View {
 
     private var historyContent: some View {
         let summaries = historySummaries
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
                 ForEach(HistoryScope.allCases, id: \.self) { value in
                     sectionChip(value.rawValue, selected: historyScope == value, compact: true) {
                         historyScope = value
@@ -1076,20 +1082,37 @@ struct LeagueDesk: View {
                 if let rowTeam = season.team(record.teamID) {
                     let gamesBehind = record.teamID == leader?.teamID ? "—" : gamesBehindString(record, leader: leader)
                     let streak = season.streak(of: rowTeam.id)
-                    standingRow(
-                        rank: String(index + 1),
-                        team: rowTeam,
-                        record: "\(record.wins)–\(record.losses)",
-                        gamesBehind: gamesBehind,
-                        streak: streak.map { "\($0.win ? "胜" : "负") \($0.count)" } ?? "—",
-                        highlighted: rowTeam.id == team.id
-                    )
+                    Button {
+                        openTeam(rowTeam)
+                    } label: {
+                        standingRow(
+                            rank: String(index + 1),
+                            team: rowTeam,
+                            record: "\(record.wins)–\(record.losses)",
+                            gamesBehind: gamesBehind,
+                            streak: streak.map { "\($0.win ? "胜" : "负") \($0.count)" } ?? "—",
+                            highlighted: rowTeam.id == team.id
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("standing-\(rowTeam.code)")
                 }
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .deskCard()
+    }
+
+    private func openTeam(_ rowTeam: Team) {
+        if rowTeam.id == team.id {
+            game.teamSection = .overview
+            game.desk = .team
+        } else {
+            profileTeamID = rowTeam.id
+            showTeamProfile = true
+        }
     }
 
     private var rankedRecords: [TeamRecord] {
@@ -1113,12 +1136,12 @@ struct LeagueDesk: View {
                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                .font(.system(size: compact ? 11 : 12, weight: .semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
-                .frame(maxWidth: .infinity, minHeight: compact ? 31 : 34)
-                .padding(.horizontal, compact ? 2 : 5)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, minHeight: compact ? 34 : 36)
                 .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                 .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
         }
@@ -1130,7 +1153,7 @@ struct LeagueDesk: View {
                              highlighted: Bool = false) -> some View {
         HStack(spacing: 3) {
             Text(rank)
-                .frame(width: 22, alignment: .leading)
+                .frame(width: 22, alignment: .center)
             if let rowTeam {
                 HStack(spacing: 5) {
                     if assets.teamLogo(rowTeam.id) != nil {
@@ -1154,6 +1177,11 @@ struct LeagueDesk: View {
             Text(record).frame(width: 49, alignment: .leading)
             Text(gamesBehind).frame(width: 39, alignment: .trailing)
             Text(streak).frame(width: 43, alignment: .trailing)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 10)
+                .opacity(header ? 0 : 1)
         }
         .font(.system(size: header ? 9 : 10, weight: header ? .regular : .medium))
         .monospacedDigit()

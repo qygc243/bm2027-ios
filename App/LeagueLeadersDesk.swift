@@ -103,32 +103,25 @@ struct LeagueLeadersDesk: View {
     // MARK: - Toolbar (Row 1)
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 2) {
-                ForEach(LeaderBoardMode.allCases, id: \.self) { item in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            mode = item
-                        }
-                    } label: {
-                        Text(item.rawValue)
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(mode == item ? .white : Theme.muted)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(
-                                mode == item ? Theme.mint : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
+        HStack(spacing: 6) {
+            ForEach(LeaderBoardMode.allCases, id: \.self) { item in
+                let selected = mode == item
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        mode = item
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                        .frame(width: 72, height: 34)
+                        .background(selected ? Theme.mint : Theme.panel, in: Capsule())
+                        .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                 }
+                .buttonStyle(.plain)
             }
-            .padding(3)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.line, lineWidth: 1))
 
-            Spacer()
+            Spacer(minLength: 6)
 
             Button {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
@@ -149,10 +142,10 @@ struct LeagueLeadersDesk: View {
                         .foregroundStyle(Theme.muted)
                         .rotationEffect(.degrees(showFilterPopover ? 180 : 0))
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(showFilterPopover ? Theme.mint.opacity(0.6) : Theme.line, lineWidth: 1))
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(showFilterPopover ? Theme.mint.opacity(0.6) : Theme.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
         }

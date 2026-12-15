@@ -138,6 +138,7 @@ struct PlayerDetailSheet: View {
             .frame(maxWidth: 540)
             .frame(maxWidth: .infinity)
         }
+        .swipeBackToDismiss()
         .sheet(item: $shownResult) { result in
             ResultSheet(result: result, season: season, team: team)
                 .environmentObject(themeStore)
@@ -184,16 +185,7 @@ struct PlayerDetailSheet: View {
 
     private var navigationHeader: some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: {
-                Text("‹")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 30, height: 30)
-                    .background(Theme.panel, in: Circle())
-                    .overlay { Circle().strokeBorder(Theme.line) }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            DeskBackButton()
             Text("球员详情")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.ink)
@@ -233,7 +225,7 @@ struct PlayerDetailSheet: View {
                     .foregroundStyle(Theme.mint)
             }
         }
-        .frame(height: 40)
+        .frame(height: 46)
     }
 
     private func hero(_ profile: PlayerProfile) -> some View {

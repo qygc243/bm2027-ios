@@ -14,6 +14,7 @@ struct FreeAgencyDesk: View {
     @State private var section: Section = .players
     @State private var position: Position?
     @State private var sort: Sort = .overall
+    @State private var onlySignable = false
     @State private var selectedAsset: RenewalAsset?
     @State private var playerDetailRequest: PlayerDetailRequest?
     @State private var longPressedPlayerID: Int?
@@ -288,6 +289,18 @@ struct FreeAgencyDesk: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Theme.ink)
             Spacer()
+            if section == .players && (isBidDay || signingOpen) {
+                Button { onlySignable.toggle() } label: {
+                    Label("只看可签", systemImage: onlySignable ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(onlySignable ? Theme.onAccent : Theme.ink)
+                        .padding(.horizontal, 9)
+                        .frame(height: 30)
+                        .background(onlySignable ? Theme.mint : Theme.panel, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fa-only-signable")
+            }
             if isBidDay {
                 Text("我的报价 \(season.freeAgencyBids.count)")
                     .font(.system(size: 10, weight: .bold))
@@ -321,7 +334,8 @@ struct FreeAgencyDesk: View {
 
     private var playerList: some View {
         let freePlayers = season.freeAgents.filter { player in
-            position == nil || player.position == position || player.secondaryPosition == position
+            (position == nil || player.position == position || player.secondaryPosition == position)
+                && (!onlySignable || season.freeAgencyEligibility(for: RenewalAsset(kind: .player, assetID: player.id)).canSign)
         }.sorted(by: playerOrder)
         return VStack(spacing: 0) {
             if freePlayers.isEmpty {
@@ -403,15 +417,40 @@ struct FreeAgencyDesk: View {
                         Text("\(count) 家竞价")
                             .font(.system(size: 8, weight: .bold))
                             .foregroundStyle(Theme.gold)
-                    } else if asking <= exceptionLimit {
-                        Text("底薪可超帽")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(Theme.gold)
+                    }
+                    if bid == nil && !used {
+                        eligibilityBadge(season.freeAgencyEligibility(for: asset))
                     }
                 }
             }
         }
         .padding(.vertical, 7)
+    }
+
+    @ViewBuilder
+    private func eligibilityBadge(_ eligibility: FreeAgencyEligibility) -> some View {
+        let style: (String, Color)? = {
+            switch eligibility {
+            case .signable(.capSpace): return ("可签 · 帽下空间", Theme.mint)
+            case .signable(.minimumException): return ("可签 · 底薪特例", Theme.mint)
+            case .signable(.midLevelException): return ("可签 · 中产特例", Theme.mint)
+            case .signable: return ("可签", Theme.mint)
+            case .needsDiscount: return ("压价才能签", Theme.gold)
+            case .capBlocked: return ("工资空间不足", Theme.loss)
+            case .rosterFull: return ("阵容已满", Theme.loss)
+            case .closed: return nil
+            }
+        }()
+        if let style {
+            Text(style.0)
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(style.1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(style.1.opacity(0.12), in: Capsule())
+                .lineLimit(1)
+                .fixedSize()
+        }
     }
 
     private var coachList: some View {
@@ -771,10 +810,6 @@ struct FreeAgencyDesk: View {
 
     private func offerCount(_ asset: RenewalAsset) -> Int {
         season.freeAgencyOfferCount(for: asset) + (season.freeAgencyBid(for: asset) == nil ? 0 : 1)
-    }
-
-    private var exceptionLimit: Int {
-        SalaryRules.scaled(SalaryRules.minContractExceptionLimit, index: season.salaryIndex)
     }
 
     private var coachReplacementPenalty: Int {

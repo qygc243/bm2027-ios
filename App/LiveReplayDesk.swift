@@ -100,6 +100,11 @@ struct LiveReplaySheet: View {
         return Array(filtered.reversed())
     }
 
+    private func leave() {
+        isPlaying = false
+        dismiss()
+    }
+
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
@@ -145,6 +150,7 @@ struct LiveReplaySheet: View {
                 }
             }
         }
+        .swipeBackToDismiss(leave)
         .onAppear {
             if let initialProgress, totalEvents > 0 {
                 visibleCount = max(1, min(totalEvents, Int((Double(totalEvents) * initialProgress).rounded())))
@@ -192,17 +198,7 @@ struct LiveReplaySheet: View {
                 .foregroundStyle(Theme.ink)
 
             HStack {
-                Button {
-                    isPlaying = false
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.chip, in: Circle())
-                }
-                .buttonStyle(.plain)
+                DeskBackButton(action: leave)
 
                 Spacer()
 
