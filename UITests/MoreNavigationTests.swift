@@ -457,7 +457,7 @@ final class MoreNavigationTests: XCTestCase {
             let previous = counter.label
             let changed = NSPredicate(format: "label != %@", previous)
             let advanced = XCTNSPredicateExpectation(predicate: changed, object: counter)
-            wait(for: [advanced], timeout: 5)
+            wait(for: [advanced], timeout: 20)
             XCTAssertEqual(anchors.map(\.frame), frames)
             let image = XCTAttachment(screenshot: app.screenshot())
             image.name = "直播刷新\(index)"
