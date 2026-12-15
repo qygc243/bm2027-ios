@@ -19,39 +19,23 @@ struct TeamDesk: View {
     @ObservedObject var game: GameController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: game.teamSection == .lineup || game.teamSection == .training ? 7 : 12) {
+        VStack(alignment: .leading, spacing: 12) {
             let record = season.records[team.id]
-            if game.teamSection == .lineup || game.teamSection == .training {
-                HStack(spacing: 7) {
-                    TeamMark(team: team, size: game.teamSection == .training ? 34 : 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(team.code + " / 我的球队")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .tracking(0.8).foregroundStyle(Theme.mint)
-                        Text(team.name)
-                            .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
-                        if game.teamSection == .lineup {
-                            Text("\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负")
-                                .font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    Spacer(minLength: 0)
+            HStack(spacing: 9) {
+                if assets.teamLogo(team.id) != nil {
+                    TeamMark(team: team, size: 58)
                 }
-                .padding(.horizontal, 2)
-                .padding(.bottom, 3)
-            } else {
-                HStack(spacing: 9) {
-                    if assets.teamLogo(team.id) != nil {
-                        TeamMark(team: team, size: 58)
-                    }
-                    DeskHeader(
-                        overline: team.code + " / 我的球队",
-                        title: team.name,
-                        subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
-                    )
-                }
+                DeskHeader(
+                    overline: team.code + " / 我的球队",
+                    title: team.name,
+                    subtitle: "\(team.conference == .east ? "东部" : "西部")第 \(season.conferenceRank(of: team.id)) · \(record?.wins ?? 0) 胜 \(record?.losses ?? 0) 负"
+                )
             }
-            sectionPicker
+            ScrollViewReader { proxy in
+                sectionPicker
+                    .onAppear { proxy.scrollTo(game.teamSection) }
+                    .onChange(of: game.teamSection) { proxy.scrollTo($0) }
+            }
             switch game.teamSection {
             case .overview:
                 TeamOverview(season: season, team: team, game: game)
@@ -60,7 +44,6 @@ struct TeamDesk: View {
                     .frame(maxHeight: .infinity)
             case .training:
                 TrainingDesk(initialSeason: season, team: team, game: game)
-                    .frame(maxHeight: .infinity)
             case .coach:
                 TeamCoachDesk(season: season, team: team, game: game)
                     .frame(maxHeight: .infinity)
@@ -94,20 +77,11 @@ struct TeamDesk: View {
                             .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
                     }
                     .buttonStyle(.plain)
+                    .id(section)
                 }
             }
             .padding(.vertical, 1)
         }
-    }
-
-    private func placeholder(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(message)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.muted)
-        }
-        .frame(maxWidth: .infinity, minHeight: 120, alignment: .center)
-        .deskCard()
     }
 }
 

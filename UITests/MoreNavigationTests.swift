@@ -241,14 +241,50 @@ final class MoreNavigationTests: XCTestCase {
         let auto = app.buttons["自动排阵"]
         let clear = app.buttons["清除"]
         XCTAssertTrue(auto.waitForExistence(timeout: 15))
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let overview = app.buttons["概览"].firstMatch
+        overview.tap()
+        XCTAssertTrue(app.staticTexts["最近 10 场"].waitForExistence(timeout: 5))
+        let record = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '部第' AND label CONTAINS '胜'")).firstMatch
+        let recordFrame = record.frame
+        let tabs = overview.frame
+        func checkHeader(_ tab: XCUIElement) {
+            let frame = record.frame
+            XCTAssertEqual(frame.minX, recordFrame.minX, accuracy: 0.5)
+            XCTAssertEqual(frame.minY, recordFrame.minY, accuracy: 0.5)
+            XCTAssertEqual(frame.height, recordFrame.height, accuracy: 0.5)
+            XCTAssertEqual(tab.frame.minY, tabs.minY, accuracy: 0.5)
+            XCTAssertEqual(tab.frame.height, tabs.height, accuracy: 0.5)
+        }
+        capture("球队概览")
+
+        app.buttons["阵容"].firstMatch.tap()
+        XCTAssertTrue(auto.waitForExistence(timeout: 5))
+        checkHeader(overview)
         let width = app.windows.firstMatch.frame.width
-        XCTAssertGreaterThanOrEqual(auto.frame.minX, 8)
-        XCTAssertLessThanOrEqual(clear.frame.maxX, width - 8)
+        XCTAssertEqual(auto.frame.minX, tabs.minX, accuracy: 1)
         XCTAssertEqual(auto.frame.minX, width - clear.frame.maxX, accuracy: 2, "底栏左右边距应对称")
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = "阵容页宽度"
-        image.lifetime = .keepAlways
-        add(image)
+        capture("阵容页宽度")
+        let bar = auto.frame
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["轮休"].firstMatch.isHittable)
+        XCTAssertEqual(auto.frame, bar)
+
+        let training = app.buttons["训练"].firstMatch
+        if !training.isHittable { app.buttons["数据"].firstMatch.swipeLeft() }
+        training.tap()
+        XCTAssertTrue(app.staticTexts["全队训练"].waitForExistence(timeout: 5))
+        checkHeader(training)
+        XCTAssertLessThanOrEqual(training.frame.maxX, width - tabs.minX + 1)
+        XCTAssertEqual(app.staticTexts["全队训练"].frame.minX, tabs.minX + 12, accuracy: 1)
+        capture("全队训练")
+        app.swipeUp()
+        XCTAssertFalse(app.staticTexts["全队训练"].isHittable)
     }
 
     func testSeasonEndFinalsTradeHistoryAndCoachSlider() {
