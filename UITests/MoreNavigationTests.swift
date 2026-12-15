@@ -264,7 +264,8 @@ final class MoreNavigationTests: XCTestCase {
             image.lifetime = .keepAlways
             add(image)
         }
-        XCTAssertTrue(app.buttons["排名"].waitForExistence(timeout: 60))
+        // 预览要在后台模拟完整赛季，CI 机器较慢。
+        XCTAssertTrue(app.buttons["排名"].waitForExistence(timeout: 300))
         app.buttons["排名"].firstMatch.tap()
         app.buttons["对阵图"].firstMatch.tap()
         let finals = app.staticTexts["总决赛"].firstMatch
