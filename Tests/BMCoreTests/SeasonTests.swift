@@ -155,7 +155,7 @@ final class SeasonTests: XCTestCase {
         XCTAssertEqual(loaded.day, 3)
         XCTAssertEqual(loaded.results, played.season.results)
         let continued = try await newStore.simulate(through: 3)
-        var reference = try season()
+        var reference = played.season
         _ = try reference.simulate(through: 3)
         XCTAssertEqual(continued.season.results, reference.results)
     }

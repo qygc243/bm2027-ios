@@ -92,7 +92,8 @@ public actor GameStore {
         do {
             data = try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile && createIfMissing {
-            let league = League(season: try Season(roster: .bundled()))
+            // A random seed so a first launch is not the same league on every device.
+            let league = League(season: try Season(roster: .bundled(), seed: UInt64.random(in: 1...UInt64.max)))
             try persist(league)
             return league
         }
