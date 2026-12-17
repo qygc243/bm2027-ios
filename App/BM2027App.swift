@@ -178,11 +178,14 @@ final class GameController: ObservableObject {
                 archives = league.history
             } catch {
                 let failed = activeSlot
+                let missing = (error as? CocoaError)?.code == .fileReadNoSuchFile
                 for slot in SaveSlot.allCases where slot != failed {
                     let alternative = GameStore(url: saveURL, slot: slot)
                     if let league = try? await alternative.loadLeague(createIfMissing: false) {
                         await activate(alternative, league: league)
-                        message = "存档 \(failed.rawValue) 读取失败，原文件已保留。已切换到存档 \(slot.rawValue)。"
+                        message = missing
+                            ? "未找到存档 \(failed.rawValue) 的文件。已切换到存档 \(slot.rawValue)。"
+                            : "存档 \(failed.rawValue) 读取失败，原文件已保留。已切换到存档 \(slot.rawValue)。"
                         break
                     }
                 }
