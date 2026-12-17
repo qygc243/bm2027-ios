@@ -35,7 +35,7 @@ struct TradeDesk: View {
     @ObservedObject var game: GameController
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var assets: AssetLibrary
-    @AppStorage("forceTrade") private var forceTrade = false
+    @State private var pendingForcedOffer: TradeOffer?
     @State private var tab: TradeDeskTab = .desk
     @State private var partnerID: Int?
     @State private var outgoingIDs: Set<Int> = []
@@ -87,12 +87,10 @@ struct TradeDesk: View {
     private var incomingPlayers: [Player] {
         season.players.filter { incomingIDs.contains($0.id) }.sorted { $0.id < $1.id }
     }
-    private var canSubmit: Bool {
-        guard season.tradeWindowOpen,
-              hasOutgoingAssets,
-              hasIncomingAssets,
-              evaluation?.problem == nil else { return false }
-        return forceTrade || season.tradePatience(for: partnerID ?? -1) > 0
+    private var canTrade: Bool {
+        guard let evaluation else { return false }
+        return season.tradeWindowOpen && !game.busy && hasOutgoingAssets && hasIncomingAssets
+            && evaluation.problem == nil
     }
 
     var body: some View {
@@ -173,6 +171,20 @@ struct TradeDesk: View {
             }
         }
         .fullScreenCover(item: $playerDetailRequest, content: playerDetail)
+        .alert("确认强制交易？", isPresented: Binding(
+            get: { pendingForcedOffer != nil },
+            set: { if !$0 { pendingForcedOffer = nil } }
+        ), presenting: pendingForcedOffer) { proposed in
+            Button("取消", role: .cancel) {}
+            Button("确认成交", role: .destructive) {
+                submit(proposed, force: true)
+            }
+        } message: { proposed in
+            let name = season.team(proposed.partnerID)?.name ?? "对方"
+            let sent = assetSummary(playerIDs: proposed.outgoingIDs, picks: proposed.outgoingPicks, limit: .max)
+            let received = assetSummary(playerIDs: proposed.incomingIDs, picks: proposed.incomingPicks, limit: .max)
+            Text("我方送出：\(sent)\n\(name)送出：\(received)\n\n仅本次忽略对方意愿和耐心。确认后立即成交并保存。")
+        }
         .onAppear(perform: consumePendingTradeTarget)
         .onChange(of: game.pendingTradeTargetPlayerID) { _ in consumePendingTradeTarget() }
     }
@@ -592,7 +604,7 @@ struct TradeDesk: View {
     @ViewBuilder
     private func actionRow(_ partner: Team) -> some View {
         let patience = season.tradePatience(for: partner.id)
-        if patience == 0 && !forceTrade {
+        if patience == 0 {
             actionButton("\(partner.name)暂停谈判，耐心恢复后再来", icon: "clock", primary: false) {}
                 .disabled(true)
         } else if hasOutgoingAssets && hasIncomingAssets {
@@ -600,22 +612,44 @@ struct TradeDesk: View {
                 actionButton("请\(partner.name)重新出价", icon: "arrowshape.turn.up.left") {
                     requestPartnerOffers()
                 }
-                .disabled(!season.tradeWindowOpen || game.busy || patience == 0)
+                .disabled(!season.tradeWindowOpen || game.busy)
 
-                actionButton(
-                    forceTrade ? "强制成交" : "提交报价",
-                    icon: forceTrade ? "bolt.fill" : "arrow.left.arrow.right",
-                    primary: true
-                ) {
-                    submitCurrentOffer()
+                actionButton("提交报价", icon: "arrow.left.arrow.right", primary: true) {
+                    submit(offer)
                 }
-                .disabled(!canSubmit || game.busy)
+                .disabled(!canTrade)
             }
         } else {
             actionButton("请\(partner.name)出价", icon: "sparkles", primary: true) {
                 requestPartnerOffers()
             }
             .disabled(!season.tradeWindowOpen || game.busy || (!hasOutgoingAssets && !hasIncomingAssets))
+        }
+        if season.tradeWindowOpen {
+            Button {
+                pendingForcedOffer = offer
+            } label: {
+                HStack(spacing: 8) {
+                    Label("强制交易", systemImage: "bolt.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(canTrade ? Theme.gold : Theme.muted)
+                    Spacer(minLength: 0)
+                    Text(canTrade ? "仅本次忽略对方意愿和耐心" :
+                            (hasOutgoingAssets && hasIncomingAssets ? "请先满足交易规则" : "请先选好双方筹码"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(canTrade ? Theme.warm : Theme.panel, in: RoundedRectangle(cornerRadius: 13))
+                .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(canTrade ? Theme.warmBorder : Theme.line) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("force-trade")
+            .disabled(!canTrade)
         }
     }
 
@@ -1318,23 +1352,23 @@ struct TradeDesk: View {
         }
     }
 
-    private func submitCurrentOffer() {
+    private func submit(_ proposed: TradeOffer, force: Bool = false) {
         Task {
-            guard let evaluation = await game.submit(offer, force: forceTrade) else { return }
-            if !forceTrade, evaluation.verdict == .counter, let counter = evaluation.counterProposal {
+            guard let evaluation = await game.submit(proposed, force: force) else { return }
+            if !force, evaluation.verdict == .counter, let counter = evaluation.counterProposal {
                 activeSheet = .proposals([counter], .counter, "")
-            } else if evaluation.verdict == .accept || forceTrade {
+            } else if evaluation.verdict == .accept || force {
                 clearPackage()
             }
         }
     }
 
-    private func assetSummary(playerIDs: Set<Int>, picks: Set<TradePick>) -> String {
+    private func assetSummary(playerIDs: Set<Int>, picks: Set<TradePick>, limit: Int = 3) -> String {
         let playerNames = playerIDs.sorted().compactMap { id in season.players.first { $0.id == id }?.name }
         let pickNames = picks.sorted(by: tradePickSort).map { tradePickTitle($0, season: season) }
-        let assets = Array((playerNames + pickNames).prefix(3))
+        let assets = (playerNames + pickNames).prefix(limit)
         guard !assets.isEmpty else { return "待选资产" }
-        return assets.joined(separator: "、") + (playerNames.count + pickNames.count > 3 ? "等" : "")
+        return assets.joined(separator: "、") + (playerNames.count + pickNames.count > limit ? "等" : "")
     }
 
     private func choosePartner() {

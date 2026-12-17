@@ -357,6 +357,39 @@ final class TradeTests: XCTestCase {
         XCTAssertEqual(TradeValuation.pickRange(of: currentPick, in: season), 5...5)
     }
 
+    func testForceTradeIsOneShotAndPersistsAfterNegotiationsStop() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("trade.json")
+        let store = GameStore(url: url)
+        let season = try await store.startNewLeague(options: .init(userTeamID: 1, seed: 2027)).season
+        let year = season.leagueCalendar.startYear + 1
+        let outgoing = TradePick(draftYear: year, round: 2, originalTeamID: 1)
+        let incoming = TradePick(draftYear: year, round: 1, originalTeamID: 2)
+        let offer = TradeOffer(partnerID: 2, outgoingIDs: [], incomingIDs: [],
+                               outgoingPicks: [outgoing], incomingPicks: [incoming])
+        for _ in 0..<5 {
+            let result = try await store.submit(offer)
+            XCTAssertFalse(result.accepted)
+        }
+        let forced = try await store.submit(offer, force: true)
+        XCTAssertEqual(forced.evaluation.verdict, .reject)
+        XCTAssertTrue(forced.accepted)
+        var saved = try await GameStore(url: url).load()
+        XCTAssertEqual(saved.owner(of: incoming), 1)
+        XCTAssertEqual(saved.owner(of: outgoing), 2)
+        XCTAssertEqual(saved.tradePatience(for: 2), 0)
+        XCTAssertThrowsError(try saved.submit(offer, force: true)) {
+            XCTAssertEqual($0 as? GameError, .invalidTrade)
+        }
+        let reverse = TradeOffer(partnerID: 2, outgoingIDs: [], incomingIDs: [],
+                                 outgoingPicks: [incoming], incomingPicks: [outgoing])
+        XCTAssertThrowsError(try saved.submit(reverse)) {
+            XCTAssertEqual($0 as? GameError, .tradePartnerUnavailable)
+        }
+        XCTAssertEqual(saved.tradeHistory.count, 1)
+    }
+
     func testPickOnlyForceTradeTransfersPicksAndRecordsHistory() throws {
         var season = try makeSeason()
         let userID = season.userTeamID

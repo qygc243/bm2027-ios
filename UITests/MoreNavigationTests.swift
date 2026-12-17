@@ -241,6 +241,30 @@ final class MoreNavigationTests: XCTestCase {
         load.tap()
         XCTAssertTrue(number(2).waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
+        let force = app.buttons["force-trade"]
+        XCTAssertTrue(force.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !force.isHittable { app.swipeUp() }
+        XCTAssertTrue(force.isEnabled)
+        let desk = XCTAttachment(screenshot: app.screenshot())
+        desk.name = "单笔强制交易"
+        desk.lifetime = .keepAlways
+        add(desk)
+        force.tap()
+        let confirm = app.alerts.buttons["确认成交"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let prompt = XCTAttachment(screenshot: app.screenshot())
+        prompt.name = "强制交易确认"
+        prompt.lifetime = .keepAlways
+        add(prompt)
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(app.buttons["提交报价"].isEnabled)
+        force.tap()
+        confirm.tap()
+        let completed = app.alerts.staticTexts["交易完成，双方名单已更新。"]
+        XCTAssertTrue(completed.waitForExistence(timeout: 8))
+        app.alerts.buttons["确定"].tap()
+        XCTAssertFalse(force.isEnabled)
+        XCTAssertFalse(app.buttons["提交报价"].exists)
     }
 
     func testFreeAgencyShowsWhoCanBeSigned() {

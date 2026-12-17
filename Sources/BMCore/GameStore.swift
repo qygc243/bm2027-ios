@@ -203,7 +203,7 @@ public actor GameStore {
     ) {
         var league = try loadLeague()
         var season = league.season
-        let evaluation = try season.evaluate(offer)
+        let evaluation = try season.evaluate(offer, includeCounter: !force)
         let accepted = try season.submit(offer, force: force)
         league.season = season
         try persist(league)
