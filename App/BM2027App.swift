@@ -1063,15 +1063,10 @@ final class GameController: ObservableObject {
         }
     }
 
-    func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) async -> Int? {
-        do {
-            let (updated, count) = try await store.addLibraryPlayersToDraft(items)
-            season = updated
-            return count
-        } catch {
-            handle(error)
-            return nil
-        }
+    func replaceDraftClass(with source: DraftClassSource) async throws -> DraftImportPreview {
+        let (updated, result) = try await store.replaceDraftClass(with: source)
+        season = updated
+        return result
     }
 
     func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int, onSuccess: @escaping () -> Void = {}) {
@@ -1093,17 +1088,6 @@ final class GameController: ObservableObject {
             } catch {
                 handle(error)
             }
-        }
-    }
-
-    func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) async -> Int? {
-        do {
-            let (updated, count) = try await store.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
-            season = updated
-            return count
-        } catch {
-            handle(error)
-            return nil
         }
     }
 

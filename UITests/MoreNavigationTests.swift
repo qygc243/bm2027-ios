@@ -73,6 +73,44 @@ final class MoreNavigationTests: XCTestCase {
         }
     }
     func testLeagueEditor() { checkPage("联盟编辑") }
+
+    func testDraftReplacementConfirmationAndMultiPick() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugDraftEditor"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let history = app.buttons["历史选秀"]
+        XCTAssertTrue(history.waitForExistence(timeout: 15))
+        history.tap()
+        let year = app.buttons["1984 经典届"]
+        XCTAssertTrue(year.waitForExistence(timeout: 5))
+        year.tap()
+        let confirm = app.alerts.buttons["确认替换"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "整届替换确认"
+        image.lifetime = .keepAlways
+        add(image)
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(year.isHittable)
+        year.tap()
+        confirm.tap()
+        let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '本届名单已替换'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        app.buttons["球员库多选"].firstMatch.tap()
+        let pack = app.buttons["灌篮高手"]
+        XCTAssertTrue(pack.waitForExistence(timeout: 5))
+        pack.tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '灌篮高手 ·'")).firstMatch.tap()
+        app.buttons["替换(1)"].tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        let single = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '导入 1 人'")).firstMatch
+        XCTAssertTrue(single.waitForExistence(timeout: 8))
+    }
+
     func testInjuryCenterSwipeBack() { checkPage("伤病中心", swipeBack: true) }
     func testAssetPackBack() { checkPage("素材包导入", barTitle: "素材包") }
 

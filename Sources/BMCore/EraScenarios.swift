@@ -277,9 +277,3 @@ public enum EraScenarioCatalog {
         return built
     }
 }
-
-public extension Season {
-    mutating func applyAutoHistoricalDraftClass(for draftYear: Int, seed: UInt64) {
-        importHistoricalDraftClass(year: draftYear, replaceExistingRandom: true, autoSeed: seed ^ UInt64(draftYear))
-    }
-}

@@ -684,19 +684,11 @@ public actor GameStore {
         return season
     }
 
-    public func addLibraryPlayersToDraft(_ items: [LibraryPlayer]) throws -> (Season, Int) {
+    public func replaceDraftClass(with source: DraftClassSource) throws -> (Season, DraftImportPreview) {
         var league = try loadLeague()
-        var season = league.season
-        guard season.canEditDraftClass else { throw GameError.draftLocked }
-        var added = 0
-        for item in items {
-            if (try? season.addLibraryPlayer(item, to: .draftClass)) != nil {
-                added += 1
-            }
-        }
-        league.season = season
-        try persist(league)
-        return (season, added)
+        let result = try league.season.replaceDraftClass(with: source)
+        if result.added > 0 { try persist(league) }
+        return (league.season, result)
     }
 
     public func godMovePlayer(_ playerID: Int, toTeamID targetTeamID: Int) throws -> Season {
@@ -716,16 +708,6 @@ public actor GameStore {
         league.season = season
         try persist(league)
         return season
-    }
-
-    public func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool) throws -> (Season, Int) {
-        var league = try loadLeague()
-        var season = league.season
-        guard season.canEditDraftClass else { throw GameError.draftLocked }
-        let added = season.importHistoricalDraftClass(year: year, replaceExistingRandom: replaceExistingRandom)
-        league.season = season
-        try persist(league)
-        return (season, added)
     }
 
     public func regenerateDraftClassKeepingCustom() throws -> (Season, Int) {

@@ -7,6 +7,10 @@ final class PlayerLibraryTests: XCTestCase {
         let prospect = try XCTUnwrap(season.draftProspects.first)
         let order = season.teams.map(\.id)
         season.draftState?.createPicks(order: order)
+        XCTAssertNil(season.draftImportPreview(.historical(1984)))
+        XCTAssertThrowsError(try season.replaceDraftClass(with: .historical(1984))) {
+            XCTAssertEqual($0 as? GameError, .draftLocked)
+        }
         XCTAssertThrowsError(try season.godMovePlayer(prospect.id, toTeamID: 1))
         XCTAssertTrue(season.pendingProspectIDs.contains(prospect.id))
         season.draftState?.finished = true
@@ -54,17 +58,84 @@ final class PlayerLibraryTests: XCTestCase {
         var season = try Season(roster: EraScenarioCatalog.roster(for: "2026"), options: .init(scenarioID: "2026"))
         let original = season.draftProspects
         XCTAssertTrue(original.allSatisfy { $0.draft == 202700 })
-        let plan = try XCTUnwrap(season.historicalDraftPreview(year: 2026, replaceExistingRandom: true))
+        let plan = try XCTUnwrap(season.draftImportPreview(.historical(2026)))
         XCTAssertGreaterThanOrEqual(plan.skipped, 3)
         XCTAssertEqual(plan.filler + plan.added, 75)
-        XCTAssertEqual(season.importHistoricalDraftClass(year: 2026, replaceExistingRandom: true), plan.added)
-        XCTAssertEqual(season.importHistoricalDraftClass(year: 2026, replaceExistingRandom: true), 0)
+        XCTAssertEqual(try season.replaceDraftClass(with: .historical(2026)), plan)
+        XCTAssertEqual(try season.replaceDraftClass(with: .historical(2026)), plan)
+        XCTAssertEqual(season.historicalProspectIDs.count, plan.added)
+        XCTAssertEqual(season.draftProspects.count, 75)
         season.regenerateDraftClassKeepingCustom()
         XCTAssertEqual(season.draftProspects.count, 75)
         let ids = Set(season.draftProspects.map(\.id))
         let rosterKeys = Set(season.players.filter { !ids.contains($0.id) }.flatMap(\.identityKeys))
         XCTAssertTrue(season.draftProspects.allSatisfy { rosterKeys.isDisjoint(with: $0.identityKeys) })
         XCTAssertEqual(Set(season.players.map(\.id)).count, season.players.count)
+    }
+
+    func testBatchReplacementOnlyChangesThisSlotAndDraft() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("season.json")
+        let store = GameStore(url: url)
+        let options = NewLeagueOptions(scenarioID: "1996", autoHistoricalDrafts: true, seed: 1996)
+        let original = try await store.startNewLeague(options: options).season
+        let second = GameStore(url: url, slot: .second)
+        _ = try await second.startNewLeague(options: options)
+        let duncan = try XCTUnwrap(original.draftProspects.first { $0.name.contains("邓肯") })
+        var custom = LibraryPlayer.preset(.superRookie)
+        custom.name = "自建测试新秀"
+        let library = try await store.saveCustomLibraryPlayer(custom)
+        let before = try await store.addLibraryPlayer(custom, to: .draftClass)
+        XCTAssertEqual(before.draftProspects.count, original.draftProspects.count + 1)
+        XCTAssertTrue(before.draftReplacementConflicts.isDisjoint(with: custom.identityKeys))
+        let (replaced, result) = try await store.replaceDraftClass(with: .historical(2003))
+        XCTAssertEqual(result.removed, before.draftProspects.count)
+        XCTAssertEqual(replaced.draftProspects.count, result.added + result.filler)
+        XCTAssertTrue(replaced.draftProspects.contains { $0.name.contains("詹姆斯") })
+        XCTAssertFalse(replaced.players.contains { $0.id == duncan.id || $0.name == custom.name })
+        XCTAssertTrue(before.pendingProspectIDs.isDisjoint(with: replaced.pendingProspectIDs))
+        XCTAssertEqual(before.freeAgents.map(\.id), replaced.freeAgents.map(\.id))
+        let reloaded = try await GameStore(url: url).load()
+        XCTAssertEqual(reloaded.draftProspects.map(\.name), replaced.draftProspects.map(\.name))
+        let other = try await GameStore(url: url, slot: .second).load()
+        XCTAssertEqual(other.draftProspects.map(\.name), original.draftProspects.map(\.name))
+        let next = try Season(rollingOver: reloaded)
+        XCTAssertTrue(next.autoHistoricalDrafts)
+        XCTAssertTrue(next.draftProspects.contains { $0.englishName == "Dirk Nowitzki" })
+        XCTAssertTrue(next.customProspectIDs.isEmpty)
+        let fresh = try await store.startNewLeague(options: options).season
+        XCTAssertEqual(fresh.draftProspects.map(\.name), original.draftProspects.map(\.name))
+        let savedLibrary = try await store.loadCustomLibrary()
+        XCTAssertEqual(savedLibrary, library)
+    }
+
+    func testMultiPickCanReselectProspectsAndNeverClearsOnEmptyImport() throws {
+        var season = try Season(roster: .bundled())
+        var item = LibraryPlayer.preset(.superRookie)
+        item.name = "重选新秀"
+        let old = try season.addLibraryPlayer(item, to: .draftClass)
+        season.toggleWatchlist(old.id)
+        let rostered = LibraryPlayer.fromPlayer(try XCTUnwrap(season.roster(1).first))
+        let original = season.draftProspects
+        for source in [DraftClassSource.library([]), .library([rostered]), .historical(0)] {
+            XCTAssertEqual(try season.replaceDraftClass(with: source).added, 0)
+            XCTAssertEqual(season.draftProspects.map(\.id), original.map(\.id))
+        }
+        let source = DraftClassSource.library([item, item, rostered])
+        let preview = try XCTUnwrap(season.draftImportPreview(source))
+        XCTAssertEqual(preview.skipped, 2)
+        XCTAssertEqual(preview.added, 1)
+        XCTAssertEqual(season.draftProspects.map(\.id), original.map(\.id))
+        XCTAssertEqual(try season.replaceDraftClass(with: source), preview)
+        XCTAssertEqual(season.draftProspects.count, 75)
+        XCTAssertEqual(season.draftProspects.filter { $0.name == item.name }.count, 1)
+        XCTAssertTrue(season.historicalProspectIDs.isEmpty)
+        XCTAssertEqual(season.customProspectIDs.count, 1)
+        XCTAssertFalse(season.watchlist.contains(old.id))
+        XCTAssertNil(season.openingSkills[old.id])
+        XCTAssertNil(season.openingRatings[old.id])
+        XCTAssertTrue(Set(original.map(\.id)).isDisjoint(with: season.players.map(\.id)))
     }
 
     func testRenameAndImportUseAliasesAndKeepTendencies() throws {
@@ -152,10 +223,10 @@ final class PlayerLibraryTests: XCTestCase {
         XCTAssertFalse(season.roster(2).contains(where: { $0.id == sakuragiID }))
         XCTAssertEqual(season.players.first(where: { $0.id == sakuragiID })?.teamID, 0)
 
-        // 4. Import 1984 historical draft class replacing random prospects
+        // 4. Import 1984 historical draft class replacing the entire current class
         let preExistingNames = Set(season.players.filter { !$0.retired && !season.draftProspects.map(\.id).contains($0.id) }.map(\.name))
-        let (afterImport, addedCount) = try await store.importHistoricalDraftClass(year: 1984, replaceExistingRandom: true)
-        XCTAssertGreaterThan(addedCount, 20)
+        let (afterImport, result) = try await store.replaceDraftClass(with: .historical(1984))
+        XCTAssertGreaterThan(result.added, 20)
         XCTAssertTrue(afterImport.draftProspects.contains(where: { $0.name.contains("乔丹") }))
         // Zero duplicate names among imported prospects and zero overlap with existing roster/FA players
         let prospectNames = afterImport.draftProspects.map(\.name)
