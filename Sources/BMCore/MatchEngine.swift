@@ -218,6 +218,8 @@ enum MatchEngine {
         var lastLeaderSign: Int = 0
         var events: [PlayByPlayEvent] = []
         var retainedBall = false
+        var timingLabel: String?
+        var rushedShot = false
 
         mutating func emit(
             teamID: Int,
@@ -232,6 +234,8 @@ enum MatchEngine {
         ) {
             retainedBall = kind == .offensiveRebound
             guard enabled else { return }
+            let label = timingLabel
+            timingLabel = nil
             let diff = homeScore - awayScore
             let leaderSign = diff > 0 ? 1 : (diff < 0 ? -1 : 0)
             let isLeadChange = pointsScored > 0 && leaderSign != 0 && lastLeaderSign != 0 && leaderSign != lastLeaderSign
@@ -253,7 +257,7 @@ enum MatchEngine {
                 pointsScored: pointsScored,
                 homeScore: homeScore,
                 awayScore: awayScore,
-                text: text,
+                text: label.map { "\($0) · \(text)" } ?? text,
                 isHighlight: isHighlight,
                 isLeadChange: isLeadChange
             ))
@@ -327,6 +331,7 @@ enum MatchEngine {
     ) -> Bool {
         let previous = (home.score, away.score)
         recorder.period = number
+        recorder.rushedShot = false
         recorder.clockSeconds = durationSeconds
         let periodName = number <= 4 ? "第 \(number) 节" : "第 \(number - 4) 加时"
         var opening = "\(periodName)开始"
@@ -357,9 +362,14 @@ enum MatchEngine {
         var decisionIndex = 0
         var paused = false
         var homeAttacks = rule.homeStarts(period: number)
-        for step in 1...totalSteps {
+        // Preserve the original timeline (including saved play prefixes) until the first clock call.
+        var liveClock: Int?
+        var step = 0
+        while liveClock.map({ $0 > 0 }) ?? (step < totalSteps) {
+            step += 1
             let elapsed = Double(durationSeconds) * Double(step) / Double(totalSteps + 1)
-            recorder.clockSeconds = durationSeconds - Int(elapsed.rounded())
+            let start = decisionIndex == 0 ? 120 : recorder.clockSeconds
+            recorder.clockSeconds = liveClock ?? (durationSeconds - Int(elapsed.rounded()))
             if recorder.clockSeconds <= 120, let decisions, let coaching {
                 let decision: PeriodPlan
                 if decisionIndex < decisions.count {
@@ -372,6 +382,16 @@ enum MatchEngine {
                 }
                 if home.box.teamID == coaching.teamID { home.instructions = decision }
                 else { away.instructions = decision }
+                let userAttacks = homeAttacks == (home.box.teamID == coaching.teamID)
+                let timing = userAttacks ? decision.timing ?? .normal : .normal
+                if liveClock != nil || timing != .normal {
+                    let normal = Int((Double(durationSeconds) / Double(totalSteps + 1)).rounded())
+                    let cost = timing.seconds(normal: normal, secondChance: recorder.retainedBall)
+                    recorder.clockSeconds = max(0, start - cost)
+                    liveClock = recorder.clockSeconds
+                    recorder.rushedShot = start - recorder.clockSeconds <= 5
+                    if timing != .normal { recorder.timingLabel = timing.rawValue }
+                }
                 decisionIndex += 1
             }
             if homeAttacks {
@@ -472,7 +492,8 @@ enum MatchEngine {
         recordAttempt(zone, player: shooter, for: &offense)
         offense.fieldGoalsAttempted += 1
 
-        let makeChance = shotProbability(zone: zone, shooter: shooter, offense: offense, defense: defense)
+        let makeChance = shotProbability(zone: zone, shooter: shooter, offense: offense, defense: defense,
+                                         rushed: recorder.rushedShot)
         let made = random.unit() < makeChance
         var assisterPlayer: Player?
         if made {
@@ -621,7 +642,7 @@ enum MatchEngine {
         return .midrange
     }
 
-    private static func shotProbability(zone: ShotZone, shooter: Int, offense: Side, defense: Side) -> Double {
+    private static func shotProbability(zone: ShotZone, shooter: Int, offense: Side, defense: Side, rushed: Bool) -> Double {
         let player = offense.roster[shooter].player
         let energyPenalty = offense.energyPenalties[shooter]
         let base: Double
@@ -652,6 +673,7 @@ enum MatchEngine {
         default: coverage = 0
         }
         var chance = base + (skill - 75) * 0.0032 + matchup + homeEdge + form + coverage
+        if rushed { chance -= 0.05 }
         if let target = defense.instructions.pressureID {
             chance += player.id == target ? -0.055 : 0.014
         }

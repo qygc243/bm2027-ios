@@ -1546,6 +1546,10 @@ public struct Season: Codable, Sendable {
         guard fixture == nextFixture, fixture.day == day, day < leagueCalendar.lotteryDay,
               period == (courtside?.nextPeriod ?? 1), possession == courtside?.nextPossession,
               !pauseAtTwoMinutes || period >= 4 else { throw GameError.unsupportedSave }
+        if plan.timing != nil {
+            guard !finish, let courtside, courtside.canChooseTiming,
+                  courtside.attackingTeamID == userTeamID else { throw GameError.unsupportedSave }
+        }
         if let id = plan.scorerID, !courtsideRotation.contains(where: { $0.id == id }) {
             throw GameError.playerNotOnUserTeam
         }

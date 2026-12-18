@@ -10,19 +10,34 @@ public struct PeriodPlan: Codable, Equatable, Sendable {
     public enum Pace: String, Codable, CaseIterable, Sendable {
         case normal = "常规", slow = "压节奏", fast = "提速"
     }
+    public enum Timing: String, Codable, CaseIterable, Sendable {
+        case normal = "常规", quick = "抢攻", hold = "压时间"
+
+        func seconds(normal: Int, secondChance: Bool) -> Int {
+            let limit = secondChance ? 14 : 24
+            switch self {
+            case .normal: return min(normal, limit)
+            case .quick: return 5
+            case .hold: return limit
+            }
+        }
+    }
     public var attack: Attack
     public var defense: Defense
     public var pace: Pace
     public var scorerID: Int?
     public var pressureID: Int?
+    public var timing: Timing?
 
     public init(attack: Attack = .balanced, defense: Defense = .balanced,
-                pace: Pace = .normal, scorerID: Int? = nil, pressureID: Int? = nil) {
+                pace: Pace = .normal, scorerID: Int? = nil, pressureID: Int? = nil,
+                timing: Timing? = nil) {
         self.attack = attack
         self.defense = defense
         self.pace = pace
         self.scorerID = scorerID
         self.pressureID = pressureID
+        self.timing = timing
     }
 }
 
@@ -38,7 +53,15 @@ public struct CourtsideBreak: Codable, Sendable {
 
     public var nextPeriod: Int { inPossessionMode ? plans.count : plans.count + 1 }
     public var currentPlan: PeriodPlan {
-        latePlans?[plans.count]?.last ?? plans.last ?? PeriodPlan()
+        var plan = latePlans?[plans.count]?.last ?? plans.last ?? PeriodPlan()
+        plan.timing = nil
+        return plan
+    }
+
+    public var canChooseTiming: Bool { inPossessionMode && possessionRule == .liveRebounds }
+
+    public func timingCost(_ timing: PeriodPlan.Timing) -> Int {
+        min(secondsLeft, timing.seconds(normal: 14, secondChance: result.playByPlay.last?.kind == .offensiveRebound))
     }
 
     public var nextPossession: Int? {

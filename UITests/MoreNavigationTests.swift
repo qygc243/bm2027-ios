@@ -578,6 +578,12 @@ final class MoreNavigationTests: XCTestCase {
             if !option.isHittable { app.swipeUp(velocity: .slow) }
             option.tap()
             XCTAssertTrue(option.isSelected)
+            if attacking {
+                let quick = app.buttons["抢攻"]
+                if !quick.isHittable { app.swipeUp(velocity: .slow) }
+                quick.tap()
+                XCTAssertTrue(quick.isSelected)
+            }
             let image = XCTAttachment(screenshot: app.screenshot())
             image.name = attacking ? "关键进攻" : "关键防守"
             image.lifetime = .keepAlways
@@ -587,6 +593,11 @@ final class MoreNavigationTests: XCTestCase {
             let changed = NSPredicate(format: "label != %@", prior)
             let update = XCTNSPredicateExpectation(predicate: changed, object: clock)
             XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 30), .completed)
+            if attacking {
+                let seconds = prior.split(separator: ":").compactMap { Int($0) }
+                let left = seconds[0] * 60 + seconds[1] - 5
+                XCTAssertEqual(clock.label, String(format: "%d:%02d", left / 60, left % 60))
+            }
             let retained = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '拼下前场篮板'")).count > 0
             XCTAssertEqual(play.label.contains("进攻"), retained ? attacking : !attacking)
         }

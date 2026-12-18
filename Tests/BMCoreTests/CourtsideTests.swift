@@ -3,6 +3,71 @@ import XCTest
 @testable import BMCore
 
 final class CourtsideTests: XCTestCase {
+    func testClockCallsSpendTimeOnceAndSurviveResume() throws {
+        var start = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(start.nextFixture)
+        while start.day < fixture.day { _ = try start.simulateNextDay() }
+        XCTAssertThrowsError(try start.coachPeriod(fixture: fixture, period: 1,
+                                                   plan: .init(timing: .hold), finish: false))
+        var reachedSecondChance = false, reachedOvertime = false, checkedResume = false
+        for seed in 1...180 {
+            var season = start
+            season.random = GameRandom(state: UInt64(seed))
+            for period in 1...4 {
+                _ = try season.coachPeriod(fixture: fixture, period: period, plan: .init(),
+                                           finish: false, pauseAtTwoMinutes: period == 4)
+            }
+            var trips = 0
+            var usedQuick = false
+            while let stop = season.courtside {
+                trips += 1
+                guard trips < 80 else { return XCTFail("Clock did not run out") }
+                if !stop.inPossessionMode {
+                    XCTAssertGreaterThan(stop.nextPeriod, 4)
+                    reachedOvertime = true
+                    _ = try season.coachPeriod(fixture: fixture, period: stop.nextPeriod, plan: .init(),
+                                               finish: false, pauseAtTwoMinutes: true)
+                    XCTAssertEqual(season.courtside?.secondsLeft, 120)
+                    continue
+                }
+                XCTAssertNil(stop.currentPlan.timing)
+                let attacking = stop.attackingTeamID == season.userTeamID
+                let board = stop.result.playByPlay.last?.kind == .offensiveRebound
+                let call: PeriodPlan.Timing = usedQuick || board ? .hold : .quick
+                if !attacking {
+                    XCTAssertThrowsError(try season.coachPeriod(fixture: fixture, period: stop.nextPeriod,
+                        plan: .init(timing: call), finish: false, possession: stop.nextPossession))
+                }
+                let report = try season.coachPeriod(fixture: fixture, period: stop.nextPeriod,
+                    plan: .init(timing: attacking ? call : nil), finish: false, possession: stop.nextPossession)
+                let result = try XCTUnwrap(report?.userResult ?? season.courtside?.result)
+                let prefix = stop.result.playByPlay
+                XCTAssertTrue(result.playByPlay.starts(with: prefix))
+                let event = try XCTUnwrap(result.playByPlay.dropFirst(prefix.count).first)
+                XCTAssertLessThan(event.clockSeconds, stop.secondsLeft)
+                if attacking {
+                    let cost = call == .quick ? 5 : (board ? 14 : 24)
+                    XCTAssertEqual(event.clockSeconds, max(0, stop.secondsLeft - cost))
+                    XCTAssertTrue(event.text.hasPrefix(call.rawValue))
+                    if call == .quick { usedQuick = true }
+                    if board && stop.secondsLeft > 14 { reachedSecondChance = true }
+                    if !checkedResume && event.clockSeconds > 0 {
+                        var saved = try JSONDecoder().decode(Season.self, from: JSONEncoder().encode(season))
+                        var uninterrupted = season
+                        XCTAssertNil(saved.courtside?.currentPlan.timing)
+                        XCTAssertEqual(saved.courtside?.secondsLeft, event.clockSeconds)
+                        XCTAssertEqual(try saved.simulateNextDay().results, try uninterrupted.simulateNextDay().results)
+                        XCTAssertEqual(saved.random.state, uninterrupted.random.state)
+                        checkedResume = true
+                    }
+                }
+            }
+            XCTAssertEqual(season.day, fixture.day + 1)
+            if reachedOvertime && reachedSecondChance && checkedResume { return }
+        }
+        XCTFail("Missing second chance, overtime or resume")
+    }
+
     func testUnversionedBreakKeepsOriginalPossessionOrderUntilFinalBuzzer() throws {
         var season = try Season(roster: .bundled(), seed: 9)
         let fixture = try XCTUnwrap(season.nextFixture)

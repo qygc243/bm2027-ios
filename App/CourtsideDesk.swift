@@ -13,6 +13,7 @@ struct CourtsideDesk: View {
     @State private var showOpponent = true
     @State private var pauseAtTwoMinutes = false
     @State private var choosingPressure = false
+    @State private var timing = PeriodPlan.Timing.normal
 
     private var played: GameResult? { season.courtside?.result }
     private var home: Bool { team.id == fixture.homeID }
@@ -40,7 +41,10 @@ struct CourtsideDesk: View {
                 Spacer()
                 Text("临场执教").font(.headline)
                 Spacer()
-                Button("重置") { plan = PeriodPlan(pace: inClutch ? plan.pace : .normal) }
+                Button("重置") {
+                    plan = PeriodPlan(pace: inClutch ? plan.pace : .normal)
+                    timing = .normal
+                }
                     .font(.subheadline.bold()).foregroundStyle(Theme.mint)
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel("恢复教练默认战术")
@@ -72,7 +76,10 @@ struct CourtsideDesk: View {
                     plan = season.courtside?.currentPlan ?? PeriodPlan()
                     proxy.scrollTo("score", anchor: .top)
                 }
-                .onChange(of: season.courtside?.nextPossession) { _ in proxy.scrollTo("score", anchor: .top) }
+                .onChange(of: season.courtside?.nextPossession) { _ in
+                    timing = .normal
+                    proxy.scrollTo("score", anchor: .top)
+                }
             }
             VStack(spacing: 8) {
                 Text(saveHint)
@@ -100,7 +107,7 @@ struct CourtsideDesk: View {
             Button("取消", role: .cancel) {}
             Button("确认托管") { advance(true) }
         } message: {
-            Text("剩余时间和加时都将沿用当前战术，不再暂停。")
+            Text("剩余时间和加时沿用当前战术，不再暂停。出手时机交给教练。")
         }
     }
 
@@ -114,7 +121,9 @@ struct CourtsideDesk: View {
         let number = period
         let possession = season.courtside?.nextPossession
         let pause = number >= 4 && pauseAtTwoMinutes && !finish
-        Task { await game.coachPeriod(fixture, period: number, plan: plan, finish: finish,
+        var decision = plan
+        if !finish && offense && timing != .normal { decision.timing = timing }
+        Task { await game.coachPeriod(fixture, period: number, plan: decision, finish: finish,
                                       pauseAtTwoMinutes: pause, possession: possession) }
     }
 
@@ -244,6 +253,7 @@ struct CourtsideDesk: View {
     private var tactics: some View {
         VStack(spacing: 9) {
             if !inClutch || offense { choices("进攻", $plan.attack) }
+            if offense, season.courtside?.canChooseTiming == true { choices("时机", $timing) }
             if !inClutch || !offense { choices("防守", $plan.defense) }
             if !inClutch { choices("节奏", $plan.pace) }
             if !inClutch || offense { scorerMenu }
@@ -370,7 +380,13 @@ struct CourtsideDesk: View {
         }
         if plan.pressureID != nil { coverage += "重点盯防会给其他人留空位。" }
         if inClutch {
-            return offense ? "本回合优先执行所选进攻，节奏沿用本节设置。" : coverage
+            guard offense else { return coverage }
+            guard let stop = season.courtside, stop.canChooseTiming else { return "本回合节奏沿用本节设置。" }
+            if timing == .normal { return "抢攻可争取更多时间，压时间可减少对手的进攻机会。仅本回合生效。" }
+            let seconds = stop.timingCost(timing)
+            let remaining = stop.secondsLeft - seconds
+            let clock = remaining == 0 ? "本节结束" : String(format: "还剩 %d:%02d", remaining / 60, remaining % 60)
+            return "\(timing.rawValue)用时 \(seconds) 秒，\(clock)。" + (seconds <= 5 ? "仓促出手会降低命中率。" : "仅本回合生效。")
         }
         let pace: String
         switch plan.pace {
