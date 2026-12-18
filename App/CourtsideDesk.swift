@@ -11,12 +11,24 @@ struct CourtsideDesk: View {
     @State private var plan = PeriodPlan()
     @State private var confirmFinish = false
     @State private var showOpponent = true
+    @State private var pauseAtTwoMinutes = false
 
     private var played: GameResult? { season.courtside?.result }
     private var home: Bool { team.id == fixture.homeID }
     private var own: BoxScore? { home ? played?.home : played?.away }
     private var other: BoxScore? { home ? played?.away : played?.home }
-    private var period: Int { (season.courtside?.plans.count ?? 0) + 1 }
+    private var period: Int { season.courtside?.nextPeriod ?? 1 }
+    private var inClutch: Bool { season.courtside?.inPossessionMode == true }
+    private var offense: Bool { season.courtside?.attackingTeamID == team.id }
+    private var advanceTitle: String {
+        if inClutch { return offense ? "执行进攻" : "执行防守" }
+        return period >= 4 && pauseAtTwoMinutes ? "打到 2:00" : "开始" + periodTitle
+    }
+    private var saveHint: String {
+        if game.busy { return game.status }
+        if inClutch { return "每回合自动保存 · 罚球和补篮一并结算" }
+        return played == nil ? "每节自动保存 · 战术仅本场有效" : "本节已保存 · 返回启动页后可继续"
+    }
     private var periodTitle: String { period <= 4 ? "第 \(period) 节" : "加时 \(period - 4)" }
     private var rotation: [Player] { season.courtsideRotation }
 
@@ -27,7 +39,7 @@ struct CourtsideDesk: View {
                 Spacer()
                 Text("临场执教").font(.headline)
                 Spacer()
-                Button("重置") { plan = PeriodPlan() }
+                Button("重置") { plan = PeriodPlan(pace: inClutch ? plan.pace : .normal) }
                     .font(.subheadline.bold()).foregroundStyle(Theme.mint)
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel("恢复教练默认战术")
@@ -37,21 +49,34 @@ struct CourtsideDesk: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
                         scoreboard.id("score")
-                        if let own, let other { report(own, other) }
+                        if inClutch, let stop = season.courtside {
+                            possessionCard(stop)
+                        } else {
+                            if period >= 4 {
+                                Toggle("最后两分钟逐回合指挥", isOn: $pauseAtTwoMinutes)
+                                    .font(.subheadline.bold())
+                                    .tint(Theme.mint)
+                                    .padding(.horizontal, 14).frame(minHeight: 54).deskCard()
+                                    .accessibilityIdentifier("coach-clutch")
+                            }
+                            if let own, let other { report(own, other) }
+                        }
                         tactics
+                        if inClutch, let own, let other { report(own, other) }
                         playerTable
                     }
                     .padding(.bottom, 16)
                 }
                 .onChange(of: period) { _ in proxy.scrollTo("score", anchor: .top) }
+                .onChange(of: season.courtside?.nextPossession) { _ in proxy.scrollTo("score", anchor: .top) }
             }
             VStack(spacing: 8) {
-                Text(game.busy ? game.status : (played == nil ? "每节自动保存 · 战术仅本场有效" : "本节已保存 · 返回启动页后可继续"))
+                Text(saveHint)
                     .font(.caption).foregroundStyle(Theme.muted)
                 HStack(spacing: 10) {
                     DeskButton("托管完赛", icon: "forward.end.fill") { confirmFinish = true }
                         .accessibilityIdentifier("coach-finish")
-                    DeskButton("开始" + periodTitle, icon: "play.fill", primary: true) { advance(false) }
+                    DeskButton(advanceTitle, icon: "play.fill", primary: true) { advance(false) }
                         .accessibilityIdentifier("coach-next")
                 }
             }
@@ -61,7 +86,10 @@ struct CourtsideDesk: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: 540)
         .disabled(game.busy)
-        .onAppear { plan = season.courtside?.plans.last ?? PeriodPlan() }
+        .onAppear {
+            plan = season.courtside?.currentPlan ?? PeriodPlan()
+            pauseAtTwoMinutes = inClutch
+        }
         .swipeBackToDismiss(enabled: !game.busy, leave)
         .alert("托管到终场？", isPresented: $confirmFinish) {
             Button("取消", role: .cancel) {}
@@ -79,7 +107,38 @@ struct CourtsideDesk: View {
 
     private func advance(_ finish: Bool) {
         let number = period
-        Task { await game.coachPeriod(fixture, period: number, plan: plan, finish: finish) }
+        let possession = season.courtside?.nextPossession
+        let pause = number >= 4 && pauseAtTwoMinutes && !finish
+        Task { await game.coachPeriod(fixture, period: number, plan: plan, finish: finish,
+                                      pauseAtTwoMinutes: pause, possession: possession) }
+    }
+
+    private func possessionCard(_ stop: CourtsideBreak) -> some View {
+        let seconds = stop.secondsLeft
+        let diff = (own?.points ?? 0) - (other?.points ?? 0)
+        let status = diff == 0 ? "打平" : (diff > 0 ? "领先 \(diff) 分" : "落后 \(-diff) 分")
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
+                    .font(.system(size: 23, weight: .heavy, design: .rounded)).monospacedDigit()
+                    .accessibilityIdentifier("coach-clock")
+                Text(offense ? "我方进攻" : "我方防守")
+                    .foregroundStyle(offense ? Theme.mint : Theme.gold)
+                Spacer()
+                Text(status)
+            }
+            .font(.subheadline.bold())
+            if let last = stop.result.playByPlay.last {
+                let events = stop.result.playByPlay.reversed().prefix { $0.clockSeconds == last.clockSeconds }
+                ForEach(Array(events.reversed())) { event in
+                    Text((event.primaryPlayerName.map { $0 + " · " } ?? "") + event.text)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(event.teamID == team.id ? Theme.mint : Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(14).deskCard()
     }
 
     private var scoreboard: some View {
@@ -88,7 +147,7 @@ struct CourtsideDesk: View {
                 Text((season.postseasonRoundLabel(for: fixture) ?? "常规赛") + " · " + fixtureDate(fixture.date))
                     .font(.caption.weight(.medium)).foregroundStyle(Theme.muted)
                 Spacer()
-                Badge(title: periodTitle + " · 布置战术")
+                Badge(title: periodTitle + (inClutch ? " · 关键回合" : " · 布置战术"))
             }
             HStack(spacing: 8) {
                 TeamTile(team: home ? team : opponent, warm: !home)
@@ -179,9 +238,19 @@ struct CourtsideDesk: View {
 
     private var tactics: some View {
         VStack(spacing: 9) {
-            choices("进攻", $plan.attack)
-            choices("防守", $plan.defense)
-            choices("节奏", $plan.pace)
+            if !inClutch || offense { choices("进攻", $plan.attack) }
+            if !inClutch || !offense { choices("防守", $plan.defense) }
+            if !inClutch { choices("节奏", $plan.pace) }
+            if !inClutch || offense { scorerMenu }
+            Text(guidance)
+                .font(.caption).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14).deskCard()
+    }
+
+    private var scorerMenu: some View {
             Menu {
                 Button("自动分配") { plan.scorerID = nil }
                 ForEach(rotation) { player in
@@ -198,12 +267,6 @@ struct CourtsideDesk: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityIdentifier("coach-scorer")
-            Text(guidance)
-                .font(.caption).foregroundStyle(Theme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14).deskCard()
     }
 
     private var guidance: String {
@@ -212,6 +275,9 @@ struct CourtsideDesk: View {
         case .balanced: coverage = "均衡防守，兼顾篮下与外线。"
         case .protectRim: coverage = "收缩保护篮下，对方三分更容易命中。"
         case .closeOut: coverage = "压低对方三分命中率，篮下更容易失守。"
+        }
+        if inClutch {
+            return offense ? "本回合优先执行所选进攻，节奏沿用本节设置。" : coverage
         }
         let pace: String
         switch plan.pace {

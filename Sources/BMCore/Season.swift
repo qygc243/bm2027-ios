@@ -1448,9 +1448,10 @@ public struct Season: Codable, Sendable {
     public mutating func simulateNextDay() throws -> DayReport {
         if let courtside {
             guard let report = try coachPeriod(fixture: courtside.result.fixture,
-                                               period: courtside.plans.count + 1,
-                                               plan: courtside.plans.last ?? PeriodPlan(),
-                                               finish: true) else { throw GameError.unsupportedSave }
+                                               period: courtside.nextPeriod, plan: courtside.currentPlan,
+                                               finish: true, possession: courtside.nextPossession) else {
+                throw GameError.unsupportedSave
+            }
             return report
         }
         if phase == .complete, summary == nil {
@@ -1518,14 +1519,24 @@ public struct Season: Codable, Sendable {
             .sorted { $0.rating == $1.rating ? $0.id < $1.id : $0.rating > $1.rating }
     }
 
-    mutating func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool) throws -> DayReport? {
+    mutating func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool,
+                              pauseAtTwoMinutes: Bool = false, possession: Int? = nil) throws -> DayReport? {
         guard fixture == nextFixture, fixture.day == day, day < leagueCalendar.lotteryDay,
-              period == (courtside?.plans.count ?? 0) + 1 else { throw GameError.unsupportedSave }
+              period == (courtside?.nextPeriod ?? 1), possession == courtside?.nextPossession,
+              !pauseAtTwoMinutes || period >= 4 else { throw GameError.unsupportedSave }
         if let id = plan.scorerID, !courtsideRotation.contains(where: { $0.id == id }) {
             throw GameError.playerNotOnUserTeam
         }
-        let plans = (courtside?.plans ?? []) + [plan]
-        let coaching = GameCoaching(teamID: userTeamID, plans: plans, stopAtBreak: !finish)
+        var plans = courtside?.plans ?? []
+        var decisions = courtside?.latePlans ?? [:]
+        if possession != nil {
+            decisions[period, default: []].append(plan)
+        } else {
+            plans.append(plan)
+            if pauseAtTwoMinutes && !finish { decisions[period] = [] }
+        }
+        let coaching = GameCoaching(teamID: userTeamID, plans: plans, stopAtBreak: !finish,
+                                    latePlans: decisions, finishPlan: finish ? plan : nil)
         // Keep the pre-tip RNG and records until the final buzzer. Replay only completed
         // periods from that seed so a save needs no private engine state or future score.
         var staged = self
@@ -1536,8 +1547,11 @@ public struct Season: Codable, Sendable {
                 throw GameError.unsupportedSave
             }
         }
-        if result.home.periods.count < 4 || result.home.points == result.away.points {
-            courtside = CourtsideBreak(result: result, plans: plans)
+        if result.playByPlay.last?.kind != .periodEnd || result.home.periods.count < 4
+            || result.home.points == result.away.points {
+            let stop = CourtsideBreak(result: result, plans: plans, latePlans: decisions.isEmpty ? nil : decisions)
+            guard stop.validStop else { throw GameError.unsupportedSave }
+            courtside = stop
             return nil
         }
         staged.courtside = nil
@@ -2011,8 +2025,7 @@ public struct Season: Codable, Sendable {
             guard count > 0, game.fixture.day == day, game.fixture == nextFixture,
                   game.home.teamID == game.fixture.homeID, game.away.teamID == game.fixture.awayID,
                   game.home.periods.count == count, game.away.periods.count == count,
-                  count < 4 || game.home.points == game.away.points,
-                  game.playByPlay.last?.kind == .periodEnd, game.playByPlay.last?.period == count,
+                  courtside.validStop,
                   game.playByPlay.last?.homeScore == game.home.points,
                   game.playByPlay.last?.awayScore == game.away.points else {
                 throw GameError.unsupportedSave

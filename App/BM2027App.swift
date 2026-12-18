@@ -562,9 +562,11 @@ final class GameController: ObservableObject {
         }
     }
 
-    func coachPeriod(_ fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool) async {
+    func coachPeriod(_ fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool,
+                     pauseAtTwoMinutes: Bool, possession: Int?) async {
         await perform("正在模拟并保存…") {
-            let update = try await store.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish)
+            let update = try await store.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish,
+                                                     pauseAtTwoMinutes: pauseAtTwoMinutes, possession: possession)
             season = update.season
             if let final = update.result {
                 showCourtside = false

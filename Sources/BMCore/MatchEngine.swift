@@ -290,8 +290,10 @@ enum MatchEngine {
                 case .slow: count -= swing
                 }
             }
-            period(number: number, durationSeconds: overtime ? 300 : 720, count: count,
-                   home: &local, away: &visitor, recorder: &recorder, random: &random)
+            let completed = period(number: number, durationSeconds: overtime ? 300 : 720, count: count,
+                                   coaching: coaching, home: &local, away: &visitor,
+                                   recorder: &recorder, random: &random)
+            if !completed { break }
             number += 1
         }
         return GameResult(fixture: fixture, home: local.box, away: visitor.box, playByPlay: recorder.events)
@@ -301,11 +303,12 @@ enum MatchEngine {
         number: Int,
         durationSeconds: Int,
         count: Int,
+        coaching: GameCoaching?,
         home: inout Side,
         away: inout Side,
         recorder: inout PlayRecorder,
         random: inout GameRandom
-    ) {
+    ) -> Bool {
         let previous = (home.score, away.score)
         recorder.period = number
         recorder.clockSeconds = durationSeconds
@@ -327,18 +330,36 @@ enum MatchEngine {
             awayScore: away.score,
             text: opening
         )
-        let totalSteps = max(1, count * 2)
-        for index in 0..<count {
-            let stepHome = index * 2 + 1
-            recorder.clockSeconds = max(1, durationSeconds - Int((Double(durationSeconds) * Double(stepHome) / Double(totalSteps + 1)).rounded()))
-            possession(offense: &home, defense: &away, recorder: &recorder, random: &random)
-
-            let stepAway = index * 2 + 2
-            recorder.clockSeconds = max(0, durationSeconds - Int((Double(durationSeconds) * Double(stepAway) / Double(totalSteps + 1)).rounded()))
-            possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
+        let totalSteps = count * 2
+        let decisions = coaching?.latePlans[number]
+        var decisionIndex = 0
+        var paused = false
+        for step in 1...totalSteps {
+            let elapsed = Double(durationSeconds) * Double(step) / Double(totalSteps + 1)
+            recorder.clockSeconds = durationSeconds - Int(elapsed.rounded())
+            if recorder.clockSeconds <= 120, let decisions, let coaching {
+                let decision: PeriodPlan
+                if decisionIndex < decisions.count {
+                    decision = decisions[decisionIndex]
+                } else if let finish = coaching.finishPlan {
+                    decision = finish
+                } else {
+                    paused = true
+                    break
+                }
+                if home.box.teamID == coaching.teamID { home.instructions = decision }
+                else { away.instructions = decision }
+                decisionIndex += 1
+            }
+            if step.isMultiple(of: 2) {
+                possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
+            } else {
+                possession(offense: &home, defense: &away, recorder: &recorder, random: &random)
+            }
         }
         home.box.periods.append(home.score - previous.0)
         away.box.periods.append(away.score - previous.1)
+        if paused { return false }
         recorder.clockSeconds = 0
         recorder.emit(
             teamID: home.box.teamID,
@@ -347,6 +368,7 @@ enum MatchEngine {
             awayScore: away.score,
             text: "\(periodName)结束（单节 \(home.score - previous.0) : \(away.score - previous.1)）"
         )
+        return true
     }
 
     private static func scores(offense: Side, defense: Side) -> (home: Int, away: Int) {

@@ -548,6 +548,63 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 10))
     }
 
+    func testClutchTripAndResume() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launchArguments = ["-debugHome"]
+        app.launch()
+        defer { app.terminate() }
+        let open = app.buttons["coach-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let play = app.buttons["coach-next"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        for i in 1...3 {
+            play.tap()
+            XCTAssertTrue(app.staticTexts["Q\(i)"].waitForExistence(timeout: 30))
+        }
+        let toggle = app.switches["coach-clutch"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.5)).tap()
+        XCTAssertTrue(play.label.contains("2:00"))
+        play.tap()
+        let clock = app.staticTexts["coach-clock"]
+        XCTAssertTrue(clock.waitForExistence(timeout: 30))
+        XCTAssertEqual(clock.label, "2:00")
+        func step() {
+            let attacking = play.label.contains("进攻")
+            let option = app.buttons[attacking ? "三分" : "护框"]
+            if !option.isHittable { app.swipeUp(velocity: .slow) }
+            option.tap()
+            XCTAssertTrue(option.isSelected)
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = attacking ? "关键进攻" : "关键防守"
+            image.lifetime = .keepAlways
+            add(image)
+            let prior = clock.label
+            play.tap()
+            let changed = NSPredicate(format: "label != %@", prior)
+            let update = XCTNSPredicateExpectation(predicate: changed, object: clock)
+            XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 30), .completed)
+            XCTAssertEqual(play.label.contains("防守"), attacking)
+        }
+        step()
+        step()
+        let saved = clock.label
+        app.terminate()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        let resume = app.buttons["继续临场执教"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        resume.tap()
+        XCTAssertTrue(clock.waitForExistence(timeout: 15))
+        XCTAssertEqual(clock.label, saved)
+        app.buttons["coach-finish"].tap()
+        app.buttons["确认托管"].tap()
+        XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
+    }
+
     func testCourtsideResumeAndFinish() {
         continueAfterFailure = false
         let app = XCUIApplication()

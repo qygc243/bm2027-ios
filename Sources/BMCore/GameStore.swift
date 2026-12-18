@@ -143,7 +143,8 @@ public actor GameStore {
     }
 
     public func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan,
-                            finish: Bool = false) throws -> (season: Season, result: GameResult?) {
+                            finish: Bool = false, pauseAtTwoMinutes: Bool = false,
+                            possession: Int? = nil) throws -> (season: Season, result: GameResult?) {
         var league = try loadLeague()
         guard league.season.nextFixture == fixture else { throw GameError.unsupportedSave }
         while league.season.day < fixture.day {
@@ -151,7 +152,8 @@ public actor GameStore {
             _ = try league.season.simulateNextDay()
             guard league.season.day > day else { throw GameError.seasonNotFinished }
         }
-        let report = try league.season.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish)
+        let report = try league.season.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish,
+                                                  pauseAtTwoMinutes: pauseAtTwoMinutes, possession: possession)
         try persist(league)
         return (league.season, report?.userResult)
     }
