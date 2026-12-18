@@ -390,11 +390,6 @@ struct TradeDesk: View {
                 }
             }
 
-            explanationCard(
-                title: "寻求报价会怎么算",
-                detail: "每支球队从自己的名单和选秀权里，挑出满足薪金和人数规则、价值不低于你筹码的方案。重建队多给年轻球员和选秀权，争冠队多给即战力。"
-            )
-
             actionButton("寻求报价（全联盟）", icon: "sparkles", primary: true) {
                 requestLeagueOffers()
             }
@@ -404,6 +399,11 @@ struct TradeDesk: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity)
+
+            explanationCard(
+                title: "各队如何出价",
+                detail: "对方会根据薪金、人数和筹码价值给出方案。重建队更看重年轻球员和选秀权，争冠队更看重即战力。"
+            )
         }
     }
 

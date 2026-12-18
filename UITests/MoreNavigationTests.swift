@@ -203,6 +203,10 @@ final class MoreNavigationTests: XCTestCase {
         app.buttons["完成"].tap()
         let seek = app.buttons["寻求报价（全联盟）"]
         XCTAssertTrue(seek.waitForExistence(timeout: 8))
+        let bottomTab = app.buttons["更多"].firstMatch
+        if seek.frame.maxY >= bottomTab.frame.minY { app.swipeUp(velocity: .slow) }
+        XCTAssertLessThan(seek.frame.maxY, bottomTab.frame.minY)
+        XCTAssertTrue(seek.isHittable && seek.isEnabled)
         seek.tap()
         func number(_ page: Int) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(page) / ")).firstMatch
@@ -245,7 +249,10 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
         let force = app.buttons["force-trade"]
         XCTAssertTrue(force.waitForExistence(timeout: 5))
-        for _ in 0..<3 where !force.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !force.isHittable || force.frame.maxY >= bottomTab.frame.minY {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertLessThan(force.frame.maxY, bottomTab.frame.minY)
         XCTAssertTrue(force.isEnabled)
         let desk = XCTAttachment(screenshot: app.screenshot())
         desk.name = "单笔强制交易"
