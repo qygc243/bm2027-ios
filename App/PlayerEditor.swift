@@ -73,15 +73,21 @@ struct PlayerEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("取消") { cancel() }.font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
-                Spacer()
+            ZStack {
                 Text("编辑球员").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
-                Spacer()
-                Button("保存") { Task { await save() } }
-                    .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 14).padding(.vertical, 5).background(Theme.mint, in: Capsule())
-            }.padding(.horizontal, 14).frame(height: 40)
+                HStack {
+                    Button { cancel() } label: {
+                        Text("取消").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+                            .deskTapTarget()
+                    }
+                    Spacer()
+                    Button { Task { await save() } } label: {
+                        Text("保存").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 14).padding(.vertical, 6).background(Theme.mint, in: Capsule())
+                            .deskTapTarget()
+                    }
+                }
+            }.deskColumn()
             ratingHeader
             ScrollViewReader { proxy in
                 ScrollView {
@@ -102,8 +108,7 @@ struct PlayerEditorView: View {
                         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line) }
                     }
-                    .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 18)
-                    .frame(maxWidth: 540).frame(maxWidth: .infinity)
+                    .deskColumn().padding(.top, 6).padding(.bottom, 18)
                 }.scrollIndicators(.hidden)
                 .onAppear {
                     if scene == .skills { proxy.scrollTo("skills", anchor: .top) }
@@ -145,7 +150,7 @@ struct PlayerEditorView: View {
         .padding(7)
         .background(LinearGradient(colors: [Theme.active, Theme.panel], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
-        .padding(.horizontal, 14).padding(.bottom, 5)
+        .deskColumn().padding(.bottom, 5)
     }
 
     private func metric(_ title: String, _ value: Int, _ old: Int, large: Bool = false) -> some View {

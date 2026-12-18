@@ -441,11 +441,15 @@ final class MoreNavigationTests: XCTestCase {
         allTeams.tap()
         XCTAssertTrue(app.buttons["standing-BOS"].waitForExistence(timeout: 5))
         let row = app.buttons["standing-LAL"]
+        let tab = app.buttons["更多"].firstMatch
+        func rowIsVisible() -> Bool {
+            row.exists && row.isHittable && row.frame.maxY < tab.frame.minY
+        }
         for _ in 0..<4 {
-            if row.exists && row.isHittable { break }
+            if rowIsVisible() { break }
             app.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(row.exists && row.isHittable, "全联盟排名滚动后应可点击湖人")
+        XCTAssertTrue(rowIsVisible(), "全联盟排名滚动后应可点击湖人")
         row.tap()
         XCTAssertTrue(app.buttons["team-profile-阵容"].waitForExistence(timeout: 5), "点排名里的球队应打开球队详情")
         XCTAssertTrue(app.buttons["team-profile-player-0"].exists)
@@ -474,6 +478,19 @@ final class MoreNavigationTests: XCTestCase {
         defer { app.terminate() }
         let tab = app.buttons["交易"]
         XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        let gutter = max(0, (app.frame.width - 540) / 2) + 16
+        let injury = app.buttons["伤病中心"].firstMatch
+        XCTAssertTrue(injury.waitForExistence(timeout: 5))
+        XCTAssertEqual(injury.frame.minX, gutter + 12, accuracy: 1)
+        app.buttons["首页"].firstMatch.tap()
+        let nextGame = app.buttons["模拟下一场"].firstMatch
+        XCTAssertTrue(nextGame.waitForExistence(timeout: 8))
+        XCTAssertEqual(nextGame.frame.minX, gutter, accuracy: 1)
+        XCTAssertEqual(app.frame.width - nextGame.frame.maxX, gutter, accuracy: 1)
+        let home = XCTAttachment(screenshot: app.screenshot())
+        home.name = "首页边距"
+        home.lifetime = .keepAlways
+        add(home)
         tab.tap()
         let partner = app.buttons.matching(NSPredicate(format: "label CONTAINS '选择交易对象'")).firstMatch
         XCTAssertTrue(partner.waitForExistence(timeout: 8))
@@ -481,7 +498,6 @@ final class MoreNavigationTests: XCTestCase {
         image.name = "交易台边距"
         image.lifetime = .keepAlways
         add(image)
-        let gutter = max(0, (app.frame.width - 540) / 2) + 16
         XCTAssertEqual(partner.frame.minX, gutter, accuracy: 1)
         XCTAssertEqual(app.frame.width - partner.frame.maxX, gutter, accuracy: 1)
     }

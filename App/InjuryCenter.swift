@@ -66,7 +66,7 @@ struct InjuryCenter: View {
                     historyContent
                 }
             }
-            .padding(.horizontal, 14)
+            .deskColumn()
             .padding(.bottom, 12)
         }
         .scrollIndicators(.hidden)

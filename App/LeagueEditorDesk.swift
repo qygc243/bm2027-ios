@@ -120,9 +120,7 @@ struct LeagueEditorDesk: View {
                             payrollListCard
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
+                    .morePageContent()
                 }
             }
         }
@@ -176,7 +174,7 @@ struct LeagueEditorDesk: View {
                 Spacer()
             }
         }
-        .padding(.horizontal, 14)
+        .deskColumn()
         .padding(.top, 8)
         .padding(.bottom, 6)
     }
@@ -190,6 +188,8 @@ struct LeagueEditorDesk: View {
                 } label: {
                     VStack(spacing: 7) {
                         Text(item.title)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                             .font(.system(size: 14, weight: on ? .bold : .semibold))
                             .foregroundStyle(on ? Theme.mint : Theme.muted)
                         Rectangle()
@@ -197,8 +197,8 @@ struct LeagueEditorDesk: View {
                             .frame(width: 68, height: 2.5)
                             .clipShape(Capsule())
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottom)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -206,7 +206,7 @@ struct LeagueEditorDesk: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.line).frame(height: 1)
         }
-        .padding(.horizontal, 14)
+        .deskColumn()
     }
 
     // MARK: - Tab 1: Rules & Teams
@@ -642,7 +642,7 @@ struct NewCareerDesk: View {
                     }
                     rulesCard
                 }
-                .padding(.horizontal, 14)
+                .deskColumn()
                 .padding(.top, 6)
                 .padding(.bottom, 6)
                 bottomCTA
@@ -761,7 +761,7 @@ struct NewCareerDesk: View {
                 Spacer()
             }
         }
-        .padding(.horizontal, 14)
+        .deskColumn()
         .padding(.top, 8)
         .padding(.bottom, 6)
     }
@@ -989,7 +989,7 @@ struct NewCareerDesk: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("choose-career-slot")
-        .padding(.horizontal, 14)
+        .deskColumn()
         .padding(.top, 8)
         .padding(.bottom, 12)
         .background(Theme.background)

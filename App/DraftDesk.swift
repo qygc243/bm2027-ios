@@ -166,7 +166,7 @@ struct DraftDesk: View {
                     .background(Theme.active, in: Capsule())
             }
         }
-        .padding(.horizontal, 16)
+        .deskColumn()
         .padding(.top, 10)
         .padding(.bottom, 12)
         .background(Theme.background)
@@ -198,7 +198,7 @@ struct DraftDesk: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .deskColumn()
             .padding(.top, 4)
             .padding(.bottom, 30)
         }
@@ -271,6 +271,7 @@ struct DraftDesk: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(filter == item ? Theme.mint : Theme.panel, in: Capsule())
+                                .deskTapTarget()
                         }
                         .buttonStyle(.plain)
                     }
@@ -290,6 +291,7 @@ struct DraftDesk: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(sort == item ? Theme.active : Color.clear, in: Capsule())
+                            .deskTapTarget()
                     }
                     .buttonStyle(.plain)
                 }
@@ -374,14 +376,14 @@ struct DraftDesk: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
+            .deskColumn()
             ScrollView {
                 LazyVStack(spacing: 7) {
                     ForEach((season.draftState?.picks ?? []).filter { $0.round == resultsRound }) { pick in
                         resultRow(pick)
                     }
                 }
-                .padding(.horizontal, 14)
+                .deskColumn()
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)

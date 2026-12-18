@@ -30,12 +30,14 @@ struct LotteryDesk: View {
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Button("完成") { dismiss() }
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Theme.mint)
-                    .padding(.top, 4)
+                Button { dismiss() } label: {
+                    Text("完成")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.mint)
+                        .deskTapTarget()
+                }
             }
-            .padding(.horizontal, 20)
+            .deskColumn()
             .padding(.top, 14)
             ScrollView {
                 VStack(spacing: 14) {
@@ -45,7 +47,8 @@ struct LotteryDesk: View {
                         previewList
                     }
                 }
-                .padding(16)
+                .deskColumn()
+                .padding(.vertical, 16)
             }
         }
         .background(Theme.background.ignoresSafeArea())
@@ -58,7 +61,7 @@ struct LotteryDesk: View {
 
     private var previewList: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("乐透球队")
                 Spacer()
                 Text("战绩").frame(width: 42, alignment: .trailing)
@@ -67,6 +70,7 @@ struct LotteryDesk: View {
             }
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 11)
             ForEach(preview) { seed in
                 if let originalTeam = season.team(seed.teamID) {
                     let pick = TradePick(
@@ -75,18 +79,24 @@ struct LotteryDesk: View {
                         originalTeamID: seed.teamID
                     )
                     let owner = season.team(season.owner(of: pick)) ?? originalTeam
-                    let originalLabel = owner.id == originalTeam.id ? "" : "（原属 \(originalTeam.name)）"
                     HStack(spacing: 6) {
                         Text(String(format: "%02d", seed.seed))
                             .font(.system(size: 11, weight: .heavy, design: .monospaced))
                             .foregroundStyle(Theme.muted)
                             .frame(width: 20, alignment: .leading)
                         TeamMark(team: owner, size: 22, bare: true)
-                        Text(owner.name + originalLabel)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(owner.name)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                            if owner.id != originalTeam.id {
+                                Text("原属 \(originalTeam.code)")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         Spacer(minLength: 2)
                         Text(recordText(seed.teamID))
                             .font(.system(size: 9, weight: .medium, design: .monospaced))

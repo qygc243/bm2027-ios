@@ -60,7 +60,6 @@ struct MoreDesk: View {
                 .tracking(-1.2)
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 2)
                 .padding(.bottom, 10)
             group("赛季", items: seasonItems)
             group("休赛期（到时间才开放）", items: offseasonItems)

@@ -244,9 +244,12 @@ struct TradeDesk: View {
                         }
                     }
                     .font(.system(size: 14, weight: selected ? .bold : .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                     .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background(selected ? Theme.mint : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+                    .deskTapTarget()
                 }
                 .buttonStyle(.plain)
             }

@@ -292,12 +292,6 @@ final class GameController: ObservableObject {
         }
     }
 
-    func prepareFreeAgency() async {
-        await perform("正在准备竞价市场…") {
-            season = try await store.prepareFreeAgency()
-        }
-    }
-
     func prepareFreeAgencyNegotiation(for asset: RenewalAsset) async -> RenewalNegotiation? {
         guard !busy else { return nil }
         busy = true
@@ -1574,9 +1568,8 @@ struct Dashboard: View {
     private func dashboardContent(season: Season, team: Team) -> some View {
         if game.desk == .team && game.teamSection == .lineup {
             TeamDesk(season: season, team: team, game: game)
-                .padding(.horizontal, 16)
+                .deskColumn()
                 .padding(.top, 5)
-                .frame(maxWidth: 540)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             tabPageScrollView(season: season, team: team)
@@ -1718,11 +1711,9 @@ struct Dashboard: View {
                 case .more: MoreDesk(season: season, archives: game.archives, team: team, teams: season.teams)
                 }
             }
-            .padding(.horizontal, 16)
+            .deskColumn()
             .padding(.top, 5)
             .padding(.bottom, 12)
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
             .background {
                 GeometryReader { scrollGeometry in
                     Color.clear.preference(

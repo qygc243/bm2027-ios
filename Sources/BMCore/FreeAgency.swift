@@ -135,6 +135,13 @@ public enum FreeAgencyBidSubmission: Equatable, Sendable {
     case unavailable
 }
 
+public struct FreeAgentListing: Identifiable, Sendable {
+    public let player: Player
+    public let asking: Int
+    public let eligibility: FreeAgencyEligibility
+    public var id: Int { player.id }
+}
+
 public enum FreeAgencyEligibility: Equatable, Sendable {
     case signable(FreeAgencySigningDecision)
     case needsDiscount
@@ -1003,7 +1010,37 @@ public extension Season {
         }
     }
 
-    public func freeAgencyEligibility(for asset: RenewalAsset) -> FreeAgencyEligibility {
+    var freeAgentListings: [FreeAgentListing] {
+        let bidDay = day == leagueCalendar.freeAgencyDay && !freeAgencyResolved
+        let open = bidDay || isFreeAgencySigningWindow
+        let count = roster(userTeamID).count
+        let payroll = isNextSeasonContract ? renewalCommittedPayroll(teamID: userTeamID) : self.payroll(userTeamID)
+        let cap = isNextSeasonContract ? renewalCap : salaryCap
+        let minimum = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
+        let lowestStep = bidDay ? FreeAgencyRules.bidSteps.first ?? -20 : FreeAgencyRules.negotiationSteps.lowerBound
+        func decision(_ salary: Int) -> FreeAgencySigningDecision {
+            canSign(salary: salary, payroll: payroll, cap: cap, teamID: userTeamID,
+                    years: 1, isPlayer: true, rosterCount: count)
+        }
+        return freeAgents.map { player in
+            let base = FreeAgencyRules.marketSalaryBase(for: player, in: self)
+            let asking = max(minimum, RenewalRules.salary(base: base, step: 0))
+            let eligibility: FreeAgencyEligibility
+            if !open {
+                eligibility = .closed
+            } else if count >= SalaryRules.rosterMax {
+                eligibility = .rosterFull
+            } else {
+                let atAsking = decision(asking)
+                let lowest = max(minimum, RenewalRules.salary(base: base, step: lowestStep))
+                eligibility = atAsking != .rejected ? .signable(atAsking)
+                    : (decision(lowest) != .rejected ? .needsDiscount : .capBlocked)
+            }
+            return FreeAgentListing(player: player, asking: asking, eligibility: eligibility)
+        }
+    }
+
+    func freeAgencyEligibility(for asset: RenewalAsset) -> FreeAgencyEligibility {
         let bidDay = day == leagueCalendar.freeAgencyDay && !freeAgencyResolved
         guard bidDay || isFreeAgencySigningWindow, isFreeAgencyAssetAvailable(asset) else { return .closed }
         if asset.kind == .player && roster(userTeamID).count >= SalaryRules.rosterMax { return .rosterFull }

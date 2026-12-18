@@ -127,11 +127,13 @@ struct TradeProposalCarousel: View {
                     .foregroundStyle(Theme.muted)
                     .frame(width: 32, height: 32)
                     .background(Theme.chip, in: Circle())
+                    .deskTapTarget()
             }
+            .accessibilityLabel("关闭报价")
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
+        .deskColumn()
+        .padding(.top, 12)
     }
 
     private func carousel(_ pages: [TradeProposalPage]) -> some View {
@@ -145,7 +147,7 @@ struct TradeProposalCarousel: View {
                             isBest: index == best,
                             onPlayerDetail: onPlayerDetail
                         )
-                        .padding(.horizontal, 18)
+                        .deskColumn()
                         .padding(.vertical, 6)
                     }
                     .tag(index)
@@ -183,7 +185,7 @@ struct TradeProposalCarousel: View {
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
         }
-        .padding(.horizontal, 18)
+        .deskColumn()
         .padding(.top, 12)
         .padding(.bottom, 14)
         .background(Theme.background)

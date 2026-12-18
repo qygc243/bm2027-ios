@@ -336,7 +336,7 @@ struct TeamCoachDesk: View {
 
             if season.isFreeAgencySigningWindow {
                 Button {
-                    game.showFreeAgency = true
+                    Task { await game.openFreeAgency() }
                 } label: {
                     HStack {
                         Image(systemName: "person.badge.plus")
