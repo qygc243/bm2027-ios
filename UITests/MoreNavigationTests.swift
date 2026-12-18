@@ -60,6 +60,10 @@ final class MoreNavigationTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["生涯荣誉"].exists)
             app.buttons["未达成"].tap()
             XCTAssertTrue(app.staticTexts["改写历史"].waitForExistence(timeout: 5))
+            app.buttons["经典战役"].tap()
+            XCTAssertTrue(app.buttons["经典战役"].isSelected)
+            app.buttons["全部成就"].tap()
+            XCTAssertTrue(app.staticTexts["开门红"].waitForExistence(timeout: 5))
         }
     }
     func testPlayerComparison() { checkPage("球员对比") }
@@ -392,6 +396,24 @@ final class MoreNavigationTests: XCTestCase {
         shot("交易记录下滑")
         XCTAssertLessThan(elapsed, 4, "交易记录应很快打开")
 
+        // The coach slider reloads the saved season, replacing the in-memory season preview.
+        app.buttons["更多"].firstMatch.tap()
+        let entry = app.descendants(matching: .any)["more-entry-经理成就"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        if !entry.isHittable { app.swipeUp() }
+        entry.tap()
+        app.buttons["经典战役"].tap()
+        let comeback = app.buttons["classic-comeback"].firstMatch
+        XCTAssertTrue(comeback.waitForExistence(timeout: 8))
+        shot("经典战役")
+        comeback.tap()
+        XCTAssertEqual(comeback.value as? String, "已展开")
+        shot("逆转分节比分")
+        let star = app.buttons["classic-scoring"].firstMatch
+        if !star.exists || !star.isHittable { app.swipeUp() }
+        XCTAssertTrue(star.waitForExistence(timeout: 8))
+        app.navigationBars["经理成就"].buttons.element(boundBy: 0).tap()
+
         app.buttons["球队"].firstMatch.tap()
         app.buttons["教练"].firstMatch.tap()
         let slider = app.descendants(matching: .any)["coach-slider-整体风格"]
@@ -408,6 +430,7 @@ final class MoreNavigationTests: XCTestCase {
         sleep(1)
         XCTAssertEqual(slider.value as? String, "75%")
         shot("教练滑块")
+
     }
 
     func testLeagueSectionsTour() {

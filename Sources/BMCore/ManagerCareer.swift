@@ -10,6 +10,12 @@ public struct ManagerAchievement: Identifiable, Equatable, Sendable {
 }
 
 public struct ManagerCareer: Sendable {
+    public struct Highlights: Identifiable, Sendable {
+        public let id: Int
+        public let games: [ClassicGame]
+    }
+
+    public let highlights: [Highlights]
     public let wins: Int
     public let losses: Int
     public let titles: Int
@@ -30,7 +36,12 @@ public struct ManagerCareer: Sendable {
 
     public init(season: Season, archives: [SeasonArchive]) {
         let year = season.leagueCalendar.startYear
-        var entries = archives.filter { $0.startYear < year }.sorted { $0.startYear < $1.startYear }.map { archive in
+        let past = archives.filter { $0.startYear < year }.sorted { $0.startYear < $1.startYear }
+        let current = Highlights(id: year, games: season.classicGames)
+        highlights = ([current] + past.reversed().compactMap { archive in
+            archive.classicGames.map { Highlights(id: archive.startYear, games: $0) }
+        }).filter { !$0.games.isEmpty }
+        var entries = past.map { archive in
             let id = archive.userTeamID
             let record = archive.records.first { $0.teamID == id }
             return Entry(year: archive.startYear, teamID: id, wins: record?.wins ?? 0,

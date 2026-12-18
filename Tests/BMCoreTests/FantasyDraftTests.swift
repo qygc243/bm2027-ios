@@ -102,7 +102,13 @@ final class FantasyDraftTests: XCTestCase {
             }
             XCTAssertEqual(league.season.phase, .complete, id)
             XCTAssertNotNil(league.season.postseason?.championID, id)
+            let highlights = league.season.classicGames
+            XCTAssertFalse(highlights.isEmpty)
             try league.startNextSeason()
+            let career = ManagerCareer(season: league.season, archives: league.history)
+            XCTAssertTrue(league.season.classicGames.isEmpty)
+            XCTAssertEqual(career.highlights.first?.games, highlights)
+            XCTAssertEqual(career.highlights.first?.id, league.season.leagueCalendar.startYear - 1)
             XCTAssertEqual(league.season.fantasyPicks, draft.picks)
             XCTAssertEqual(league.history.count, 1)
             print("Fantasy rollover \(id): \(league.season.leagueCalendar.startYear)")

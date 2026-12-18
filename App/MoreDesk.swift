@@ -105,6 +105,7 @@ struct MoreDesk: View {
                     .deskNavigationBar()
             } label: { rowContent(item) }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("more-entry-" + item.title)
         } else if item.title == "梦幻选秀回顾", let picks = season.fantasyPicks {
             NavigationLink {
                 FantasyResults(picks: picks, teams: season.teams, userID: team.id, onlyUser: false)
