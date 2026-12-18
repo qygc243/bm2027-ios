@@ -634,7 +634,7 @@ struct SettingsDesk: View {
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(Theme.ink)
                                 Spacer()
-                                Text("即时保存")
+                                Text(activeSeason.courtside == nil ? "即时保存" : "比赛结束后可改")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(Theme.muted)
                             }
@@ -671,6 +671,7 @@ struct SettingsDesk: View {
                             }
                             .tint(Theme.mint)
                         }
+                        .disabled(activeSeason.courtside != nil)
                         .padding(14)
                         .deskCard()
 

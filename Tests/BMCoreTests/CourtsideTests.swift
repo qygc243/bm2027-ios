@@ -1,0 +1,158 @@
+import Foundation
+import XCTest
+@testable import BMCore
+
+final class CourtsideTests: XCTestCase {
+    func testBalancedPeriodsMatchDirectSimulationIncludingOtherGames() throws {
+        var season = try Season(roster: .bundled(), seed: 135)
+        let fixture = try XCTUnwrap(season.nextFixture)
+        while season.day < fixture.day { _ = try season.simulateNextDay() }
+        var normal = season
+        let expected = try normal.simulateNextDay()
+        let record = season.records
+        let state = season.random.state
+        let count = try XCTUnwrap(expected.userResult).home.periods.count
+        for number in 1...count {
+            let report = try season.coachPeriod(fixture: fixture, period: number, plan: .init(), finish: false)
+            if number < count {
+                XCTAssertNil(report)
+                XCTAssertEqual(season.day, fixture.day)
+                XCTAssertEqual(season.records, record)
+                XCTAssertEqual(season.random.state, state)
+                let game = try XCTUnwrap(season.courtside?.result)
+                XCTAssertEqual(game.home.periods.count, number)
+                XCTAssertEqual(game.playByPlay, expected.userResult?.playByPlay.filter { $0.period <= number })
+            } else {
+                XCTAssertEqual(report?.results, expected.results)
+                XCTAssertNil(season.courtside)
+            }
+        }
+        XCTAssertEqual(season.records, normal.records)
+        XCTAssertEqual(season.random.state, normal.random.state)
+        XCTAssertEqual(season.day, fixture.day + 1)
+        XCTAssertThrowsError(try season.coachPeriod(fixture: fixture, period: 1, plan: .init(), finish: true))
+    }
+
+    func testPersistResumeAndFinishWithoutChangingEarlierPossessions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("career.json")
+        let store = GameStore(url: url)
+        let initial = try await store.startNewLeague(options: .init(userTeamID: 12, scenarioID: "1996", seed: 217))
+        let fixture = try XCTUnwrap(initial.season.nextFixture)
+        let first = PeriodPlan(attack: .perimeter, defense: .protectRim, pace: .fast)
+        let opening = try await store.coachPeriod(fixture: fixture, period: 1, plan: first)
+        XCTAssertNil(opening.result)
+        let prefix = try XCTUnwrap(opening.season.courtside?.result.playByPlay)
+        let fresh = GameStore(url: url)
+        let resumed = try await fresh.load()
+        XCTAssertEqual(resumed.courtside?.plans, [first])
+        XCTAssertEqual(resumed.courtside?.result.playByPlay, prefix)
+        var invalid = resumed
+        XCTAssertThrowsError(try invalid.coachPeriod(fixture: fixture, period: 1, plan: first, finish: false))
+        XCTAssertThrowsError(try invalid.coachPeriod(fixture: fixture, period: 2, plan: .init(scorerID: -1), finish: false))
+        let star = try XCTUnwrap(resumed.courtsideRotation.first)
+        let second = PeriodPlan(attack: .paint, defense: .closeOut, pace: .slow, scorerID: star.id)
+        let halftime = try await fresh.coachPeriod(fixture: fixture, period: 2, plan: second)
+        XCTAssertEqual(halftime.season.courtside?.plans, [first, second])
+        let exported = try await fresh.exportSaveData()
+        let copy = GameStore(url: url, slot: .second)
+        let imported = try await copy.importSaveData(exported)
+        XCTAssertEqual(imported.season.courtside?.result, halftime.season.courtside?.result)
+        let end = try await fresh.coachPeriod(fixture: fixture, period: 3, plan: second, finish: true)
+        let result = try XCTUnwrap(end.result)
+        XCTAssertTrue(result.playByPlay.starts(with: prefix))
+        XCTAssertTrue(result.playByPlay.contains { $0.period == 2 && $0.text.contains(star.name + "主攻") })
+        XCTAssertEqual(result.playByPlay.last?.homeScore, result.home.points)
+        XCTAssertEqual(result.playByPlay.last?.awayScore, result.away.points)
+        let saved = try await GameStore(url: url).load()
+        XCTAssertNil(saved.courtside)
+        XCTAssertEqual(saved.day, fixture.day + 1)
+        XCTAssertEqual(saved.results.filter { $0.fixture == fixture }, [result])
+        XCTAssertEqual(saved.teamCoachPlan, initial.season.teamCoachPlan)
+        let other = try await GameStore(url: url, slot: .second).load()
+        XCTAssertEqual(other.courtside?.plans, [first, second])
+        let replayed = try await copy.simulateNextDay()
+        XCTAssertEqual(replayed.userResult, result)
+    }
+
+    func testTacticsChangeShotMixPaceScorerAndCoverageOnBothSides() throws {
+        let s = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(s.nextFixture)
+        func lineup(_ id: Int) -> [Participant] {
+            let squad = s.roster(id)
+            return s.rotation(id).compactMap { slot in
+                squad.first { $0.id == slot.playerID }.map { Participant(player: $0, slot: slot) }
+            }
+        }
+        let home = lineup(fixture.homeID), away = lineup(fixture.awayID)
+        for id in [fixture.homeID, fixture.awayID] {
+            let star = try XCTUnwrap((id == fixture.homeID ? home : away).first?.player)
+            func stats(_ plan: PeriodPlan) -> (shots: Int, threes: Int, inside: Int, star: Int, opponentThree: Double) {
+                var shots = 0, threes = 0, inside = 0, starShots = 0, made = 0, taken = 0
+                for seed in 1...150 {
+                    var rng = GameRandom(state: UInt64(seed))
+                    let coaching = GameCoaching(teamID: id, plans: [plan], stopAtBreak: false)
+                    let result = MatchEngine.play(fixture, home: home, away: away, coaching: coaching, random: &rng)
+                    let own = id == fixture.homeID ? result.home : result.away
+                    let other = id == fixture.homeID ? result.away : result.home
+                    shots += own.attempted
+                    threes += own.threeAttempted
+                    inside += own.insideAttempted
+                    starShots += own.players.first { $0.id == star.id }?.attempted ?? 0
+                    made += other.threeMade
+                    taken += other.threeAttempted
+                }
+                return (shots, threes, inside, starShots, Double(made) / Double(taken))
+            }
+            let fast = stats(.init(attack: .perimeter, defense: .closeOut, pace: .fast, scorerID: star.id))
+            let slow = stats(.init(attack: .paint, defense: .protectRim, pace: .slow))
+            XCTAssertGreaterThan(fast.shots, slow.shots)
+            XCTAssertGreaterThan(fast.threes, slow.threes)
+            XCTAssertGreaterThan(slow.inside, fast.inside)
+            XCTAssertGreaterThan(fast.star, slow.star)
+            XCTAssertLessThan(fast.opponentThree, slow.opponentThree)
+        }
+    }
+
+    func testTiedFourthQuarterDefersSettlementUntilOvertime() throws {
+        var start = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(start.nextFixture)
+        while start.day < fixture.day { _ = try start.simulateNextDay() }
+        for seed in 1...300 {
+            var season = start
+            season.random = GameRandom(state: UInt64(seed))
+            var normal = season
+            let expected = try XCTUnwrap(normal.simulateNextDay().userResult)
+            guard expected.home.periods.count > 4 else { continue }
+            for quarter in 1...4 {
+                XCTAssertNil(try season.coachPeriod(fixture: fixture, period: quarter, plan: .init(), finish: false))
+            }
+            let tie = try XCTUnwrap(season.courtside?.result)
+            XCTAssertEqual(tie.home.points, tie.away.points)
+            XCTAssertEqual(tie.home.periods.count, 4)
+            let finished = try XCTUnwrap(season.simulateNextDay().userResult)
+            XCTAssertEqual(finished, expected)
+            XCTAssertEqual(finished.home.minutes, 240 + (finished.home.periods.count - 4) * 25)
+            return
+        }
+        XCTFail("No overtime fixture")
+    }
+
+    func testPlayInAndPlayoffsOnlyUpdateBracketAtBuzzer() throws {
+        var season = try Season(roster: .bundled())
+        while season.day <= season.lastDay { _ = try season.simulateNextDay() }
+        for target in [season.leagueCalendar.playIn.lowerBound, season.leagueCalendar.playoffsStartDay] {
+            while season.day < target { _ = try season.simulateNextDay() }
+            let fixture = try XCTUnwrap(season.postseasonFixtures(on: target).first?.fixture)
+            try season.switchUserTeam(to: fixture.homeID)
+            let records = season.records
+            let previous = season.postseasonResults
+            XCTAssertNil(try season.coachPeriod(fixture: fixture, period: 1, plan: .init(attack: .paint), finish: false))
+            XCTAssertEqual(season.postseasonResults, previous)
+            let report = try XCTUnwrap(season.coachPeriod(fixture: fixture, period: 2, plan: .init(), finish: true))
+            XCTAssertEqual(season.postseasonResults.filter { $0.id == fixture.id }, [try XCTUnwrap(report.userResult)])
+            XCTAssertEqual(season.records, records)
+        }
+    }
+}

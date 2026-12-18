@@ -534,6 +534,52 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 10))
     }
 
+    func testCourtsideResumeAndFinish() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launchArguments = ["-debugHome"]
+        app.launch()
+        defer { app.terminate() }
+        let open = app.buttons["coach-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let play = app.buttons["coach-next"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        app.buttons["三分"].tap()
+        app.buttons["扑外线"].tap()
+        app.buttons["提速"].tap()
+        XCTAssertTrue(app.buttons["三分"].isSelected)
+        XCTAssertGreaterThanOrEqual(play.frame.height, 44)
+        XCTAssertLessThanOrEqual(play.frame.maxX, app.frame.maxX - 15)
+        func capture(_ title: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        capture("战术板")
+        play.tap()
+        XCTAssertTrue(app.staticTexts["累计战况"].waitForExistence(timeout: 30))
+        app.terminate()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        let resume = app.buttons["继续临场执教"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        resume.tap()
+        XCTAssertTrue(app.staticTexts["累计战况"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["三分"].isSelected)
+        XCTAssertTrue(play.label.contains("第 2 节"))
+        capture("首节回顾")
+        app.buttons["冲筐"].tap()
+        play.tap()
+        XCTAssertTrue(app.staticTexts["Q2"].waitForExistence(timeout: 30))
+        app.buttons["coach-finish"].tap()
+        app.buttons["确认托管"].tap()
+        XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
+        capture("终场战报")
+    }
+
     func testLiveReplayHeaderStaysStillAcrossUpdates() {
         continueAfterFailure = false
         let app = XCUIApplication()

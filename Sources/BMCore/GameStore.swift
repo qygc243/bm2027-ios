@@ -142,6 +142,20 @@ public actor GameStore {
         return (season, result)
     }
 
+    public func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan,
+                            finish: Bool = false) throws -> (season: Season, result: GameResult?) {
+        var league = try loadLeague()
+        guard league.season.nextFixture == fixture else { throw GameError.unsupportedSave }
+        while league.season.day < fixture.day {
+            let day = league.season.day
+            _ = try league.season.simulateNextDay()
+            guard league.season.day > day else { throw GameError.seasonNotFinished }
+        }
+        let report = try league.season.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish)
+        try persist(league)
+        return (league.season, report?.userResult)
+    }
+
     public func setRotation(_ slots: [RotationSlot]) throws -> Season {
         var league = try loadLeague()
         var season = league.season
