@@ -494,7 +494,15 @@ final class MoreNavigationTests: XCTestCase {
         let nextGame = app.buttons["模拟下一场"].firstMatch
         XCTAssertTrue(nextGame.waitForExistence(timeout: 8))
         XCTAssertEqual(nextGame.frame.minX, gutter, accuracy: 1)
-        XCTAssertEqual(app.frame.width - nextGame.frame.maxX, gutter, accuracy: 1)
+        let coach = app.buttons["coach-open"].firstMatch
+        if coach.exists {
+            XCTAssertEqual(coach.frame.minY, nextGame.frame.minY, accuracy: 1)
+            XCTAssertEqual(coach.frame.width, nextGame.frame.width, accuracy: 1)
+            XCTAssertGreaterThan(coach.frame.minX, nextGame.frame.maxX)
+            XCTAssertEqual(app.frame.width - coach.frame.maxX, gutter, accuracy: 1)
+        } else {
+            XCTAssertEqual(app.frame.width - nextGame.frame.maxX, gutter, accuracy: 1)
+        }
         let home = XCTAttachment(screenshot: app.screenshot())
         home.name = "首页边距"
         home.lifetime = .keepAlways
