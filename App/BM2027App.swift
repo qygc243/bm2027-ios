@@ -145,6 +145,7 @@ final class GameController: ObservableObject {
     @Published var showFreeAgencyReport = false
     @Published var newSeasonGate = false
     @Published var showDraft = false
+    @Published var showDraftTrade = false
     @Published var showLottery = false
     @Published var draftGate: DraftGateState?
     @Published var secondRoundGate: SecondRoundGateState?
@@ -289,12 +290,6 @@ final class GameController: ObservableObject {
         } catch {
             handle(error)
             return false
-        }
-    }
-
-    func prepareFreeAgency() async {
-        await perform("正在准备竞价市场…") {
-            season = try await store.prepareFreeAgency()
         }
     }
 
@@ -685,16 +680,19 @@ final class GameController: ObservableObject {
                 }
                 let report = try await store.simulateNextDay()
                 reports.append(report)
-                if let result = report.userResult {
-                    if result.winnerID == startingSeason.userTeamID {
-                        progress?.wins += 1
-                    } else {
-                        progress?.losses += 1
+                if var updated = progress {
+                    if let result = report.userResult {
+                        if result.winnerID == startingSeason.userTeamID {
+                            updated.wins += 1
+                        } else {
+                            updated.losses += 1
+                        }
                     }
+                    updated.date = report.date
+                    updated.completed = reports.count
+                    updated.rank = report.conferenceRank
+                    progress = updated
                 }
-                progress?.date = report.date
-                progress?.completed = reports.count
-                progress?.rank = report.conferenceRank
                 if stopOnInjury, let injury = report.userInjuries.first {
                     stopInjury = injury
                 }
@@ -1369,7 +1367,7 @@ struct Dashboard: View {
             isPresented: Binding(
             get: {
                 shouldShowSummaryAlert || game.renewalGate != nil || game.secondRoundGate != nil || game.draftGate != nil
-                    || game.newSeasonGate || game.message != nil || game.incompleteLineupAlert
+                    || game.newSeasonGate || (game.message != nil && !game.showDraftTrade) || game.incompleteLineupAlert
             },
             set: {
                 if !$0 {
@@ -1516,6 +1514,7 @@ struct Dashboard: View {
                 }
             }
         }
+        .draftTradeCover(game: game, fromDraft: false)
         .fullScreenCover(isPresented: $debugSaveManagerPresented) {
             if let season = game.season, let team = season.team(season.userTeamID) {
                 let args = ProcessInfo.processInfo.arguments
@@ -1571,9 +1570,8 @@ struct Dashboard: View {
     private func dashboardContent(season: Season, team: Team) -> some View {
         if game.desk == .team && game.teamSection == .lineup {
             TeamDesk(season: season, team: team, game: game)
-                .padding(.horizontal, 16)
+                .deskColumn()
                 .padding(.top, 5)
-                .frame(maxWidth: 540)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             tabPageScrollView(season: season, team: team)
@@ -1650,6 +1648,7 @@ struct Dashboard: View {
     /// An alert requested while a sheet is up is dropped, so the season-end prompt waits for them to close.
     private var hasBlockingPresentation: Bool {
         game.busy || game.summary != nil || game.selectedResult != nil || game.liveReplayResult != nil
+            || game.showDraft || game.showDraftTrade
     }
 
     private var globalAlertMessage: String {
@@ -1715,11 +1714,9 @@ struct Dashboard: View {
                 case .more: MoreDesk(season: season, archives: game.archives, team: team, teams: season.teams)
                 }
             }
-            .padding(.horizontal, 16)
+            .deskColumn()
             .padding(.top, 5)
             .padding(.bottom, 12)
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
             .background {
                 GeometryReader { scrollGeometry in
                     Color.clear.preference(

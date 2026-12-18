@@ -63,7 +63,7 @@ struct LaunchHomeDesk: View {
                 Spacer(minLength: 8)
 
                 bottomDock
-                    .padding(.horizontal, 18)
+                    .deskColumn()
                     .padding(.bottom, 16)
             }
         }

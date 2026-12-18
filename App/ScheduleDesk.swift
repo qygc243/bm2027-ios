@@ -243,7 +243,7 @@ struct ScheduleDesk: View {
             Text(firstRoundDone ? "首轮已完成" : (season.day == season.leagueCalendar.draftRound2Day ? "选秀次轮" : "选秀首轮"))
                 .font(.system(size: 22, weight: .heavy))
                 .foregroundStyle(Theme.ink)
-            Text("联盟球队按常规赛顺位选择新秀；轮到你时可从完整名单中选择或放弃选秀权。")
+            Text("轮到你时可以选人、交易或放弃签位。首轮结束后，未使用的次轮签仍可交易。")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -273,6 +273,7 @@ struct ScheduleDesk: View {
             }
             .buttonStyle(.plain)
             .disabled(game.busy)
+            DraftTradeButton(season: season)
         }
         .padding(14)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))

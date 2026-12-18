@@ -104,7 +104,7 @@ struct PlayerDetailSheet: View {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 navigationHeader
-                    .padding(.horizontal, 14)
+                    .deskColumn()
                     .padding(.top, 5)
                     .padding(.bottom, 3)
                 if let profile = (game.season ?? season).playerProfile(playerID) {
@@ -119,11 +119,9 @@ struct PlayerDetailSheet: View {
                                 releaseControl(profile.player)
                             }
                         }
-                        .padding(.horizontal, 14)
+                        .deskColumn()
                         .padding(.top, 5)
                         .padding(.bottom, 22)
-                        .frame(maxWidth: 540)
-                        .frame(maxWidth: .infinity)
                     }
                     .scrollIndicators(.hidden)
                 } else {
@@ -135,8 +133,6 @@ struct PlayerDetailSheet: View {
                         .padding(16)
                 }
             }
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
         }
         .swipeBackToDismiss()
         .sheet(item: $shownResult) { result in
@@ -397,11 +393,12 @@ struct PlayerDetailSheet: View {
                         .font(.system(size: 11.5, weight: selectedTab == tab ? .bold : .medium))
                         .foregroundStyle(selectedTab == tab ? Theme.onAccent : Theme.muted)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .frame(height: 34)
                         .background(
                             selectedTab == tab ? Theme.mint : Color.clear,
                             in: RoundedRectangle(cornerRadius: 9)
                         )
+                        .deskTapTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])

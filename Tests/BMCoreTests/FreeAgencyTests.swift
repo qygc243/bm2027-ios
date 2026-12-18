@@ -3,6 +3,20 @@ import XCTest
 @testable import BMCore
 
 final class FreeAgencyTests: XCTestCase {
+    func testMarketListingsMatchIndividualNegotiationRules() throws {
+        let calendar = try Season(roster: .bundled()).leagueCalendar
+        for day in [60, calendar.tradeDeadlineDay + 1, calendar.freeAgencyDay, calendar.freeAgencyDay + 1] {
+            let season = try season(onDay: day, seed: 2027)
+            let listings = season.freeAgentListings
+            XCTAssertEqual(listings.map(\.id), season.freeAgents.map(\.id))
+            for item in listings {
+                let asset = RenewalAsset(kind: .player, assetID: item.id)
+                XCTAssertEqual(item.asking, FreeAgencyRules.salary(for: asset, step: 0, in: season))
+                XCTAssertEqual(item.eligibility, season.freeAgencyEligibility(for: asset))
+            }
+        }
+    }
+
     func testDirectNegotiationsAcceptEverySliderStepButNotOutOfRange() throws {
         let calendar = try Season(roster: .bundled()).leagueCalendar
         for day in [60, calendar.freeAgencyDay + 1] {

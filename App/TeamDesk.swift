@@ -75,6 +75,7 @@ struct TeamDesk: View {
                             .frame(minHeight: 34)
                             .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                             .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                            .deskTapTarget()
                     }
                     .buttonStyle(.plain)
                     .id(section)
@@ -419,6 +420,7 @@ struct TeamProfileDesk: View {
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                         .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                        .deskTapTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("team-profile-\(item.rawValue)")

@@ -161,6 +161,25 @@ public struct LiveStatsSnapshot: Sendable {
 }
 
 public extension GameResult {
+    func nextPeriodVisibleCount(after count: Int) -> Int? {
+        guard count > 0, count < playByPlay.count else { return nil }
+        let period = playByPlay[count - 1].period
+        return playByPlay[count...].firstIndex { $0.period > period }.map { $0 + 1 }
+    }
+
+    func livePeriodScores(upTo count: Int) -> (home: [Int], away: [Int]) {
+        let event = playByPlay.prefix(max(0, count)).last
+        let completed = max(0, (event?.period ?? 1) - 1)
+        func periods(_ scores: [Int], total: Int) -> [Int] {
+            var visible = Array(scores.prefix(completed))
+            visible.append(total - visible.reduce(0, +))
+            while visible.count < 4 { visible.append(0) }
+            return visible
+        }
+        return (periods(home.periods, total: event?.homeScore ?? 0),
+                periods(away.periods, total: event?.awayScore ?? 0))
+    }
+
     func liveStats(upTo count: Int) -> LiveStatsSnapshot {
         let slice = playByPlay.prefix(max(0, min(count, playByPlay.count)))
         var homeStat = LiveTeamStat(teamID: home.teamID)

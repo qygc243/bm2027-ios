@@ -171,7 +171,7 @@ struct PlayerDirectoryDesk: View {
                 }
             }
             .padding(.horizontal, 11)
-            .frame(height: 34)
+            .frame(height: 44)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.line, lineWidth: 1))
 
@@ -196,7 +196,7 @@ struct PlayerDirectoryDesk: View {
                         .rotationEffect(.degrees(showFilterDropdown ? 180 : 0))
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 34)
+                .frame(height: 44)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)

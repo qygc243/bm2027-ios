@@ -156,11 +156,14 @@ struct DeskHeader: View {
                     .tracking(-1.2).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Text(subtitle).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
             Spacer(minLength: 0)
             if let control, let action {
                 Button(action: action) {
                     Label(control, systemImage: icon)
                         .font(.system(size: 11, weight: .semibold))
+                        .fixedSize()
                         .padding(.horizontal, 10)
                         .frame(minHeight: 44)
                         .background(Theme.tab, in: RoundedRectangle(cornerRadius: 12))
@@ -169,7 +172,6 @@ struct DeskHeader: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 2)
         .padding(.bottom, 3)
     }
 }
@@ -481,11 +483,19 @@ extension View {
             .toolbarRole(role)
     }
 
-    func morePageContent() -> some View {
+    func deskColumn() -> some View {
         padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 28)
             .frame(maxWidth: 540)
             .frame(maxWidth: .infinity)
+    }
+
+    func morePageContent() -> some View {
+        deskColumn()
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+    }
+
+    func deskTapTarget() -> some View {
+        frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
 }

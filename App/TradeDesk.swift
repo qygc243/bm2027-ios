@@ -49,6 +49,20 @@ struct TradeDesk: View {
     @State private var historyGroupLimit = 20
     @State private var cachedEvaluation: TradeEvaluation?
 
+    init(initialSeason: Season, team: Team, game: GameController, draftTarget: DraftPick? = nil) {
+        self.initialSeason = initialSeason
+        self.team = team
+        self.game = game
+        guard let draftTarget else { return }
+        let pick = draftTarget.asset(year: initialSeason.previewDraftYear)
+        if draftTarget.teamID == team.id {
+            _outgoingPicks = State(initialValue: [pick])
+        } else {
+            _partnerID = State(initialValue: draftTarget.teamID)
+            _incomingPicks = State(initialValue: [pick])
+        }
+    }
+
     private var season: Season { game.season ?? initialSeason }
     private var partner: Team? { partnerID.flatMap(season.team) }
     private var offer: TradeOffer {
@@ -95,8 +109,10 @@ struct TradeDesk: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
-            tabPicker
+            if !game.showDraftTrade {
+                header
+                tabPicker
+            }
             if !season.tradeWindowOpen {
                 closedWindowBanner
             }
@@ -183,7 +199,7 @@ struct TradeDesk: View {
             let name = season.team(proposed.partnerID)?.name ?? "对方"
             let sent = assetSummary(playerIDs: proposed.outgoingIDs, picks: proposed.outgoingPicks, limit: .max)
             let received = assetSummary(playerIDs: proposed.incomingIDs, picks: proposed.incomingPicks, limit: .max)
-            Text("我方送出：\(sent)\n\(name)送出：\(received)\n\n仅本次忽略对方意愿和耐心。确认后立即成交并保存。")
+            Text("我方送出：\(sent)\n\(name)送出：\(received)\n\n仅本次忽略对方意愿和耐心。确认后立即成交并保存。" + clockWarning)
         }
         .onAppear(perform: consumePendingTradeTarget)
         .onChange(of: game.pendingTradeTargetPlayerID) { _ in consumePendingTradeTarget() }
@@ -195,6 +211,14 @@ struct TradeDesk: View {
             .environmentObject(themeStore)
             .environmentObject(assets)
     }
+
+    private func clockWarning(for picks: Set<TradePick>) -> String {
+        guard season.awaitingUserDraftPick, let slot = season.currentDraftPick,
+              picks.contains(slot.asset(year: season.previewDraftYear)) else { return "" }
+        return "送出当前签后，对方会立即选人，直到下一个我方签位或本轮结束才会暂停。"
+    }
+
+    private var clockWarning: String { clockWarning(for: outgoingPicks) }
 
     private func consumePendingTradeTarget() {
         guard let targetPartner = game.pendingTradePartnerID,
@@ -244,9 +268,12 @@ struct TradeDesk: View {
                         }
                     }
                     .font(.system(size: 14, weight: selected ? .bold : .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                     .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background(selected ? Theme.mint : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+                    .deskTapTarget()
                 }
                 .buttonStyle(.plain)
             }
@@ -363,11 +390,6 @@ struct TradeDesk: View {
                 }
             }
 
-            explanationCard(
-                title: "寻求报价会怎么算",
-                detail: "每支球队从自己的名单和选秀权里，挑出满足薪金和人数规则、价值不低于你筹码的方案。重建队多给年轻球员和选秀权，争冠队多给即战力。"
-            )
-
             actionButton("寻求报价（全联盟）", icon: "sparkles", primary: true) {
                 requestLeagueOffers()
             }
@@ -377,12 +399,27 @@ struct TradeDesk: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity)
+
+            explanationCard(
+                title: "各队如何出价",
+                detail: "对方会根据薪金、人数和筹码价值给出方案。重建队更看重年轻球员和选秀权，争冠队更看重即战力。"
+            )
         }
     }
 
     private func selectedDesk(_ partner: Team) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             partnerSummary(partner)
+            if game.showDraftTrade, season.awaitingUserDraftPick, let slot = season.currentDraftPick {
+                let pick = slot.asset(year: season.previewDraftYear)
+                let selected = outgoingPicks.contains(pick)
+                DeskButton(selected ? "撤下当前签位 #\(slot.id)" : "加入当前签位 #\(slot.id)",
+                           icon: selected ? "minus.circle" : "plus.circle") {
+                    if selected { outgoingPicks.remove(pick) } else { outgoingPicks.insert(pick) }
+                }
+                .disabled(game.busy || (!selected && outgoingPicks.count >= 4))
+                .accessibilityIdentifier("draft-toggle-current")
+            }
 
             HStack(alignment: .top, spacing: 10) {
                 assetColumn(
@@ -604,6 +641,12 @@ struct TradeDesk: View {
     @ViewBuilder
     private func actionRow(_ partner: Team) -> some View {
         let patience = season.tradePatience(for: partner.id)
+        if !clockWarning.isEmpty {
+            Label(clockWarning, systemImage: "clock.arrow.circlepath")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.gold)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if patience == 0 {
             actionButton("\(partner.name)暂停谈判，耐心恢复后再来", icon: "clock", primary: false) {}
                 .disabled(true)
@@ -754,9 +797,13 @@ struct TradeDesk: View {
             }
 
             if !valid {
-                Text("资产已变化，这份报价已失效")
+                Text(offer.expiresDay < season.day ? "这份报价已过期" : "资产已变化，这份报价已失效")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.loss)
+            } else if !clockWarning(for: offer.userOutgoingPicks).isEmpty {
+                Text(clockWarning(for: offer.userOutgoingPicks))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.gold)
             }
 
             HStack(spacing: 8) {
@@ -772,7 +819,7 @@ struct TradeDesk: View {
                     incomingPicks = offer.userIncomingPicks
                     tab = .desk
                 }
-                .disabled(!season.tradeWindowOpen || game.busy)
+                .disabled(!valid || !season.tradeWindowOpen || game.busy)
                 actionButton("接受", icon: "checkmark", primary: true) {
                     Task { await game.acceptIncomingTradeOffer(id: offer.id) }
                 }
@@ -1100,18 +1147,20 @@ struct TradeDesk: View {
     }
 
     private func compactPickRow(_ pick: TradePick, holderID: Int, note: String? = nil) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        let origin = season.team(pick.originalTeamID)?.name ?? "球队"
+        return HStack(alignment: .top, spacing: 8) {
             pickYearBadge(pick, size: 34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tradePickTitle(pick, season: season))
+                Text(tradePickRange(pick, season: season))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2)
                     .minimumScaleFactor(0.85)
-                Text("\(tradePickHolder(pick, season: season, holderID: holderID)) · \(tradePickRange(pick, season: season))")
+                Text(holderID == pick.originalTeamID ? "\(origin)自有" : "原属\(origin)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if let note {
                     assetTag(note, color: note.contains("看低") ? Theme.gold : Theme.mint)
                 }
@@ -1293,6 +1342,7 @@ struct TradeDesk: View {
     }
 
     private func offerStillValid(_ offer: IncomingTradeOffer) -> Bool {
+        guard offer.expiresDay >= season.day else { return false }
         let partnerIDs = Set(season.roster(offer.teamID).map(\.id))
         let userIDs = Set(season.roster(team.id).map(\.id))
         let playerAssetsRemain = offer.userIncomingIDs.isSubset(of: partnerIDs)

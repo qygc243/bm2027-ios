@@ -312,6 +312,7 @@ public actor GameStore {
     public func prepareFreeAgency() throws -> Season {
         var league = try loadLeague()
         var season = league.season
+        guard season.day >= season.leagueCalendar.freeAgencyDay, season.freeAgencyMarket == nil else { return season }
         season.prepareFreeAgency()
         league.season = season
         try persist(league)

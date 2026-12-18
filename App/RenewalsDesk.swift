@@ -6,7 +6,6 @@ struct RenewalDesk: View {
     let team: Team
     @EnvironmentObject private var game: GameController
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(\.dismiss) private var dismiss
     @State private var selectedAsset: RenewalAsset?
 
     private var season: Season? { game.season }
@@ -30,17 +29,16 @@ struct RenewalDesk: View {
                             emptyState(season)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .deskColumn()
                     .padding(.top, 8)
                     .padding(.bottom, 24)
-                    .frame(maxWidth: 540)
-                    .frame(maxWidth: .infinity)
                 }
                 .scrollIndicators(.hidden)
             } else {
                 ProgressView().tint(Theme.mint)
             }
         }
+        .swipeBackToDismiss()
         .onAppear { Task { await game.prepareRenewals() } }
         .sheet(item: $selectedAsset) { asset in
             if let season, let negotiation = season.negotiation(for: asset) {
@@ -59,6 +57,7 @@ struct RenewalDesk: View {
     private func header(_ season: Season) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
+                DeskBackButton()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("MORE / OFFSEASON")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -69,15 +68,6 @@ struct RenewalDesk: View {
                         .foregroundStyle(Theme.ink)
                 }
                 Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 32)
-                        .background(Theme.panel, in: Circle())
-                        .overlay { Circle().strokeBorder(Theme.line) }
-                }
-                .buttonStyle(.plain)
             }
             Text("\(seasonYearLabel(season)) · 6 月 22 日 — 6 月 30 日")
                 .font(.system(size: 11, weight: .medium))
@@ -426,7 +416,7 @@ private struct RenewalNegotiationSheet: View {
                                 probabilityCard
                             }
                         }
-                        .padding(.horizontal, 15)
+                        .padding(.horizontal, 16)
                         .padding(.top, 9)
                         .padding(.bottom, 16)
                         .background {
@@ -525,11 +515,13 @@ private struct RenewalNegotiationSheet: View {
                     .foregroundStyle(Theme.muted)
                     .frame(width: 28, height: 28)
                     .background(Theme.panel, in: Circle())
+                    .deskTapTarget()
             }
+            .accessibilityLabel("关闭谈判")
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
     }
 
@@ -722,7 +714,7 @@ private struct RenewalNegotiationSheet: View {
             if isFinished {
                 Button("关闭") { dismiss() }
                     .buttonStyle(RenewalActionStyle(primary: true))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
             } else {
                 HStack(spacing: 7) {
                     Button("取消") { dismiss() }
@@ -752,7 +744,7 @@ private struct RenewalNegotiationSheet: View {
                     .buttonStyle(RenewalActionStyle(primary: true))
                     .disabled(game.busy || isFinished || isOverCap)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
             }
         }
         .padding(.vertical, 10)

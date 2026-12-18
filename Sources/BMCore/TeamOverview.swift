@@ -61,7 +61,7 @@ public extension Season {
 
     func recentResults(for teamID: Int, limit: Int = 10) -> [GameResult] {
         guard limit > 0 else { return [] }
-        return Array(results.filter { $0.fixture.includes(teamID) }.suffix(limit))
+        return Array(results.reversed().lazy.filter { $0.fixture.includes(teamID) }.prefix(limit).reversed())
     }
 
     func offenseRank(of teamID: Int) -> Int? {
@@ -101,15 +101,15 @@ public extension Season {
     }
 
     func streak(of teamID: Int) -> (win: Bool, count: Int)? {
-        let played = userResultsForTeam(teamID)
-        guard let last = played.last else { return nil }
-        let isWin = last.winnerID == teamID
+        var isWin: Bool?
         var count = 0
-        for result in played.reversed() {
-            guard (result.winnerID == teamID) == isWin else { break }
+        for result in results.reversed() where result.fixture.includes(teamID) {
+            let won = result.winnerID == teamID
+            if let isWin, isWin != won { break }
+            isWin = won
             count += 1
         }
-        return (win: isWin, count: count)
+        return isWin.map { ($0, count) }
     }
 
     func userNews() -> [NewsItem] {
@@ -334,10 +334,6 @@ public extension Season {
             if leftPriority != rightPriority { return leftPriority < rightPriority }
             return lhs.id < rhs.id
         }
-    }
-
-    private func userResultsForTeam(_ teamID: Int) -> [GameResult] {
-        results.filter { $0.fixture.includes(teamID) }
     }
 
     private func freeAgencyNewsOverall(in text: String) -> Int? {

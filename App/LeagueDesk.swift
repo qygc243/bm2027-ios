@@ -67,21 +67,20 @@ struct LeagueDesk: View {
         VStack(alignment: .leading, spacing: 10) {
             DeskHeader(overline: "NBA / 联盟", title: "联盟", subtitle: "\(seasonYearLabel(season)) \(season.phaseTitle)")
             sectionPicker
-            if section == .rankings {
+            switch section {
+            case .rankings:
                 rankingContent
-            } else if section == .leaders {
+            case .leaders:
                 LeagueLeadersDesk(season: season, team: team, game: game)
                     .frame(maxHeight: .infinity)
-            } else if section == .players {
+            case .players:
                 PlayerDirectoryDesk(season: season, team: team, game: game)
                     .frame(maxHeight: .infinity)
-            } else if section == .coaches {
+            case .coaches:
                 CoachDirectoryDesk(season: season, team: team, game: game)
                     .frame(maxHeight: .infinity)
-            } else if section == .history {
+            case .history:
                 historyContent
-            } else {
-                placeholder("将在 M5 做")
             }
         }
         .onAppear(perform: consumeBracketRequest)
@@ -1168,6 +1167,8 @@ struct LeagueDesk: View {
                 .frame(maxWidth: .infinity, minHeight: compact ? 34 : 36)
                 .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                 .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -1221,11 +1222,4 @@ struct LeagueDesk: View {
         return gamesBehind.formatted(.number.precision(.fractionLength(1)))
     }
 
-    private func placeholder(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Theme.muted)
-            .frame(maxWidth: .infinity, minHeight: 110)
-            .deskCard()
-    }
 }

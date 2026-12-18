@@ -117,6 +117,7 @@ struct LeagueLeadersDesk: View {
                         .frame(width: 72, height: 34)
                         .background(selected ? Theme.mint : Theme.panel, in: Capsule())
                         .overlay { Capsule().strokeBorder(selected ? Theme.accentBorder : Theme.line) }
+                        .deskTapTarget()
                 }
                 .buttonStyle(.plain)
             }
@@ -135,6 +136,8 @@ struct LeagueLeadersDesk: View {
                             .frame(width: 6, height: 6)
                     }
                     Text(filterSummaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(Theme.ink)
                     Image(systemName: "chevron.down")
@@ -146,6 +149,7 @@ struct LeagueLeadersDesk: View {
                 .frame(height: 34)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(showFilterPopover ? Theme.mint.opacity(0.6) : Theme.line, lineWidth: 1))
+                .deskTapTarget()
             }
             .buttonStyle(.plain)
         }

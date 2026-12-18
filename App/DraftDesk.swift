@@ -37,6 +37,12 @@ private enum DraftSort: String, CaseIterable, Identifiable {
     var title: String { self == .rating ? "综评" : "潜力" }
 }
 
+private enum DraftBoardTab: String, CaseIterable {
+    case available = "待选"
+    case watched = "关注"
+    case selected = "已选动态"
+}
+
 private struct DraftSheetHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -53,6 +59,7 @@ struct DraftDesk: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filter: DraftPositionFilter = .all
     @State private var sort: DraftSort = .rating
+    @State private var tab: DraftBoardTab = .available
     @State private var selectedPlayerID: Int?
     @State private var signingPlayerID: Int?
     @State private var showPassConfirmation = false
@@ -76,8 +83,11 @@ struct DraftDesk: View {
     private var isFinished: Bool { season.draftState?.finished == true }
 
     private var visibleProspects: [Player] {
-        let filtered = season.draftProspects.filter {
-            filter.position == nil || $0.position == filter.position
+        let ids = season.pendingProspectIDs
+        let filtered = season.players.filter {
+            ids.contains($0.id) && $0.teamID == 0 && !$0.retired
+                && (tab != .watched || season.isWatched($0.id))
+                && (filter.position == nil || $0.position == filter.position)
         }
         return filtered.sorted {
             let lhs = sort == .rating ? $0.rating : $0.potential
@@ -99,6 +109,7 @@ struct DraftDesk: View {
         }
         .background(Theme.background.ignoresSafeArea())
         .swipeBackToDismiss()
+        .draftTradeCover(game: game, fromDraft: true)
         .sheet(item: Binding(
             get: { selectedPlayer },
             set: { selectedPlayerID = $0?.id }
@@ -121,6 +132,15 @@ struct DraftDesk: View {
                 guard height > 0 else { return }
                 measuredSheetHeight = min(height + 28, UIScreen.main.bounds.height * 0.88)
             }
+            .alert("放弃这个选秀权？", isPresented: $showPassConfirmation) {
+                Button("取消", role: .cancel) {}
+                Button("放弃这个签", role: .destructive) {
+                    selectedPlayerID = nil
+                    Task { await game.passDraftPick() }
+                }
+            } message: {
+                Text("第 \(pick?.overallPosition ?? 0) 顺位将不选择新秀。此操作无法撤销。")
+            }
         }
         .sheet(item: Binding(
             get: { signingPlayer },
@@ -133,15 +153,6 @@ struct DraftDesk: View {
                 onRelease: { await game.releaseSecondRoundPick(player.id) },
                 onClose: { signingPlayerID = nil }
             )
-        }
-        .alert("放弃这个选秀权？", isPresented: $showPassConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("放弃这个签", role: .destructive) {
-                selectedPlayerID = nil
-                Task { await game.passDraftPick() }
-            }
-        } message: {
-            Text("第 \(pick?.overallPosition ?? 0) 顺位将不选择新秀。此操作无法撤销。")
         }
     }
 
@@ -166,7 +177,7 @@ struct DraftDesk: View {
                     .background(Theme.active, in: Capsule())
             }
         }
-        .padding(.horizontal, 16)
+        .deskColumn()
         .padding(.top, 10)
         .padding(.bottom, 12)
         .background(Theme.background)
@@ -184,6 +195,7 @@ struct DraftDesk: View {
                 } else {
                     onTheClockCard
                 }
+                DraftTradeButton(season: season)
                 if season.draftState?.orderAnnounced != true {
                     Text("选秀顺位将在 6 月 24 日公布；现在可提前查看本届新秀。")
                         .font(.system(size: 11, weight: .medium))
@@ -191,14 +203,36 @@ struct DraftDesk: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
                 }
-                filters
-                LazyVStack(spacing: 8) {
-                    ForEach(visibleProspects) { player in
-                        prospectRow(player)
+                Picker("选秀看板", selection: $tab) {
+                    ForEach(DraftBoardTab.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if tab == .selected {
+                    let slots = (season.draftState?.picks ?? []).reversed().filter { $0.playerID != nil || $0.passed }
+                    if slots.isEmpty {
+                        Text("首个签位使用后，这里会按最新顺位显示结果。")
+                            .font(.footnote).foregroundStyle(Theme.muted)
+                    }
+                    LazyVStack(spacing: 8) {
+                        ForEach(slots) { resultRow($0) }
+                    }
+                } else {
+                    let prospects = visibleProspects
+                    filters
+                    if prospects.isEmpty {
+                        Text(tab == .watched ? "当前筛选下没有关注的新秀。点新秀旁的星标即可关注。" : "该位置暂无待选新秀。")
+                            .font(.footnote).foregroundStyle(Theme.muted)
+                    }
+                    LazyVStack(spacing: 8) {
+                        ForEach(prospects) { player in
+                            prospectRow(player)
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .deskColumn()
             .padding(.top, 4)
             .padding(.bottom, 30)
         }
@@ -245,7 +279,7 @@ struct DraftDesk: View {
             }
             Spacer(minLength: 2)
             if onUserClock {
-                Text("轮到你")
+                Text("第 \(pick?.round ?? 1) 轮")
                     .font(.system(size: 8, weight: .heavy, design: .rounded))
                     .tracking(0.5)
                     .foregroundStyle(Theme.onAccent)
@@ -271,6 +305,7 @@ struct DraftDesk: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(filter == item ? Theme.mint : Theme.panel, in: Capsule())
+                                .deskTapTarget()
                         }
                         .buttonStyle(.plain)
                     }
@@ -290,6 +325,7 @@ struct DraftDesk: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(sort == item ? Theme.active : Color.clear, in: Capsule())
+                            .deskTapTarget()
                     }
                     .buttonStyle(.plain)
                 }
@@ -298,12 +334,27 @@ struct DraftDesk: View {
     }
 
     private func prospectRow(_ player: Player) -> some View {
-        let isTaken = player.teamID != 0
-        let draftedTeam = isTaken ? season.team(player.teamID) : nil
-        let canSelect = onUserClock && !isTaken
-        return Button {
-            if canSelect { selectedPlayerID = player.id }
-        } label: {
+        let watched = season.isWatched(player.id)
+        return HStack(spacing: 0) {
+            prospectButton(player)
+            Button {
+                Task { await game.toggleWatchlist(player.id) }
+            } label: {
+                Image(systemName: watched ? "star.fill" : "star")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(watched ? Theme.gold : Theme.muted)
+                    .deskTapTarget()
+            }
+            .accessibilityLabel((watched ? "取消关注" : "关注") + player.name)
+        }
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
+        .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(onUserClock ? Theme.accentBorder : Theme.line) }
+        .buttonStyle(.plain)
+        .disabled(game.busy)
+    }
+
+    private func prospectButton(_ player: Player) -> some View {
+        Button { selectedPlayerID = player.id } label: {
             HStack(spacing: 10) {
                 ZStack {
                     Circle().fill(Theme.active)
@@ -330,34 +381,22 @@ struct DraftDesk: View {
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
-                    if let draftedTeam {
-                        Text("\(draftedTeam.city) \(draftedTeam.name) · 已被选")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Theme.muted)
-                    }
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("\(player.rating)")
                         .font(.system(size: 17, weight: .heavy, design: .rounded))
-                        .foregroundStyle(isTaken ? Theme.muted : Theme.ink)
+                        .foregroundStyle(Theme.ink)
                     Text("综评")
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                 }
-                if isTaken, let draftedTeam {
-                    TeamMark(team: draftedTeam, size: 24, bare: true)
-                        .environmentObject(assets)
-                }
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, 10)
             .padding(.vertical, 9)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 13))
-            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(canSelect ? Theme.accentBorder : Theme.line) }
-            .opacity(isTaken ? 0.52 : 1)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!canSelect)
+        .disabled(!onUserClock)
     }
 
     private var resultsView: some View {
@@ -374,14 +413,14 @@ struct DraftDesk: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
+            .deskColumn()
             ScrollView {
                 LazyVStack(spacing: 7) {
                     ForEach((season.draftState?.picks ?? []).filter { $0.round == resultsRound }) { pick in
                         resultRow(pick)
                     }
                 }
-                .padding(.horizontal, 14)
+                .deskColumn()
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
@@ -453,7 +492,7 @@ struct DraftDesk: View {
         .padding(.vertical, 8)
         .background(isUserPick ? Theme.active.opacity(0.75) : Theme.panel, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isUserPick ? Theme.accentBorder : Theme.line) }
-        if pick.round == 2, isUserPick, let player {
+        if isFinished, pick.round == 2, isUserPick, let player, player.teamID == season.userTeamID {
             Button {
                 if player.pendingContract == nil { signingPlayerID = player.id }
             } label: {
