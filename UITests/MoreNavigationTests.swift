@@ -94,8 +94,10 @@ final class MoreNavigationTests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         app.alerts.buttons["取消"].tap()
-        XCTAssertTrue(year.isHittable)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: year)
+        wait(for: [ready], timeout: 10)
         year.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '本届名单已替换'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 8))
