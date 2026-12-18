@@ -56,7 +56,7 @@ final class MoreNavigationTests: XCTestCase {
 
     func testGrowth() { checkPage("成长履历") }
     func testManagerAchievements() {
-        checkPage("经理成就") { app in
+        checkPage("经理成就", swipeBack: true) { app in
             XCTAssertTrue(app.staticTexts["生涯荣誉"].exists)
             app.buttons["未达成"].tap()
             XCTAssertTrue(app.staticTexts["改写历史"].waitForExistence(timeout: 5))

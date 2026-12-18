@@ -69,7 +69,7 @@ extension Season {
                 record(.comeback, abs(event.scoreDiff), "\(event.periodChineseLabel)  \(event.clockText) · 一度 \(score) 落后")
             }
             if let event = lead {
-                let shot = event.kind == .freeThrowMade ? "罚球" : (event.kind == .madeThree ? "三分" : "两分")
+                let shot = event.kind == .freeThrowMade ? "罚球" : (event.pointsScored == 3 ? "三分" : "两分")
                 record(.lateLead, event.clockSeconds, "\(event.periodChineseLabel) · \(event.primaryPlayerName ?? name)\(shot)反超，此后一直领先")
             }
         }

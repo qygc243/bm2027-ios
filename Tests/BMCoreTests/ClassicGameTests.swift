@@ -10,7 +10,7 @@ final class ClassicGameTests: XCTestCase {
         func play(_ clock: Int, _ home: Int, _ away: Int, _ points: Int, period: Int = 4) -> PlayByPlayEvent {
             PlayByPlayEvent(id: home + away, period: period, clockSeconds: clock,
                             teamID: points > 0 ? user : rival, primaryPlayerName: "后卫",
-                            kind: abs(points) == 1 ? .freeThrowMade : .madeTwo, pointsScored: abs(points),
+                            kind: abs(points) == 1 ? .freeThrowMade : (points == 3 ? .andOne : .madeTwo), pointsScored: abs(points),
                             homeScore: home, awayScore: away, text: "")
         }
         func game(_ events: [PlayByPlayEvent], high: Int = 38) -> GameResult {
@@ -32,6 +32,11 @@ final class ClassicGameTests: XCTestCase {
         XCTAssertEqual(best.first?.allowed, 98)
         XCTAssertTrue(best[1].detail.contains("罚球反超"))
         XCTAssertEqual(best[1].ownPeriods.count, 5)
+        let andOne = game([play(9, 99, 97, -2), play(4, 99, 100, 3), play(4, 99, 101, 1)])
+        let lead = season.classicGames(in: [andOne]).first { $0.category == .lateLead }
+        XCTAssertTrue(try XCTUnwrap(lead).detail.contains("三分反超"))
+        let noReplay = GameResult(fixture: fixture, home: andOne.home, away: andOne.away, playByPlay: [])
+        XCTAssertEqual(season.classicGames(in: [noReplay]).map(\.category), [.scoring])
         let tiedAgain = game([play(28, 99, 100, 2), play(20, 100, 100, -1), play(5, 100, 102, 2)])
         let tooEarly = game([play(121, 98, 99, 2)])
         let forcedOvertime = game([play(4, 98, 99, 2), play(100, 102, 104, 2, period: 5)])
