@@ -160,6 +160,13 @@ final class AssetLibrary: ObservableObject {
         }
     }
 
+    func scenarioImage(_ player: Player, scenarioID: String) -> UIImage? {
+        if let code = player.imageID { return playerImageByCode(code) }
+        guard scenarioID == EraScenarioCatalog.defaultScenarioID,
+              let path = manifest?.players[String(player.id)] else { return nil }
+        return image(at: path)
+    }
+
     func playerImage(_ id: Int, imageID explicitImageID: Int? = nil) -> UIImage? {
         if let explicitImageID {
             return playerImageByCode(explicitImageID)
