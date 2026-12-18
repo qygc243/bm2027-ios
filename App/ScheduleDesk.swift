@@ -12,11 +12,21 @@ struct ScheduleDesk: View {
     @State private var showSeasonSummary = false
     @State private var scoutingFixture: Fixture?
     @State private var pendingScoutingResult: GameResult?
+    @State private var confirmSummer = false
+    @State private var showSummer = false
+    @State private var skipRemainingGames = false
+
+    private var officeDate: Date {
+        if season.phase == .complete, let game = season.upcomingSummer.games.last {
+            return game.result.fixture.date
+        }
+        return season.currentDate
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DeskHeader(overline: team.code + " / 经理办公室", title: team.name,
-                       subtitle: "\(seasonYearLabel(season)) \(isRenewalWindow ? "续约窗口" : season.phaseTitle) · " + seasonDateLabel(season.currentDate),
+                       subtitle: "\(seasonYearLabel(season)) \(isRenewalWindow ? "续约窗口" : season.phaseTitle) · " + seasonDateLabel(officeDate),
                        control: "赛季日历", icon: "calendar") { showCalendar = true }
             if let report = season.seasonTransitionReport, season.phase != .regularSeason {
                 NavigationLink {
@@ -61,7 +71,8 @@ struct ScheduleDesk: View {
             } else if isRenewalWindow {
                 renewalStopCard
             } else if isFreeAgencyWindow {
-                freeAgencyStopCard
+                if season.phase == .freeAgency { freeAgencyStopCard }
+                summerEntry
             }
             if season.phase == .playIn, case .directlyQualified(let seed) = season.userPostseasonStatus {
                 postseasonStatusCard(title: "附加赛", detail: "你的球队\(team.conference == .east ? "东部" : "西部")第 \(seed)，直接进季后赛",
@@ -83,7 +94,9 @@ struct ScheduleDesk: View {
                     postseasonMilestoneCard(keyDate)
                 }
             } else {
-                if isRenewalWindow || isFreeAgencyWindow {
+                if season.phase == .complete {
+                    summerExit
+                } else if isRenewalWindow || isFreeAgencyWindow {
                     advanceControls
                 } else {
                     noGameStatus
@@ -211,6 +224,58 @@ struct ScheduleDesk: View {
         season.phase == .freeAgency || season.phase == .complete
     }
 
+    private var summerEntry: some View {
+        let report = season.upcomingSummer
+        let count = report.games.count
+        let finished = count >= SummerLeagueReport.gameCount
+        return Button {
+            if season.phase == .complete { showSummer = true } else { confirmSummer = true }
+        } label: {
+            offseasonRow(
+                title: finished ? "夏联战报" : (count == 0 ? "夏季联赛" : "继续夏季联赛"),
+                detail: count == 0 ? "7 月 10 日开赛 · 三场培养机会 · 可跳过"
+                    : "已打 \(count) 场 · \(report.wins) 胜 · 技能提升 \(report.gains) 点",
+                symbol: "sun.max.fill", accent: Theme.gold
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("summer-entry")
+        .disabled(game.busy)
+        .alert("结束自由市场，前往夏季联赛？", isPresented: $confirmSummer) {
+            Button("取消", role: .cancel) {}
+            Button("推进到夏联") {
+                Task {
+                    await game.advanceToSummerLeague()
+                    if game.season?.phase == .complete && !game.showFreeAgencyReport && game.summary == nil {
+                        showSummer = true
+                    }
+                }
+            }
+        } message: {
+            Text("将模拟剩余市场日，之后不能再交易或签约。若中途收到报价或市场报告，请先处理，再从首页进入夏联。")
+        }
+        .fullScreenCover(isPresented: $showSummer) {
+            SummerLeagueDesk(initialSeason: season, team: team, reviewOnly: false)
+        }
+    }
+
+    private var summerExit: some View {
+        DeskButton("开启新赛季", icon: "arrow.right", primary: true) {
+            if !season.upcomingSummer.games.isEmpty && season.nextSummerFixture != nil {
+                skipRemainingGames = true
+            } else {
+                Task { await game.startNextSeason() }
+            }
+        }
+        .disabled(game.busy)
+        .alert("跳过剩余夏联比赛？", isPresented: $skipRemainingGames) {
+            Button("取消", role: .cancel) {}
+            Button("跳过并换季") { Task { await game.startNextSeason() } }
+        } message: {
+            Text("已获得的成长和战报会保留。开启新赛季后，不能补打剩余场次。")
+        }
+    }
+
     private var isLotteryStopWindow: Bool {
         season.day >= season.leagueCalendar.lotteryDay
             && season.day < season.leagueCalendar.renewalsDay
@@ -282,7 +347,7 @@ struct ScheduleDesk: View {
     private var freeAgencyStopCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("OFFSEASON / 7 月 1 日 · 竞价日")
+                Text(season.day == season.leagueCalendar.freeAgencyDay ? "OFFSEASON / 竞价日" : "OFFSEASON / 自由市场")
                     .font(.system(size: 10, weight: .heavy, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(Theme.gold)

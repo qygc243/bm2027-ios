@@ -11,6 +11,12 @@
 
 默认名单来自 `bm2027-mod` 的 `rosters01.csv` 和 `coaches01.csv`。赛程、交易和比赛算法采用简化规则。不支持旧 Android 存档迁移。
 
+## 夏季联赛
+
+休赛期在首页选择「夏季联赛」，确认后推进至自由市场结束；也可直接开启新赛季跳过夏联。7 月 10、12、14 日各有一场比赛，每场可指定一名健康的本届新秀或不超过 24 岁的球员首发，挑战三分、内线、助攻或篮板目标。达标后对应技能提升 1 点，同一球员同一技能每届只奖励一次。
+
+夏联独立结算，不计入赛季统计、不产生伤病或体能消耗。每场自动保存，换季后在「球队 → 训练」查看战报与逐回合回放。
+
 ## 下载 IPA 并在自己的 iPhone 上安装
 
 1. 从 [GitHub 预发行版（latest）](https://github.com/qygc243/bm2027-ios/releases/tag/latest) 的 **Assets** 下载 [BM2027.ipa](https://github.com/qygc243/bm2027-ios/releases/download/latest/BM2027.ipa)。`main` 的新构建成功后会替换同名文件，无需从 Actions 下载或解压。它未签名，不能直接点装。不要将 Apple ID、证书或描述文件上传到仓库或 Actions。

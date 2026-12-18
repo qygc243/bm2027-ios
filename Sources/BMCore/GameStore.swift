@@ -260,6 +260,13 @@ public actor GameStore {
         return season
     }
 
+    public func playSummerGame(fixture: Fixture, playerID: Int, goal: SummerGoal) throws -> Season {
+        var league = try loadLeague()
+        try league.season.playSummerGame(fixture: fixture, playerID: playerID, goal: goal)
+        try persist(league)
+        return league.season
+    }
+
     public func startNextSeason() throws -> Season {
         var league = try loadLeague()
         try league.startNextSeason()

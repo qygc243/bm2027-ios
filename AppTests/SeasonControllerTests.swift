@@ -263,6 +263,46 @@ final class SeasonControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testSummerStopsBeforeRolloverAndPersistsItsOwnGames() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("summer.json")
+        let seed = GameController(saveURL: url)
+        await seed.load()
+        let initial = try XCTUnwrap(seed.season)
+        var save = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var league = try XCTUnwrap(save["league"] as? [String: Any])
+        var season = try XCTUnwrap(league["season"] as? [String: Any])
+        season["day"] = initial.yearLastDay - 1
+        season["renewalsFinished"] = true
+        season["freeAgencyResolved"] = true
+        season["freeAgencyReportPresented"] = true
+        league["season"] = season
+        save["league"] = league
+        try JSONSerialization.data(withJSONObject: save).write(to: url)
+        let game = GameController(saveURL: url)
+        await game.load()
+        await game.advanceToSummerLeague()
+        if game.season?.day == initial.yearLastDay { await game.advanceToSummerLeague() }
+        XCTAssertNil(game.message)
+        XCTAssertEqual(game.season?.phase, .complete)
+        XCTAssertTrue(game.archives.isEmpty)
+        let fixture = try XCTUnwrap(game.season?.nextSummerFixture)
+        let player = try XCTUnwrap(game.season?.summerCandidates.first)
+        try await game.playSummerGame(fixture: fixture, playerID: player.id, goal: .shooting)
+        let resumed = GameController(saveURL: url)
+        await resumed.load()
+        XCTAssertEqual(resumed.season?.summerLeague?.games.count, 1)
+        XCTAssertNotEqual(resumed.season?.nextSummerFixture, fixture)
+        await resumed.startNextSeason()
+        if resumed.newSeasonGate { await resumed.confirmStartNextSeason() }
+        XCTAssertEqual(resumed.season?.day, 0)
+        XCTAssertEqual(resumed.season?.summerLeague?.games.count, 1)
+        XCTAssertNil(resumed.season?.nextSummerFixture)
+        XCTAssertEqual(resumed.archives.count, 1)
+    }
+
+    @MainActor
     func testSingleRolloverRequestSettlesFinalDayAndPersists() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
