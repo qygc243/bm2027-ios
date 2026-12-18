@@ -1539,7 +1539,7 @@ public struct Season: Codable, Sendable {
                     indexed[slot.playerID].map { Participant(player: players[$0], slot: slot) }
                 }
                 let userPlan = fixture.includes(userTeamID) ? effectiveCoachPlan() : nil
-                let recordPBP = fixture.includes(userTeamID) || simulatedDay > lastDay
+                let recordPBP = fixture.includes(userTeamID) || day > lastDay
                 let result = MatchEngine.play(
                     fixture,
                     home: home,
