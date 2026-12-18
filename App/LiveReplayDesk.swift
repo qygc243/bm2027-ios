@@ -26,6 +26,7 @@ struct LiveReplaySheet: View {
     @State private var showStatsTab: Bool = false
     @State private var statsShowAway: Bool = false
     @State private var inspectedPlayerID: Int? = nil
+    @State private var seekRevision = 0
 
     enum PlaybackSpeed: Double, CaseIterable, Identifiable {
         case x1 = 1
@@ -141,6 +142,7 @@ struct LiveReplaySheet: View {
                                 }
                                 .padding(.bottom, 22)
                             }
+                            .id(seekRevision)
                             .scrollIndicators(.hidden)
                         }
                         .padding(.horizontal, 16)
@@ -169,7 +171,7 @@ struct LiveReplaySheet: View {
             guard isPlaying else { return }
             while isPlaying && visibleCount < totalEvents {
                 try? await Task.sleep(nanoseconds: speed.intervalNanoseconds)
-                guard !Task.isCancelled else { return }
+                guard isPlaying, !Task.isCancelled else { return }
                 if visibleCount < totalEvents { visibleCount += 1 }
                 if visibleCount >= totalEvents {
                     isPlaying = false
@@ -433,7 +435,7 @@ struct LiveReplaySheet: View {
         HStack(spacing: 8) {
             Button {
                 if isFinished {
-                    visibleCount = 1
+                    seek(to: 1)
                     isPlaying = true
                 } else {
                     isPlaying.toggle()
@@ -481,7 +483,7 @@ struct LiveReplaySheet: View {
                     dismiss()
                     onOpenFullResult(result)
                 } else {
-                    visibleCount = totalEvents
+                    seek(to: totalEvents)
                 }
             } label: {
                 Text(isFinished && onOpenFullResult != nil ? "赛后报告 ›" : "跳至终场 ›")
@@ -553,6 +555,13 @@ struct LiveReplaySheet: View {
         .buttonStyle(.plain)
     }
 
+    private func seek(to count: Int) {
+        isPlaying = false
+        visibleCount = count
+        selectedPeriod = nil
+        seekRevision += 1
+    }
+
     private var feedMetaRow: some View {
         HStack {
             let periodDesc = selectedPeriod.map { $0 <= 4 ? "第 \($0) 节" : "第 \($0 - 4) 加时" } ?? "全场"
@@ -561,13 +570,31 @@ struct LiveReplaySheet: View {
                 .monospacedDigit()
                 .foregroundStyle(Theme.muted)
             Spacer()
-            Text("点击或长按球员看详情")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.muted)
+            if livePeriod < periodCount && !isFinished {
+                Button {
+                    if let count = result.nextPeriodVisibleCount(after: visibleCount) {
+                        seek(to: count)
+                    }
+                } label: {
+                    Label("模拟到下一节", systemImage: "forward.end.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .foregroundStyle(Theme.mint)
+                        .background(Theme.active, in: RoundedRectangle(cornerRadius: 10))
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("点击或长按球员看详情")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .frame(height: 15)
+        .frame(height: 44)
     }
 
     private func playFeedList(home: Team, away: Team) -> some View {

@@ -2,6 +2,30 @@ import XCTest
 @testable import BMCore
 
 final class PlayByPlayTests: XCTestCase {
+    func testSeekPausesAtNextTipIncludingOvertime() throws {
+        var season = try Season(roster: .bundled(), seed: 123)
+        for _ in 0..<82 {
+            guard let day = season.nextFixture?.day else { break }
+            let result = try XCTUnwrap(season.simulate(through: day))
+            let plays = result.playByPlay
+            var count = 1
+            for period in 2...result.home.periods.count {
+                let start = try XCTUnwrap(result.nextPeriodVisibleCount(after: count))
+                let tip = plays[start - 1]
+                XCTAssertEqual(result.nextPeriodVisibleCount(after: start - 1), start)
+                XCTAssertEqual(tip.kind, .periodStart)
+                XCTAssertEqual(tip.period, period)
+                XCTAssertEqual(tip.homeScore, result.home.periods.prefix(period - 1).reduce(0, +))
+                XCTAssertEqual(tip.awayScore, result.away.periods.prefix(period - 1).reduce(0, +))
+                count = start
+            }
+            XCTAssertNil(result.nextPeriodVisibleCount(after: count))
+            XCTAssertNil(result.nextPeriodVisibleCount(after: plays.count))
+            if result.home.periods.count > 4 { return }
+        }
+        XCTFail("Expected overtime in the seeded schedule")
+    }
+
     func testPlayByPlayStrictlyMatchesBoxScoreAndPeriods() throws {
         let roster = try Roster.bundled()
         var season = try Season(roster: roster, userTeamID: 1, seed: 20261208)

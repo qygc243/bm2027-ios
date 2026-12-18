@@ -534,6 +534,35 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 10))
     }
 
+    func testReplayNextPeriod() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLiveReplay"]
+        app.launch()
+        defer { app.terminate() }
+        let skip = app.buttons["跳至终场 ›"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 20))
+        skip.tap()
+        app.buttons["重播"].tap()
+        app.buttons["仅看精彩"].firstMatch.tap()
+        app.buttons["Q1"].firstMatch.tap()
+        let next = app.buttons["模拟到下一节"]
+        for period in 2...4 {
+            next.tap()
+            XCTAssertTrue(app.staticTexts["Q\(period) · 12:00"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["播放"].exists)
+            if period == 2 {
+                let image = XCTAttachment(screenshot: app.screenshot())
+                image.name = "次节开局"
+                image.lifetime = .keepAlways
+                add(image)
+            }
+        }
+        skip.tap()
+        XCTAssertFalse(next.exists)
+        XCTAssertTrue(app.buttons["重播"].exists)
+    }
+
     func testLiveReplayHeaderStaysStillAcrossUpdates() {
         continueAfterFailure = false
         let app = XCUIApplication()
