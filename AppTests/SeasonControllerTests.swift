@@ -143,10 +143,18 @@ final class SeasonControllerTests: XCTestCase {
     func testRegularSeasonGameStillShowsResults() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let game = GameController(saveURL: dir.appendingPathComponent("regular.json"))
+        let url = dir.appendingPathComponent("regular.json")
+        let store = GameStore(url: url)
+        let opening = try await store.startNewLeague(options: .init(seed: 9))
+        let day = try XCTUnwrap(opening.season.nextFixture?.day)
+        // A trade offer on a rest day would correctly pause advance before tipoff.
+        for _ in opening.season.day..<day { _ = try await store.simulateNextDay() }
+        _ = try await store.save()
+        let game = GameController(saveURL: url)
         await game.load()
         let initial = try XCTUnwrap(game.season)
-        let day = try XCTUnwrap(initial.nextGameDay(for: initial.userTeamID))
+        XCTAssertEqual(initial.day, day)
+        XCTAssertEqual(initial.nextGameDay(for: initial.userTeamID), day)
         await game.advance(through: day, label: "下一场")
         let summary = try XCTUnwrap(game.summary)
         XCTAssertEqual(summary.wins + summary.losses, 1)
