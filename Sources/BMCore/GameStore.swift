@@ -10,6 +10,7 @@ public actor GameStore {
     private struct AdvanceJournal: Codable {
         let revision: UUID
         let steps: Int
+        let possessionRule: PossessionRule?
     }
 
     private struct LegacySave: Decodable {
@@ -108,7 +109,9 @@ public actor GameStore {
         if FileManager.default.fileExists(atPath: journalURL.path),
            let journal = try? JSONDecoder().decode(AdvanceJournal.self, from: Data(contentsOf: journalURL)),
            journal.revision == savedRevision, (1...league.season.yearLastDay + 2).contains(journal.steps) {
-            for _ in 0..<journal.steps { _ = try league.season.simulateNextDay() }
+            for _ in 0..<journal.steps {
+                _ = try league.season.simulateNextDay(possessionRule: journal.possessionRule ?? .alternating)
+            }
             try persist(league)
         }
         current = league
@@ -120,7 +123,7 @@ public actor GameStore {
         var season = league.season
         let report = try season.simulateNextDay()
         league.season = season
-        let journal = AdvanceJournal(revision: revision, steps: unsavedSteps + 1)
+        let journal = AdvanceJournal(revision: revision, steps: unsavedSteps + 1, possessionRule: .liveRebounds)
         try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
         unsavedSteps = journal.steps
         current = league

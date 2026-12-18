@@ -30,6 +30,7 @@ public struct CourtsideBreak: Codable, Sendable {
     public let result: GameResult
     public let plans: [PeriodPlan]
     var latePlans: [Int: [PeriodPlan]]?
+    var possessionRule: PossessionRule?
 
     public var inPossessionMode: Bool {
         latePlans?[plans.count] != nil && result.playByPlay.last?.kind != .periodEnd
@@ -50,7 +51,13 @@ public struct CourtsideBreak: Codable, Sendable {
     }
 
     public var attackingTeamID: Int? {
-        guard inPossessionMode else { return nil }
+        guard inPossessionMode, let last = result.playByPlay.last else { return nil }
+        if possessionRule == .liveRebounds {
+            switch last.kind {
+            case .offensiveRebound, .defensiveRebound, .steal: return last.teamID
+            default: return result.fixture.opponent(of: last.teamID)
+            }
+        }
         // A single trip can include a foul, several free throws and a rebound at one timestamp.
         let events = result.playByPlay.reversed().prefix { $0.kind != .periodStart }
         let trips = Set(events.map(\.clockSeconds)).count

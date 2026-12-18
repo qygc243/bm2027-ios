@@ -3,6 +3,30 @@ import XCTest
 @testable import BMCore
 
 final class CourtsideTests: XCTestCase {
+    func testUnversionedBreakKeepsOriginalPossessionOrderUntilFinalBuzzer() throws {
+        var season = try Season(roster: .bundled(), seed: 9)
+        let fixture = try XCTUnwrap(season.nextFixture)
+        while season.day < fixture.day { _ = try season.simulateNextDay() }
+        var direct = season
+        let expected = try direct.simulateNextDay(possessionRule: .alternating)
+        let final = try XCTUnwrap(expected.userResult)
+        var home = final.home, away = final.away
+        home.periods = Array(home.periods.prefix(1))
+        away.periods = Array(away.periods.prefix(1))
+        let prefix = GameResult(fixture: fixture, home: home, away: away,
+                                playByPlay: final.playByPlay.filter { $0.period == 1 })
+        let old = CourtsideBreak(result: prefix, plans: [.init()])
+        let encoder = JSONEncoder()
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(season)) as? [String: Any])
+        object["courtside"] = try JSONSerialization.jsonObject(with: encoder.encode(old))
+        var loaded = try JSONDecoder().decode(Season.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNotNil(loaded.courtside)
+        _ = try loaded.coachPeriod(fixture: fixture, period: 2, plan: .init(), finish: false)
+        XCTAssertEqual(loaded.courtside?.possessionRule, .alternating)
+        XCTAssertEqual(try loaded.simulateNextDay().results, expected.results)
+        XCTAssertEqual(loaded.random.state, direct.random.state)
+    }
+
     func testPressureRequiresOpponentAndSurvivesResume() throws {
         var season = try Season(roster: .bundled(), seed: 135)
         let fixture = try XCTUnwrap(season.nextFixture)
@@ -97,7 +121,11 @@ final class CourtsideTests: XCTestCase {
                     let stop = try XCTUnwrap(season.courtside)
                     XCTAssertEqual(stop.nextPeriod, period)
                     XCTAssertEqual(stop.nextPossession, i)
-                    XCTAssertEqual(stop.attackingTeamID, (clocks.count - i).isMultiple(of: 2) ? fixture.homeID : fixture.awayID)
+                    let play = try XCTUnwrap(result.playByPlay.first {
+                        $0.period == period && $0.clockSeconds == clock
+                    })
+                    let defenseEvent = play.kind == .steal || play.kind == .foul
+                    XCTAssertEqual(stop.attackingTeamID, defenseEvent ? fixture.opponent(of: play.teamID) : play.teamID)
                     XCTAssertEqual(stop.result.playByPlay, result.playByPlay.filter {
                         $0.period < period || ($0.period == period && $0.clockSeconds > clock)
                     })

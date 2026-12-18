@@ -1446,6 +1446,10 @@ public struct Season: Codable, Sendable {
     }
 
     public mutating func simulateNextDay() throws -> DayReport {
+        try simulateNextDay(possessionRule: .liveRebounds)
+    }
+
+    mutating func simulateNextDay(possessionRule: PossessionRule) throws -> DayReport {
         if let courtside {
             guard let report = try coachPeriod(fixture: courtside.result.fixture,
                                                period: courtside.nextPeriod, plan: courtside.currentPlan,
@@ -1509,7 +1513,7 @@ public struct Season: Codable, Sendable {
                 )
             }
         }
-        let games = try playScheduledGames(coaching: nil)
+        let games = try playScheduledGames(coaching: nil, possessionRule: possessionRule)
         return settleDay(games)
     }
 
@@ -1561,7 +1565,8 @@ public struct Season: Codable, Sendable {
         // Keep the pre-tip RNG and records until the final buzzer. Replay only completed
         // periods from that seed so a save needs no private engine state or future score.
         var staged = self
-        let games = try staged.playScheduledGames(coaching: coaching)
+        let rule = courtside.map { $0.possessionRule ?? .alternating } ?? .liveRebounds
+        let games = try staged.playScheduledGames(coaching: coaching, possessionRule: rule)
         guard let result = games.first(where: { $0.fixture == fixture }) else { throw GameError.unsupportedSave }
         if let prior = courtside?.result {
             guard prior.fixture == fixture, result.playByPlay.starts(with: prior.playByPlay) else {
@@ -1576,7 +1581,8 @@ public struct Season: Codable, Sendable {
         }
         if result.playByPlay.last?.kind != .periodEnd || result.home.periods.count < 4
             || result.home.points == result.away.points {
-            let stop = CourtsideBreak(result: result, plans: plans, latePlans: decisions.isEmpty ? nil : decisions)
+            let stop = CourtsideBreak(result: result, plans: plans, latePlans: decisions.isEmpty ? nil : decisions,
+                                      possessionRule: rule)
             guard stop.validStop else { throw GameError.unsupportedSave }
             courtside = stop
             return nil
@@ -1587,7 +1593,7 @@ public struct Season: Codable, Sendable {
         return report
     }
 
-    private mutating func playScheduledGames(coaching: GameCoaching?) throws -> [GameResult] {
+    private mutating func playScheduledGames(coaching: GameCoaching?, possessionRule: PossessionRule) throws -> [GameResult] {
         createPostseasonIfNeeded()
         if var postseason {
             postseason.prepareAvailableSeries(
@@ -1631,11 +1637,13 @@ public struct Season: Codable, Sendable {
                     awayCoachPlan: fixture.awayID == userTeamID ? userPlan : nil,
                     recordPlayByPlay: recordPBP,
                     coaching: fixture.includes(userTeamID) ? coaching : nil,
+                    possessionRule: possessionRule,
                     random: &random
                 )
                 dayResults.append(result)
                 if coaching != nil, fixture.includes(userTeamID),
-                   result.home.periods.count < 4 || result.home.points == result.away.points {
+                   result.playByPlay.last?.kind != .periodEnd || result.home.periods.count < 4
+                    || result.home.points == result.away.points {
                     break
                 }
             }

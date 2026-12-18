@@ -3,6 +3,53 @@ import XCTest
 @testable import BMCore
 
 final class MatchEngineTests: XCTestCase {
+    func testSecondChancesAndPossessionChangesMatchSilentGames() throws {
+        let season = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(season.nextFixture)
+        func lineup(_ id: Int) -> [Participant] {
+            let players = season.roster(id)
+            return season.rotation(id).compactMap { slot in
+                players.first { $0.id == slot.playerID }.map { Participant(player: $0, slot: slot) }
+            }
+        }
+        let home = lineup(fixture.homeID), away = lineup(fixture.awayID)
+        var retained = 0, repeated = 0, afterFreeThrow = 0
+        for seed in 1...60 {
+            var rng = GameRandom(state: UInt64(seed))
+            var silent = rng
+            let game = MatchEngine.play(fixture, home: home, away: away, recordPlayByPlay: true, random: &rng)
+            let quick = MatchEngine.play(fixture, home: home, away: away, random: &silent)
+            XCTAssertEqual(quick.home, game.home)
+            XCTAssertEqual(quick.away, game.away)
+            XCTAssertEqual(rng.state, silent.state)
+            var previousWasOffensive = false
+            for (index, event) in game.playByPlay.enumerated() where event.kind != .periodEnd {
+                let next = game.playByPlay[index + 1]
+                guard event.clockSeconds != next.clockSeconds, next.kind != .periodEnd else { continue }
+                let attack = next.kind == .steal || next.kind == .foul ? fixture.opponent(of: next.teamID) : next.teamID
+                switch event.kind {
+                case .periodStart:
+                    if event.period <= 4 {
+                        XCTAssertEqual(attack, [1, 4].contains(event.period) ? fixture.homeID : fixture.awayID)
+                    }
+                case .offensiveRebound:
+                    retained += 1
+                    if previousWasOffensive { repeated += 1 }
+                    if game.playByPlay[index - 1].kind == .freeThrowMissed { afterFreeThrow += 1 }
+                    XCTAssertEqual(attack, event.teamID)
+                case .steal, .defensiveRebound:
+                    XCTAssertEqual(attack, event.teamID)
+                default:
+                    XCTAssertEqual(attack, fixture.opponent(of: event.teamID))
+                }
+                previousWasOffensive = event.kind == .offensiveRebound
+            }
+        }
+        XCTAssertGreaterThan(retained, 0)
+        XCTAssertGreaterThan(repeated, 0)
+        XCTAssertGreaterThan(afterFreeThrow, 0)
+    }
+
     private struct PlayerTotals {
         var games = 0
         var points = 0

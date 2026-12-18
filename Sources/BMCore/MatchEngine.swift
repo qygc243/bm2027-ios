@@ -19,6 +19,14 @@ struct Participant {
     let slot: RotationSlot
 }
 
+enum PossessionRule: String, Codable, Sendable {
+    case alternating, liveRebounds
+
+    func homeStarts(period: Int) -> Bool {
+        self == .alternating || period == 1 || period == 4 || (period > 4 && !period.isMultiple(of: 2))
+    }
+}
+
 enum MatchEngine {
     private enum ShotZone: Equatable {
         case inside, midrange, three
@@ -209,6 +217,7 @@ enum MatchEngine {
         var clockSeconds: Int = 720
         var lastLeaderSign: Int = 0
         var events: [PlayByPlayEvent] = []
+        var retainedBall = false
 
         mutating func emit(
             teamID: Int,
@@ -221,6 +230,7 @@ enum MatchEngine {
             text: String,
             highlight: Bool = false
         ) {
+            retainedBall = kind == .offensiveRebound
             guard enabled else { return }
             let diff = homeScore - awayScore
             let leaderSign = diff > 0 ? 1 : (diff < 0 ? -1 : 0)
@@ -258,6 +268,7 @@ enum MatchEngine {
         awayCoachPlan: TeamCoachPlan? = nil,
         recordPlayByPlay: Bool = false,
         coaching: GameCoaching? = nil,
+        possessionRule: PossessionRule = .liveRebounds,
         random: inout GameRandom
     ) -> GameResult {
         var local = Side(teamID: fixture.homeID, roster: home, isHome: true, coachPlan: homeCoachPlan, random: &random)
@@ -295,7 +306,7 @@ enum MatchEngine {
                 }
             }
             let completed = period(number: number, durationSeconds: overtime ? 300 : 720, count: count,
-                                   coaching: coaching, home: &local, away: &visitor,
+                                   coaching: coaching, rule: possessionRule, home: &local, away: &visitor,
                                    recorder: &recorder, random: &random)
             if !completed { break }
             number += 1
@@ -308,6 +319,7 @@ enum MatchEngine {
         durationSeconds: Int,
         count: Int,
         coaching: GameCoaching?,
+        rule: PossessionRule,
         home: inout Side,
         away: inout Side,
         recorder: inout PlayRecorder,
@@ -344,6 +356,7 @@ enum MatchEngine {
         let decisions = coaching?.latePlans[number]
         var decisionIndex = 0
         var paused = false
+        var homeAttacks = rule.homeStarts(period: number)
         for step in 1...totalSteps {
             let elapsed = Double(durationSeconds) * Double(step) / Double(totalSteps + 1)
             recorder.clockSeconds = durationSeconds - Int(elapsed.rounded())
@@ -361,11 +374,12 @@ enum MatchEngine {
                 else { away.instructions = decision }
                 decisionIndex += 1
             }
-            if step.isMultiple(of: 2) {
-                possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
-            } else {
+            if homeAttacks {
                 possession(offense: &home, defense: &away, recorder: &recorder, random: &random)
+            } else {
+                possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
             }
+            if rule == .alternating || !recorder.retainedBall { homeAttacks.toggle() }
         }
         home.box.periods.append(home.score - previous.0)
         away.box.periods.append(away.score - previous.1)

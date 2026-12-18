@@ -27,7 +27,7 @@ struct CourtsideDesk: View {
     }
     private var saveHint: String {
         if game.busy { return game.status }
-        if inClutch { return "每回合自动保存 · 罚球和补篮一并结算" }
+        if inClutch { return "每回合自动保存 · 罚球随本次出手结算" }
         return played == nil ? "每节自动保存 · 战术仅本场有效" : "本节已保存 · 返回启动页后可继续"
     }
     private var periodTitle: String { period <= 4 ? "第 \(period) 节" : "加时 \(period - 4)" }

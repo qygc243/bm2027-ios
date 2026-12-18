@@ -587,7 +587,8 @@ final class MoreNavigationTests: XCTestCase {
             let changed = NSPredicate(format: "label != %@", prior)
             let update = XCTNSPredicateExpectation(predicate: changed, object: clock)
             XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 30), .completed)
-            XCTAssertEqual(play.label.contains("防守"), attacking)
+            let retained = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '拼下前场篮板'")).count > 0
+            XCTAssertEqual(play.label.contains("进攻"), retained ? attacking : !attacking)
         }
         step()
         step()
