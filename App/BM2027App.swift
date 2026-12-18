@@ -685,16 +685,19 @@ final class GameController: ObservableObject {
                 }
                 let report = try await store.simulateNextDay()
                 reports.append(report)
-                if let result = report.userResult {
-                    if result.winnerID == startingSeason.userTeamID {
-                        progress?.wins += 1
-                    } else {
-                        progress?.losses += 1
+                if var updated = progress {
+                    if let result = report.userResult {
+                        if result.winnerID == startingSeason.userTeamID {
+                            updated.wins += 1
+                        } else {
+                            updated.losses += 1
+                        }
                     }
+                    updated.date = report.date
+                    updated.completed = reports.count
+                    updated.rank = report.conferenceRank
+                    progress = updated
                 }
-                progress?.date = report.date
-                progress?.completed = reports.count
-                progress?.rank = report.conferenceRank
                 if stopOnInjury, let injury = report.userInjuries.first {
                     stopInjury = injury
                 }

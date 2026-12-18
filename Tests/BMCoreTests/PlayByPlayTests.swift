@@ -21,7 +21,15 @@ final class PlayByPlayTests: XCTestCase {
             }
             XCTAssertNil(result.nextPeriodVisibleCount(after: count))
             XCTAssertNil(result.nextPeriodVisibleCount(after: plays.count))
-            if result.home.periods.count > 4 { return }
+            if result.home.periods.count > 4 {
+                for cursor in 0...plays.count {
+                    let scores = result.livePeriodScores(upTo: cursor)
+                    let snapshot = result.liveStats(upTo: cursor)
+                    XCTAssertEqual(scores.home, snapshot.homePeriods)
+                    XCTAssertEqual(scores.away, snapshot.awayPeriods)
+                }
+                return
+            }
         }
         XCTFail("Expected overtime in the seeded schedule")
     }

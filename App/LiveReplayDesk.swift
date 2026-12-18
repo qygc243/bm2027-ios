@@ -91,14 +91,13 @@ struct LiveReplaySheet: View {
     private var displayedEvents: [PlayByPlayEvent] {
         guard !events.isEmpty else { return [] }
         let prefix = events.prefix(max(0, min(visibleCount, events.count)))
-        let filtered = prefix.filter { ev in
+        return prefix.reversed().filter { ev in
             if let selectedPeriod, ev.period != selectedPeriod { return false }
             if highlightOnly && !ev.isHighlight && ev.kind != .periodStart && ev.kind != .periodEnd {
                 return false
             }
             return true
         }
-        return Array(filtered.reversed())
     }
 
     private func leave() {
@@ -120,9 +119,8 @@ struct LiveReplaySheet: View {
 
                     GeometryReader { geo in
                         let pinHeader = geo.size.height >= 520
-                        let snap = liveSnapshot
                         let header = VStack(spacing: 10) {
-                            scoreboardCard(home: home, away: away, snap: snap)
+                            scoreboardCard(home: home, away: away)
                             if !showStatsTab {
                                 controlBar
                                 filterBar
@@ -135,7 +133,7 @@ struct LiveReplaySheet: View {
                                 VStack(spacing: 10) {
                                     if !pinHeader { header }
                                     if showStatsTab {
-                                        liveStatsSection(home: home, away: away, snap: snap)
+                                        liveStatsSection(home: home, away: away, snap: liveSnapshot)
                                     } else {
                                         playFeedList(home: home, away: away)
                                     }
@@ -222,7 +220,8 @@ struct LiveReplaySheet: View {
         }
     }
 
-    private func scoreboardCard(home: Team, away: Team, snap: LiveStatsSnapshot) -> some View {
+    private func scoreboardCard(home: Team, away: Team) -> some View {
+        let scores = result.livePeriodScores(upTo: visibleCount)
         let sideColors = Theme.sideColors(left: home, right: away, userTeamID: team.id)
         let roundText = season.postseasonRoundLabel(for: result.fixture) ?? "常规赛"
 
@@ -291,8 +290,8 @@ struct LiveReplaySheet: View {
 
                     HStack(spacing: 2) {
                         ForEach(0..<min(4, periodCount), id: \.self) { idx in
-                            let hVal = idx < snap.homePeriods.count ? snap.homePeriods[idx] : 0
-                            let aVal = idx < snap.awayPeriods.count ? snap.awayPeriods[idx] : 0
+                            let hVal = scores.home[idx]
+                            let aVal = scores.away[idx]
                             let isCur = !isFinished && livePeriod == idx + 1
                             let reached = livePeriod >= idx + 1
                             VStack(spacing: 1) {
@@ -307,8 +306,8 @@ struct LiveReplaySheet: View {
                             .frame(maxWidth: .infinity)
                         }
                         if periodCount > 4 {
-                            let hOT = snap.homePeriods.dropFirst(4).reduce(0, +)
-                            let aOT = snap.awayPeriods.dropFirst(4).reduce(0, +)
+                            let hOT = scores.home.dropFirst(4).reduce(0, +)
+                            let aOT = scores.away.dropFirst(4).reduce(0, +)
                             VStack(spacing: 1) {
                                 Text("OT")
                                     .font(.system(size: 9, weight: .bold))
@@ -332,7 +331,7 @@ struct LiveReplaySheet: View {
 
             VStack(spacing: 5) {
                 LeadChartView(
-                    events: Array(events.prefix(max(1, visibleCount))),
+                    events: events.prefix(max(1, visibleCount)),
                     totalCount: max(1, totalEvents),
                     homeCode: home.code,
                     awayCode: away.code,
@@ -910,7 +909,7 @@ struct LiveReplaySheet: View {
 }
 
 private struct LeadChartView: View {
-    let events: [PlayByPlayEvent]
+    let events: ArraySlice<PlayByPlayEvent>
     let totalCount: Int
     let homeCode: String
     let awayCode: String
@@ -922,9 +921,9 @@ private struct LeadChartView: View {
             let w = size.width
             let h = size.height
             let mid = h / 2
-            let maxLead = max(8, events.map { abs($0.scoreDiff) }.max() ?? 8)
-            let maxPos = events.map { max(0, $0.scoreDiff) }.max() ?? 0
-            let maxNeg = events.map { max(0, -$0.scoreDiff) }.max() ?? 0
+            let maxPos = events.reduce(0) { max($0, $1.scoreDiff) }
+            let maxNeg = events.reduce(0) { max($0, -$1.scoreDiff) }
+            let maxLead = max(8, maxPos, maxNeg)
 
             // Quarter gridlines
             for frac in [0.25, 0.5, 0.75] {

@@ -611,7 +611,7 @@ public extension Season {
                 let squad = roster(teamID)
                 let releaseCandidate = squad.count >= SalaryRules.rosterMax
                     ? aiUpgradeReleaseCandidate(
-                        for: teamID,
+                        in: squad,
                         signedPlayerIDs: freeAgencySignedPlayerIDs(in: signings)
                     )
                     : nil
@@ -758,7 +758,11 @@ public extension Season {
     private var isNextSeasonContract: Bool { phase != .regularSeason }
 
     private var aiTeamsNeedingPlayers: [Int] {
-        teams.filter { $0.id != userTeamID && roster($0.id).count < 16 }.map(\.id).sorted()
+        var counts: [Int: Int] = [:]
+        for player in players where player.teamID > 0 && !player.retired {
+            counts[player.teamID, default: 0] += 1
+        }
+        return teams.filter { $0.id != userTeamID && counts[$0.id, default: 0] < 16 }.map(\.id).sorted()
     }
 
     private var aiTeamsNeedingPlayersExist: Bool { !aiTeamsNeedingPlayers.isEmpty }
@@ -770,21 +774,25 @@ public extension Season {
         })
     }
 
-    private mutating func prepareAIUpgradeOffers(signedPlayerIDs: Set<Int>) -> [FreeAgencyOffer] {
-        let freeAgents = self.freeAgents.sorted {
-            let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
-            let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
-            if left != right { return left > right }
-            return $0.id < $1.id
+    private var rankedMarket: [(player: Player, overall: Int)] {
+        freeAgents.map { (player: $0, overall: PlayerRatings.overall(position: $0.position, skills: $0.skills)) }
+        .sorted {
+            if $0.overall != $1.overall { return $0.overall > $1.overall }
+            return $0.player.id < $1.player.id
         }
+    }
+
+    private mutating func prepareAIUpgradeOffers(signedPlayerIDs: Set<Int>) -> [FreeAgencyOffer] {
+        let market = rankedMarket
+        let squads = Dictionary(grouping: players.lazy.filter { $0.teamID > 0 && !$0.retired }, by: \.teamID)
         let salarySteps = Array(stride(from: -20, through: 20, by: 5))
         let minimumSalary = SalaryRules.scaled(SalaryRules.minSalary, index: salaryIndex)
         var offers: [FreeAgencyOffer] = []
         for teamID in teams.map(\.id).filter({ $0 != userTeamID }).sorted() {
-            let squad = roster(teamID)
+            let squad = squads[teamID] ?? []
             guard squad.count >= 16,
                   let releaseCandidate = aiUpgradeReleaseCandidate(
-                      for: teamID,
+                      in: squad,
                       signedPlayerIDs: signedPlayerIDs
                   ) else { continue }
             let weakestOverall = squad.map {
@@ -792,9 +800,8 @@ public extension Season {
             }.min() ?? 100
             let weakestPosition = weakestPosition(in: squad)
             let payroll = renewalCommittedPayroll(teamID: teamID)
-            for player in freeAgents {
-                let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
-                guard overall >= weakestOverall + 5 else { continue }
+            for (player, overall) in market {
+                guard overall >= weakestOverall + 5 else { break }
                 let asset = RenewalAsset(kind: .player, assetID: player.id)
                 let base = FreeAgencyRules.marketSalaryBase(for: player, in: self)
                 let startIndex = RenewalRules.gaussianIndex(0...(salarySteps.count - 1), random: &random)
@@ -1129,12 +1136,11 @@ public extension Season {
             guard isFreeAgencyAssetAvailable(asset) else { continue }
             let rankedOffers = groups[asset, default: []].sorted(by: preferredOffer)
             for offer in rankedOffers {
-                let requiresUpgradeRelease = offer.teamID != userTeamID
-                    && offer.asset.kind == .player
-                    && roster(offer.teamID).count >= 16
+                let squad = offer.teamID != userTeamID && offer.asset.kind == .player ? roster(offer.teamID) : []
+                let requiresUpgradeRelease = squad.count >= 16
                 let releaseCandidate = requiresUpgradeRelease
                     ? aiUpgradeReleaseCandidate(
-                        for: offer.teamID,
+                        in: squad,
                         signedPlayerIDs: freeAgencySignedPlayerIDs(in: signings)
                     )
                     : nil
@@ -1270,20 +1276,20 @@ public extension Season {
     }
 
     private func aiUpgradeReleaseCandidate(
-        for teamID: Int,
+        in squad: [Player],
         signedPlayerIDs: Set<Int>
     ) -> Player? {
         let minimumException = SalaryRules.scaled(
             SalaryRules.minContractExceptionLimit,
             index: salaryIndex
         )
-        return roster(teamID)
+        return squad
             .filter { player in
                 !signedPlayerIDs.contains(player.id)
                     && player.draft / 100 != previewDraftYear
                     && nextSeasonSalary(for: player) <= minimumException
             }
-            .sorted { lhs, rhs in
+            .min { lhs, rhs in
                 let leftOverall = PlayerRatings.overall(position: lhs.position, skills: lhs.skills)
                 let rightOverall = PlayerRatings.overall(position: rhs.position, skills: rhs.skills)
                 if leftOverall != rightOverall { return leftOverall < rightOverall }
@@ -1292,7 +1298,6 @@ public extension Season {
                 if leftSalary != rightSalary { return leftSalary < rightSalary }
                 return lhs.id < rhs.id
             }
-            .first
     }
 
     private mutating func applyMarketPlayerContract(_ offer: FreeAgencyOffer, contract: PendingContract) {
@@ -1370,16 +1375,13 @@ public extension Season {
     }
 
     private mutating func prepareAIPlayerOffers() -> [FreeAgencyOffer] {
-        let freeAgents = self.freeAgents.sorted {
-            let left = PlayerRatings.overall(position: $0.position, skills: $0.skills)
-            let right = PlayerRatings.overall(position: $1.position, skills: $1.skills)
-            if left != right { return left > right }
-            return $0.id < $1.id
-        }
+        let needingPlayers = aiTeamsNeedingPlayers
+        guard !needingPlayers.isEmpty else { return [] }
+        let market = rankedMarket
         var result: [FreeAgencyOffer] = []
         let floor = SalaryRules.scaled(2_000_000, index: salaryIndex)
         let salarySteps = Array(stride(from: -20, through: 20, by: 5))
-        for teamID in teams.map(\.id).filter({ $0 != userTeamID }).sorted() {
+        for teamID in needingPlayers {
             let squad = roster(teamID)
             guard squad.count < 16, squad.count < SalaryRules.rosterMax else { continue }
             let payroll = renewalCommittedPayroll(teamID: teamID)
@@ -1396,8 +1398,7 @@ public extension Season {
                 min(hardCapRoom, max(renewalCap - payroll, exceptionRoom))
             )
             let weakPosition = weakestPosition(in: squad)
-            for player in freeAgents {
-                let overall = PlayerRatings.overall(position: player.position, skills: player.skills)
+            for (player, overall) in market {
                 var score = 0
                 var offerIndex = RenewalRules.gaussianIndex(0...(salarySteps.count - 1), random: &random)
                 if weakPosition == player.position || weakPosition == player.secondaryPosition {

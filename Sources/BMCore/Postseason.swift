@@ -259,11 +259,12 @@ public struct Postseason: Codable, Equatable, Sendable {
         var games = games(forPlayIn: nil, calendar: calendar).filter {
             $0.fixture.day == day && $0.result == nil
         }
-        for series in series where seriesWinner(series, calendar: calendar) == nil {
-            let played = seriesResults(series, calendar: calendar).count
-            let gameNumber = played + 1
-            guard gameNumber <= 7,
-                  day == Self.roundStartDay(series.round, calendar: calendar) + 2 * (gameNumber - 1),
+        for series in series {
+            let offset = day - Self.roundStartDay(series.round, calendar: calendar)
+            guard (0...12).contains(offset), offset.isMultiple(of: 2) else { continue }
+            let gameNumber = offset / 2 + 1
+            let score = seriesScore(series)
+            guard score.winner == nil, score.played == gameNumber - 1,
                   let game = seriesGame(series, number: gameNumber, calendar: calendar) else { continue }
             games.append(game)
         }
@@ -275,10 +276,10 @@ public struct Postseason: Codable, Equatable, Sendable {
             return "\(playIn.conference == .east ? "东部" : "西部")\(playIn.matchup.label)"
         }
         for series in series {
-            for gameNumber in 1...7 {
-                guard let game = seriesGame(series, number: gameNumber, calendar: calendar),
-                      game.fixture.id == fixture.id else { continue }
-                return game.label
+            let ids = fixtureIDs(for: series)
+            if ids.contains(fixture.id) {
+                let number = fixture.id - ids.lowerBound + 1
+                return series.round.label(conference: series.conference, gameNumber: number)
             }
         }
         return nil
@@ -340,13 +341,13 @@ public struct Postseason: Codable, Equatable, Sendable {
         guard playInFixtures.count == 6,
               playInFixtures.allSatisfy({ result(for: $0.fixture.id) != nil }) else { return }
 
-        createFirstRoundIfNeeded(calendar: calendar)
-        createSecondRoundIfReady(calendar: calendar)
-        createConferenceFinalsIfReady(calendar: calendar)
-        createFinalsIfReady(calendar: calendar, records: records, outcomes: outcomes)
+        createFirstRoundIfNeeded()
+        createSecondRoundIfReady()
+        createConferenceFinalsIfReady()
+        createFinalsIfReady(records: records, outcomes: outcomes)
 
         if let finals = series.first(where: { $0.round == .finals }),
-           let winner = seriesWinner(finals, calendar: calendar) {
+           let winner = seriesScore(finals).winner {
             championID = winner
         }
     }
@@ -402,7 +403,7 @@ public struct Postseason: Codable, Equatable, Sendable {
         }
     }
 
-    private mutating func createFirstRoundIfNeeded(calendar: LeagueCalendar) {
+    private mutating func createFirstRoundIfNeeded() {
         guard !series.contains(where: { $0.round == .firstRound }) else { return }
         for conference: Conference in [.east, .west] {
             let seeds = qualifiedSeeds(in: conference)
@@ -420,18 +421,17 @@ public struct Postseason: Codable, Equatable, Sendable {
                 )
             }
         }
-        _ = calendar
     }
 
-    private mutating func createSecondRoundIfReady(calendar: LeagueCalendar) {
+    private mutating func createSecondRoundIfReady() {
         for conference: Conference in [.east, .west] {
             let firstRound = series.filter { $0.round == .firstRound && $0.conference == conference }
             for (slot, feeders) in [[0, 1], [2, 3]].enumerated() {
                 let feederSeries = feeders.compactMap { number in firstRound.first { $0.slot == number } }
                 guard feederSeries.count == 2,
-                      let firstWinner = seriesWinner(feederSeries[0], calendar: calendar),
-                      let secondWinner = seriesWinner(feederSeries[1], calendar: calendar),
                       !series.contains(where: { $0.round == .secondRound && $0.conference == conference && $0.slot == slot }),
+                      let firstWinner = seriesScore(feederSeries[0]).winner,
+                      let secondWinner = seriesScore(feederSeries[1]).winner,
                       let first = seedEntry(for: firstWinner, in: feederSeries[0]),
                       let second = seedEntry(for: secondWinner, in: feederSeries[1]) else { continue }
                 appendSeries(round: .secondRound, conference: conference, slot: slot, first: first, second: second)
@@ -439,13 +439,13 @@ public struct Postseason: Codable, Equatable, Sendable {
         }
     }
 
-    private mutating func createConferenceFinalsIfReady(calendar: LeagueCalendar) {
+    private mutating func createConferenceFinalsIfReady() {
         for conference: Conference in [.east, .west] {
             let secondRound = series.filter { $0.round == .secondRound && $0.conference == conference }
             guard secondRound.count == 2,
-                  let firstWinner = seriesWinner(secondRound[0], calendar: calendar),
-                  let secondWinner = seriesWinner(secondRound[1], calendar: calendar),
                   !series.contains(where: { $0.round == .conferenceFinals && $0.conference == conference }),
+                  let firstWinner = seriesScore(secondRound[0]).winner,
+                  let secondWinner = seriesScore(secondRound[1]).winner,
                   let first = seedEntry(for: firstWinner, in: secondRound[0]),
                   let second = seedEntry(for: secondWinner, in: secondRound[1]) else { continue }
             appendSeries(round: .conferenceFinals, conference: conference, slot: 0, first: first, second: second)
@@ -453,7 +453,6 @@ public struct Postseason: Codable, Equatable, Sendable {
     }
 
     private mutating func createFinalsIfReady(
-        calendar: LeagueCalendar,
         records: [Int: TeamRecord],
         outcomes: [StandingsGameOutcome]
     ) {
@@ -461,8 +460,8 @@ public struct Postseason: Codable, Equatable, Sendable {
         let east = series.first { $0.round == .conferenceFinals && $0.conference == .east }
         let west = series.first { $0.round == .conferenceFinals && $0.conference == .west }
         guard let east, let west,
-              let eastChampion = seriesWinner(east, calendar: calendar),
-              let westChampion = seriesWinner(west, calendar: calendar),
+              let eastChampion = seriesScore(east).winner,
+              let westChampion = seriesScore(west).winner,
               let eastEntry = seedEntry(for: eastChampion, in: east),
               let westEntry = seedEntry(for: westChampion, in: west) else { return }
         let firstIsHigher = Self.isBetterFinalsSeed(
@@ -532,14 +531,12 @@ public struct Postseason: Codable, Equatable, Sendable {
     }
 
     private func seriesView(_ series: PostseasonSeries, calendar: LeagueCalendar) -> PostseasonSeriesView {
-        let seriesResults = seriesResults(series, calendar: calendar)
-        let higherWins = seriesResults.filter { $0.winnerID == series.higherSeedTeamID }.count
-        let lowerWins = seriesResults.filter { $0.winnerID == series.lowerSeedTeamID }.count
+        let score = seriesScore(series)
         return PostseasonSeriesView(
             series: series,
-            higherSeedWins: higherWins,
-            lowerSeedWins: lowerWins,
-            winnerID: seriesWinner(series, calendar: calendar),
+            higherSeedWins: score.higher,
+            lowerSeedWins: score.lower,
+            winnerID: score.winner,
             games: (1...7).compactMap { seriesGame(series, number: $0, calendar: calendar) }
         )
     }
@@ -567,19 +564,22 @@ public struct Postseason: Codable, Equatable, Sendable {
         )
     }
 
-    private func seriesResults(_ series: PostseasonSeries, calendar: LeagueCalendar) -> [GameResult] {
-        let fixtureIDs = Set((1...7).compactMap { seriesGame(series, number: $0, calendar: calendar)?.fixture.id })
-        return results.filter { fixtureIDs.contains($0.fixture.id) }
-            .sorted { $0.fixture.day < $1.fixture.day }
+    private func fixtureIDs(for series: PostseasonSeries) -> ClosedRange<Int> {
+        let first = Self.seriesFixtureID(startYear: startYear, round: series.round,
+                                         conference: series.conference, slot: series.slot, gameNumber: 1)
+        return first...(first + 6)
     }
 
-    private func seriesWinner(_ series: PostseasonSeries, calendar: LeagueCalendar) -> Int? {
-        let games = seriesResults(series, calendar: calendar)
-        let higherWins = games.filter { $0.winnerID == series.higherSeedTeamID }.count
-        let lowerWins = games.filter { $0.winnerID == series.lowerSeedTeamID }.count
-        if higherWins >= 4 { return series.higherSeedTeamID }
-        if lowerWins >= 4 { return series.lowerSeedTeamID }
-        return nil
+    private func seriesScore(_ series: PostseasonSeries) -> (higher: Int, lower: Int, played: Int, winner: Int?) {
+        let ids = fixtureIDs(for: series)
+        var higher = 0, lower = 0, played = 0
+        for game in results where ids.contains(game.fixture.id) {
+            played += 1
+            if game.winnerID == series.higherSeedTeamID { higher += 1 }
+            else if game.winnerID == series.lowerSeedTeamID { lower += 1 }
+        }
+        let winner = higher >= 4 ? series.higherSeedTeamID : (lower >= 4 ? series.lowerSeedTeamID : nil)
+        return (higher, lower, played, winner)
     }
 
     private static func roundStartDay(_ round: PostseasonRound, calendar: LeagueCalendar) -> Int {

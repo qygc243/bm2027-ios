@@ -45,6 +45,8 @@ final class AssetLibrary: ObservableObject {
         logoEra = UserDefaults.standard.string(forKey: "assetLogoEra") ?? "nba-2023"
         token = AssetTokenKeychain.load()
         hasToken = token != nil
+        imageCache.totalCostLimit = 48 * 1024 * 1024
+        imageCache.countLimit = 256
         Task { await reloadInstalled() }
     }
 
@@ -225,7 +227,8 @@ final class AssetLibrary: ObservableObject {
             }
             return nil
         }
-        imageCache.setObject(image, forKey: cacheKey)
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        imageCache.setObject(image, forKey: cacheKey, cost: cost)
         return image
     }
 
