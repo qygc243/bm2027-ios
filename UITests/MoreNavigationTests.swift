@@ -8,8 +8,8 @@ final class MoreNavigationTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-debugMore"]
+        // launch() replaces any existing process. Leave teardown to XCTest after the navigation assertions.
         app.launch()
-        defer { app.terminate() }
         let entry = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label == %@", "more-entry-" + title, title)
         ).firstMatch
