@@ -147,12 +147,19 @@ public actor GameStore {
                             possession: Int? = nil) throws -> (season: Season, result: GameResult?) {
         var league = try loadLeague()
         guard league.season.nextFixture == fixture else { throw GameError.unsupportedSave }
+        var selected = plan
+        let pregameTarget = plan.pressureID.map { id in
+            league.season.day < fixture.day && league.season.courtsideOpponents.contains { $0.id == id }
+        } ?? false
         while league.season.day < fixture.day {
             let day = league.season.day
             _ = try league.season.simulateNextDay()
             guard league.season.day > day else { throw GameError.seasonNotFinished }
         }
-        let report = try league.season.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish,
+        if pregameTarget, !league.season.courtsideOpponents.contains(where: { $0.id == selected.pressureID }) {
+            selected.pressureID = nil
+        }
+        let report = try league.season.coachPeriod(fixture: fixture, period: period, plan: selected, finish: finish,
                                                   pauseAtTwoMinutes: pauseAtTwoMinutes, possession: possession)
         try persist(league)
         return (league.season, report?.userResult)

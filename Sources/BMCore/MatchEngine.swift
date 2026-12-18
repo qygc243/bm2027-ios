@@ -280,7 +280,11 @@ enum MatchEngine {
                 count = 9 + Int(random.next() % 3)
             }
             if let coaching {
-                let plan = coaching.plan(for: number)
+                var plan = coaching.plan(for: number)
+                if let target = plan.pressureID {
+                    let opponents = fixture.homeID == coaching.teamID ? away : home
+                    if !opponents.contains(where: { $0.player.id == target }) { plan.pressureID = nil }
+                }
                 if fixture.homeID == coaching.teamID { local.instructions = plan }
                 else { visitor.instructions = plan }
                 let swing = overtime ? 1 : 3
@@ -320,6 +324,12 @@ enum MatchEngine {
                 opening += " · \(plan.attack.rawValue)进攻 / \(plan.defense.rawValue)防守 / \(plan.pace.rawValue)"
                 if let id = plan.scorerID, let scorer = side.roster.first(where: { $0.player.id == id }) {
                     opening += " · \(scorer.player.name)主攻"
+                }
+                if let id = plan.pressureID {
+                    let opponents = side.isHome ? away.roster : home.roster
+                    if let target = opponents.first(where: { $0.player.id == id }) {
+                        opening += " · 重点盯防\(target.player.name)"
+                    }
                 }
             }
         }
@@ -627,8 +637,11 @@ enum MatchEngine {
         case (.protectRim, .three), (.closeOut, .inside): coverage = 0.035
         default: coverage = 0
         }
-        return min(bounds.upperBound, max(bounds.lowerBound, base + (skill - 75) * 0.0032
-            + matchup + homeEdge + form + coverage))
+        var chance = base + (skill - 75) * 0.0032 + matchup + homeEdge + form + coverage
+        if let target = defense.instructions.pressureID {
+            chance += player.id == target ? -0.055 : 0.014
+        }
+        return min(bounds.upperBound, max(bounds.lowerBound, chance))
     }
 
     private static func blockProbability(for defense: Side) -> Double {

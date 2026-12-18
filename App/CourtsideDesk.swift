@@ -12,6 +12,7 @@ struct CourtsideDesk: View {
     @State private var confirmFinish = false
     @State private var showOpponent = true
     @State private var pauseAtTwoMinutes = false
+    @State private var choosingPressure = false
 
     private var played: GameResult? { season.courtside?.result }
     private var home: Bool { team.id == fixture.homeID }
@@ -67,7 +68,10 @@ struct CourtsideDesk: View {
                     }
                     .padding(.bottom, 16)
                 }
-                .onChange(of: period) { _ in proxy.scrollTo("score", anchor: .top) }
+                .onChange(of: period) { _ in
+                    plan = season.courtside?.currentPlan ?? PeriodPlan()
+                    proxy.scrollTo("score", anchor: .top)
+                }
                 .onChange(of: season.courtside?.nextPossession) { _ in proxy.scrollTo("score", anchor: .top) }
             }
             VStack(spacing: 8) {
@@ -91,6 +95,7 @@ struct CourtsideDesk: View {
             pauseAtTwoMinutes = inClutch
         }
         .swipeBackToDismiss(enabled: !game.busy, leave)
+        .sheet(isPresented: $choosingPressure) { pressurePicker }
         .alert("托管到终场？", isPresented: $confirmFinish) {
             Button("取消", role: .cancel) {}
             Button("确认托管") { advance(true) }
@@ -242,6 +247,13 @@ struct CourtsideDesk: View {
             if !inClutch || !offense { choices("防守", $plan.defense) }
             if !inClutch { choices("节奏", $plan.pace) }
             if !inClutch || offense { scorerMenu }
+            if !inClutch || !offense {
+                Button { choosingPressure = true } label: {
+                    let target = season.courtsideOpponents.first { $0.id == plan.pressureID }
+                    assignment("重点盯防", name: target?.name ?? "不指定")
+                }
+                .accessibilityIdentifier("coach-pressure")
+            }
             Text(guidance)
                 .font(.caption).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -251,31 +263,112 @@ struct CourtsideDesk: View {
     }
 
     private var scorerMenu: some View {
-            Menu {
-                Button("自动分配") { plan.scorerID = nil }
-                ForEach(rotation) { player in
-                    Button("\(player.position.code) · \(player.name) · \(player.rating)") { plan.scorerID = player.id }
-                }
-            } label: {
-                HStack {
-                    Text("主攻手").foregroundStyle(Theme.ink)
-                    Spacer()
-                    Text(rotation.first(where: { $0.id == plan.scorerID })?.name ?? "自动分配")
-                    Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }
-                .font(.subheadline.bold()).foregroundStyle(Theme.mint)
-                .frame(minHeight: 44).contentShape(Rectangle())
+        Menu {
+            Button("自动分配") { plan.scorerID = nil }
+            ForEach(rotation) { player in
+                Button("\(player.position.code) · \(player.name) · \(player.rating)") { plan.scorerID = player.id }
             }
-            .accessibilityIdentifier("coach-scorer")
+        } label: {
+            assignment("主攻手", name: rotation.first(where: { $0.id == plan.scorerID })?.name ?? "自动分配")
+        }
+        .accessibilityIdentifier("coach-scorer")
+    }
+
+    private func assignment(_ label: String, name: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Theme.ink)
+            Spacer(minLength: 8)
+            Text(name).lineLimit(1).minimumScaleFactor(0.75)
+            Image(systemName: "chevron.up.chevron.down").font(.caption)
+        }
+        .font(.subheadline.bold()).foregroundStyle(Theme.mint)
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var pressurePicker: some View {
+        let candidates = season.courtsideOpponents
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("协防会压低目标的投篮命中率，但他的队友更容易获得空位。")
+                        .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        plan.pressureID = nil
+                        choosingPressure = false
+                    } label: {
+                        HStack {
+                            Text("不指定").font(.subheadline.bold())
+                            Spacer()
+                            selectionMark(plan.pressureID == nil)
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 50).deskCard()
+                    }
+                    .accessibilityIdentifier("pressure-clear")
+                    Text(other == nil ? "按进攻能力排序 · 未出场时自动取消" : "本场轮换 · 按得分排序")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+                    VStack(spacing: 0) {
+                        ForEach(candidates) { player in
+                            if player.id != candidates.first?.id { Divider() }
+                            pressureOption(player)
+                        }
+                    }
+                    .padding(.horizontal, 14).deskCard()
+                }
+                .buttonStyle(.plain)
+                .padding(16).frame(maxWidth: 540)
+            }
+            .background(Theme.background)
+            .foregroundStyle(Theme.ink)
+            .navigationTitle("重点盯防 · \(opponent.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { choosingPressure = false }
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func pressureOption(_ player: Player) -> some View {
+        let line = other?.players.first { $0.id == player.id }
+        return Button {
+            plan.pressureID = player.id
+            choosingPressure = false
+        } label: {
+            HStack(spacing: 10) {
+                PlayerThumb(playerID: player.id, name: player.name, imageID: player.imageID, width: 36, height: 44)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(player.name).font(.subheadline.bold())
+                    if let line {
+                        Text("\(line.points) 分 · 投篮 \(line.made)/\(line.attempted) · 三分 \(line.threeMade)/\(line.threeAttempted)")
+                    } else {
+                        Text("\(player.position.code) · 内线 \(player.interior) · 外线 \(player.perimeter)")
+                    }
+                }
+                .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                selectionMark(player.id == plan.pressureID)
+            }
+            .padding(.vertical, 10).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("pressure-player-\(player.id)")
+    }
+
+    private func selectionMark(_ selected: Bool) -> some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(selected ? Theme.mint : Theme.muted)
+            .font(.title3)
     }
 
     private var guidance: String {
-        let coverage: String
+        var coverage: String
         switch plan.defense {
         case .balanced: coverage = "均衡防守，兼顾篮下与外线。"
         case .protectRim: coverage = "收缩保护篮下，对方三分更容易命中。"
         case .closeOut: coverage = "压低对方三分命中率，篮下更容易失守。"
         }
+        if plan.pressureID != nil { coverage += "重点盯防会给其他人留空位。" }
         if inClutch {
             return offense ? "本回合优先执行所选进攻，节奏沿用本节设置。" : coverage
         }

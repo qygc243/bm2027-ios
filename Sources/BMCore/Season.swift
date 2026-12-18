@@ -1519,6 +1519,24 @@ public struct Season: Codable, Sendable {
             .sorted { $0.rating == $1.rating ? $0.id < $1.id : $0.rating > $1.rating }
     }
 
+    public var courtsideOpponents: [Player] {
+        guard let fixture = nextFixture else { return [] }
+        let opponent = fixture.opponent(of: userTeamID)
+        var candidates = roster(opponent).filter { $0.injuryState == 0 }
+        if let game = courtside?.result {
+            let box = game.home.teamID == opponent ? game.home : game.away
+            let points = Dictionary(box.players.map { ($0.id, $0.points) }, uniquingKeysWith: max)
+            candidates = candidates.filter { points[$0.id] != nil }
+            candidates.sort {
+                let lhs = points[$0.id, default: 0], rhs = points[$1.id, default: 0]
+                return lhs == rhs ? $0.offense > $1.offense : lhs > rhs
+            }
+        } else {
+            candidates.sort { $0.offense > $1.offense }
+        }
+        return candidates
+    }
+
     mutating func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool,
                               pauseAtTwoMinutes: Bool = false, possession: Int? = nil) throws -> DayReport? {
         guard fixture == nextFixture, fixture.day == day, day < leagueCalendar.lotteryDay,
@@ -1526,6 +1544,9 @@ public struct Season: Codable, Sendable {
               !pauseAtTwoMinutes || period >= 4 else { throw GameError.unsupportedSave }
         if let id = plan.scorerID, !courtsideRotation.contains(where: { $0.id == id }) {
             throw GameError.playerNotOnUserTeam
+        }
+        if let id = plan.pressureID, !courtsideOpponents.contains(where: { $0.id == id }) {
+            throw GameError.playerNotFound
         }
         var plans = courtside?.plans ?? []
         var decisions = courtside?.latePlans ?? [:]
@@ -1545,6 +1566,12 @@ public struct Season: Codable, Sendable {
         if let prior = courtside?.result {
             guard prior.fixture == fixture, result.playByPlay.starts(with: prior.playByPlay) else {
                 throw GameError.unsupportedSave
+            }
+        }
+        if period == 1, let target = plan.pressureID {
+            let opponent = result.home.teamID == userTeamID ? result.away : result.home
+            if !opponent.players.contains(where: { $0.id == target }) {
+                plans[0].pressureID = nil
             }
         }
         if result.playByPlay.last?.kind != .periodEnd || result.home.periods.count < 4

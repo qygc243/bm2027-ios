@@ -643,8 +643,24 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(play.label.contains("第 2 节"))
         capture("首节回顾")
         app.buttons["冲筐"].tap()
+        let pressure = app.buttons["coach-pressure"]
+        if !pressure.isHittable { app.swipeUp(velocity: .slow) }
+        pressure.tap()
+        let candidate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pressure-player-'")).firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 10))
+        capture("重点盯防")
+        let selected = candidate.identifier
+        candidate.tap()
+        XCTAssertTrue(pressure.waitForExistence(timeout: 8))
+        XCTAssertFalse(pressure.label.contains("不指定"))
         play.tap()
         XCTAssertTrue(app.staticTexts["Q2"].waitForExistence(timeout: 30))
+        if !pressure.isHittable { app.swipeUp(velocity: .slow) }
+        pressure.tap()
+        XCTAssertTrue(app.buttons[selected].waitForExistence(timeout: 10))
+        app.buttons["pressure-clear"].tap()
+        XCTAssertTrue(pressure.waitForExistence(timeout: 8))
+        XCTAssertTrue(pressure.label.contains("不指定"))
         app.buttons["coach-finish"].tap()
         app.buttons["确认托管"].tap()
         XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))

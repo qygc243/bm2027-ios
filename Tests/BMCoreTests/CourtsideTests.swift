@@ -3,6 +3,74 @@ import XCTest
 @testable import BMCore
 
 final class CourtsideTests: XCTestCase {
+    func testPressureRequiresOpponentAndSurvivesResume() throws {
+        var season = try Season(roster: .bundled(), seed: 135)
+        let fixture = try XCTUnwrap(season.nextFixture)
+        while season.day < fixture.day { _ = try season.simulateNextDay() }
+        let teammate = try XCTUnwrap(season.courtsideRotation.first)
+        XCTAssertThrowsError(try season.coachPeriod(fixture: fixture, period: 1,
+                                                   plan: .init(pressureID: teammate.id), finish: false))
+        var original = season
+        _ = try original.coachPeriod(fixture: fixture, period: 1, plan: .init(), finish: false)
+        let active = Set(original.courtsideOpponents.map(\.id))
+        if let reserve = season.courtsideOpponents.first(where: { !active.contains($0.id) }) {
+            var bench = season
+            _ = try bench.coachPeriod(fixture: fixture, period: 1, plan: .init(pressureID: reserve.id), finish: false)
+            XCTAssertEqual(bench.courtside?.result, original.courtside?.result)
+            XCTAssertNil(bench.courtside?.currentPlan.pressureID)
+            XCTAssertNotNil(try bench.simulateNextDay().userResult)
+        }
+        let star = try XCTUnwrap(original.courtsideOpponents.first)
+        let plan = PeriodPlan(pressureID: star.id)
+        _ = try season.coachPeriod(fixture: fixture, period: 1, plan: plan, finish: false)
+        let saved = try JSONEncoder().encode(season)
+        var resumed = try JSONDecoder().decode(Season.self, from: saved)
+        XCTAssertEqual(resumed.courtside?.currentPlan.pressureID, star.id)
+        let final = try XCTUnwrap(resumed.coachPeriod(fixture: fixture, period: 2, plan: .init(), finish: true)?.userResult)
+        let openings = final.playByPlay.filter { $0.kind == .periodStart && $0.text.contains("重点盯防") }
+        XCTAssertEqual(openings.count, 1)
+        XCTAssertTrue(openings.first?.text.contains(star.name) == true)
+    }
+
+    func testPressureCostsOpenLooksForOtherScorers() throws {
+        let season = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(season.nextFixture)
+        func squad(_ id: Int) -> [Participant] {
+            let players = season.roster(id)
+            return season.rotation(id).compactMap { slot in
+                players.first { $0.id == slot.playerID }.map { Participant(player: $0, slot: slot) }
+            }
+        }
+        let home = squad(fixture.homeID), away = squad(fixture.awayID)
+        for defendingID in [fixture.homeID, fixture.awayID] {
+            let opponents = defendingID == fixture.homeID ? away : home
+            let target = try XCTUnwrap(opponents.filter { $0.slot.starter }.max { $0.player.offense < $1.player.offense })
+            func shooting(_ pressure: Int?) -> (star: Double, others: Double) {
+                var made = 0, attempts = 0, othersMade = 0, othersAttempts = 0
+                let coaching = GameCoaching(teamID: defendingID, plans: [.init(pressureID: pressure)], stopAtBreak: false)
+                for seed in 1...500 {
+                    var random = GameRandom(state: UInt64(seed))
+                    let game = MatchEngine.play(fixture, home: home, away: away, coaching: coaching, random: &random)
+                    let box = defendingID == fixture.homeID ? game.away : game.home
+                    for player in box.players {
+                        if player.id == target.player.id {
+                            made += player.made
+                            attempts += player.attempted
+                        } else {
+                            othersMade += player.made
+                            othersAttempts += player.attempted
+                        }
+                    }
+                }
+                return (Double(made) / Double(attempts), Double(othersMade) / Double(othersAttempts))
+            }
+            let normal = shooting(nil), focused = shooting(target.player.id)
+            print("Pressure \(target.player.name): \(normal) -> \(focused)")
+            XCTAssertLessThan(focused.star, normal.star)
+            XCTAssertGreaterThan(focused.others, normal.others)
+        }
+    }
+
     func testClutchTripsPreserveDirectPlayAndOvertime() throws {
         var start = try Season(roster: .bundled())
         let fixture = try XCTUnwrap(start.nextFixture)

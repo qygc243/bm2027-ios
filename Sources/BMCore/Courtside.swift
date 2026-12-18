@@ -14,13 +14,15 @@ public struct PeriodPlan: Codable, Equatable, Sendable {
     public var defense: Defense
     public var pace: Pace
     public var scorerID: Int?
+    public var pressureID: Int?
 
     public init(attack: Attack = .balanced, defense: Defense = .balanced,
-                pace: Pace = .normal, scorerID: Int? = nil) {
+                pace: Pace = .normal, scorerID: Int? = nil, pressureID: Int? = nil) {
         self.attack = attack
         self.defense = defense
         self.pace = pace
         self.scorerID = scorerID
+        self.pressureID = pressureID
     }
 }
 
