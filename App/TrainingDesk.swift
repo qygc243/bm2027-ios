@@ -11,6 +11,7 @@ struct TrainingDesk: View {
     @State private var selectedPlayer: Player?
     @State private var playerDetailRequest: PlayerDetailRequest?
     @State private var longPressedPlayerID: Int?
+    @State private var showSummer = false
 
     private var season: Season { game.season ?? initialSeason }
     private var roster: [Player] {
@@ -24,6 +25,16 @@ struct TrainingDesk: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if let report = season.summerLeague, report.teamID == team.id, !report.games.isEmpty {
+                DeskButton("\(report.year) 夏联战报 · \(report.wins) 胜 \(report.games.count - report.wins) 负",
+                           icon: "sun.max.fill") {
+                    showSummer = true
+                }
+                .accessibilityIdentifier("summer-review")
+                .fullScreenCover(isPresented: $showSummer) {
+                    SummerLeagueDesk(initialSeason: season, team: team, reviewOnly: true)
+                }
+            }
             overviewCard
             sortHintRow
             playerList

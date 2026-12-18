@@ -450,6 +450,19 @@ final class GameController: ObservableObject {
         if pendingNextSeason { await continueNextSeasonAdvance() }
     }
 
+    func advanceToSummerLeague() async {
+        guard let current = season, current.phase == .freeAgency, !pendingNextSeason else { return }
+        await performAdvance(through: current.yearLastDay, label: "夏季联赛", finishOffseason: true)
+    }
+
+    func playSummerGame(fixture: Fixture, playerID: Int, goal: SummerGoal) async throws {
+        guard !busy else { return }
+        status = "正在模拟夏季联赛…"
+        busy = true
+        defer { busy = false }
+        season = try await store.playSummerGame(fixture: fixture, playerID: playerID, goal: goal)
+    }
+
     func startNextSeason() async {
         guard !busy, let season, season.phase == .freeAgency || season.phase == .complete else { return }
         if season.roster(season.userTeamID).count < SalaryRules.rosterMin {
@@ -612,7 +625,7 @@ final class GameController: ObservableObject {
         await performAdvance(through: target, label: label)
     }
 
-    private func performAdvance(through targetDay: Int, label: String) async {
+    private func performAdvance(through targetDay: Int, label: String, finishOffseason: Bool = false) async {
         guard !busy, let startingSeason = season,
               startingSeason.day <= startingSeason.yearLastDay,
               startingSeason.phase != .complete else { return }
@@ -673,7 +686,7 @@ final class GameController: ObservableObject {
                     }
                 }
                 if current.day > target || current.shouldPauseAdvance(
-                    from: startDay, startingNextSeason: pendingNextSeason, targetDay: target
+                    from: startDay, startingNextSeason: pendingNextSeason || finishOffseason, targetDay: target
                 ) { break }
                 if current.day < current.leagueCalendar.freeAgencyDay,
                    target >= current.leagueCalendar.freeAgencyDay - 1,

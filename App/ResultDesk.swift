@@ -19,7 +19,7 @@ struct ResultDesk: View {
         VStack(alignment: .leading, spacing: 11) {
             DeskHeader(overline: team.code + " / 赛后报告", title: "比赛结果",
                        subtitle: fixtureDate(result.fixture.date) + " · "
-                        + (season.postseasonRoundLabel(for: result.fixture) ?? "常规赛")
+                        + season.gameRoundLabel(for: result.fixture)
                         + " · " + (season.team(result.home.teamID)?.city ?? ""),
                        control: "完成", icon: "xmark") { dismiss() }
             if let home = season.team(result.home.teamID), let away = season.team(result.away.teamID) {

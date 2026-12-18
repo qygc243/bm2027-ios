@@ -293,6 +293,30 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["阵容已满"].exists)
     }
 
+    func testOverviewNextGameCardDoesNotInterceptTrainingTab() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugMore"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let team = app.buttons["球队"].firstMatch
+        XCTAssertTrue(team.waitForExistence(timeout: 12))
+        team.tap()
+        XCTAssertTrue(app.staticTexts["最近 10 场"].waitForExistence(timeout: 5))
+        let training = app.buttons["训练"].firstMatch
+        if !training.isHittable { app.buttons["数据"].firstMatch.swipeLeft() }
+        training.tap()
+        XCTAssertTrue(app.staticTexts["全队训练"].waitForExistence(timeout: 5))
+        let overview = app.buttons["概览"].firstMatch
+        if !overview.isHittable { app.buttons["数据"].firstMatch.swipeRight() }
+        overview.tap()
+        let matchup = app.buttons.matching(NSPredicate(format: "label CONTAINS 'NEXT GAME'")).firstMatch
+        XCTAssertTrue(matchup.waitForExistence(timeout: 5))
+        matchup.tap()
+        XCTAssertTrue(app.staticTexts["赛季数据对比"].waitForExistence(timeout: 5))
+    }
+
     func testLineupFitsScreenWidth() {
         continueAfterFailure = false
         let app = XCUIApplication()
