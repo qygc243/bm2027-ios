@@ -434,9 +434,16 @@ final class MoreNavigationTests: XCTestCase {
             shot(scope)
         }
         app.buttons["排名"].firstMatch.tap()
-        app.buttons["全联盟"].firstMatch.tap()
+        let allTeams = app.buttons["全联盟"].firstMatch
+        XCTAssertTrue(allTeams.waitForExistence(timeout: 5))
+        allTeams.tap()
+        XCTAssertTrue(app.buttons["standing-BOS"].waitForExistence(timeout: 5))
         let row = app.buttons["standing-LAL"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            if row.exists && row.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "全联盟排名滚动后应可点击湖人")
         row.tap()
         XCTAssertTrue(app.buttons["team-profile-阵容"].waitForExistence(timeout: 5), "点排名里的球队应打开球队详情")
         XCTAssertTrue(app.buttons["team-profile-player-0"].exists)
