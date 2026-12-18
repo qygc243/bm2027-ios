@@ -180,9 +180,12 @@ struct TradeProposalCarousel: View {
                     disabled: !item.proposal.rulesCheck.isValid || item.evaluation.failure != nil
                 ) { onAccept(item.proposal) }
             }
-            Text("接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
+            let sendsCurrent = season.awaitingUserDraftPick && season.currentDraftPick.map {
+                item.proposal.outgoingPicks.contains($0.asset(year: season.previewDraftYear))
+            } == true
+            Text(sendsCurrent ? "接受即送出当前签位，对方立即选人。可先载入交易台调整。" : "接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.muted)
+                .foregroundStyle(sendsCurrent ? Theme.gold : Theme.muted)
                 .multilineTextAlignment(.center)
         }
         .deskColumn()

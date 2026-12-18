@@ -145,6 +145,7 @@ final class GameController: ObservableObject {
     @Published var showFreeAgencyReport = false
     @Published var newSeasonGate = false
     @Published var showDraft = false
+    @Published var showDraftTrade = false
     @Published var showLottery = false
     @Published var draftGate: DraftGateState?
     @Published var secondRoundGate: SecondRoundGateState?
@@ -1366,7 +1367,7 @@ struct Dashboard: View {
             isPresented: Binding(
             get: {
                 shouldShowSummaryAlert || game.renewalGate != nil || game.secondRoundGate != nil || game.draftGate != nil
-                    || game.newSeasonGate || game.message != nil || game.incompleteLineupAlert
+                    || game.newSeasonGate || (game.message != nil && !game.showDraftTrade) || game.incompleteLineupAlert
             },
             set: {
                 if !$0 {
@@ -1513,6 +1514,7 @@ struct Dashboard: View {
                 }
             }
         }
+        .draftTradeCover(game: game, fromDraft: false)
         .fullScreenCover(isPresented: $debugSaveManagerPresented) {
             if let season = game.season, let team = season.team(season.userTeamID) {
                 let args = ProcessInfo.processInfo.arguments
@@ -1646,6 +1648,7 @@ struct Dashboard: View {
     /// An alert requested while a sheet is up is dropped, so the season-end prompt waits for them to close.
     private var hasBlockingPresentation: Bool {
         game.busy || game.summary != nil || game.selectedResult != nil || game.liveReplayResult != nil
+            || game.showDraft || game.showDraftTrade
     }
 
     private var globalAlertMessage: String {

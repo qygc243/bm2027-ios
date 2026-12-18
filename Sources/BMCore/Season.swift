@@ -2017,24 +2017,12 @@ public struct Season: Codable, Sendable {
         if state.order.isEmpty {
             if lotteryResult == nil { _ = drawLottery() }
             guard let lotteryResult else { return false }
-            state.createPicks(
-                order: lotteryResult.firstRoundOrder,
-                secondRoundOrder: lotteryResult.secondRoundOrder
-            )
-            for index in state.picks.indices {
-                let originalTeamID = state.picks[index].originalTeamID ?? state.picks[index].teamID
-                let pick = TradePick(
-                    draftYear: leagueCalendar.startYear + 1,
-                    round: state.picks[index].round,
-                    originalTeamID: originalTeamID
-                )
-                state.picks[index].originalTeamID = originalTeamID
-                state.picks[index].teamID = owner(of: pick)
-            }
+            state = draftBoard(from: state, lottery: lotteryResult)
             state.orderAnnounced = true
             draftNews.append("选秀顺位公布：前四顺位通过乐透抽签产生，其余顺位按常规赛战绩排列。")
             draftState = state
         }
+        defer { discardUsedPickOffers() }
         let round = day == leagueCalendar.draftRound1Day ? 1 : 2
         while let pick = draftState?.nextPick, pick.round == round {
             if pick.teamID == userTeamID { return true }
