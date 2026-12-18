@@ -304,13 +304,21 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(team.waitForExistence(timeout: 12))
         team.tap()
         XCTAssertTrue(app.staticTexts["最近 10 场"].waitForExistence(timeout: 5))
-        let training = app.buttons["训练"].firstMatch
-        if !training.isHittable { app.buttons["数据"].firstMatch.swipeLeft() }
-        training.tap()
-        XCTAssertTrue(app.staticTexts["全队训练"].waitForExistence(timeout: 5))
-        let overview = app.buttons["概览"].firstMatch
-        if !overview.isHittable { app.buttons["数据"].firstMatch.swipeRight() }
-        overview.tap()
+        let inset = app.buttons["概览"].firstMatch.frame.minX
+        let right = app.frame.width - inset
+        func openTab(_ name: String) {
+            let tab = app.buttons[name].firstMatch
+            let middle = app.buttons["数据"].firstMatch
+            if tab.frame.maxX > right + 1 { middle.swipeLeft() }
+            if tab.frame.minX < inset - 1 { middle.swipeRight() }
+            XCTAssertGreaterThanOrEqual(tab.frame.minX, inset - 1)
+            XCTAssertLessThanOrEqual(tab.frame.maxX, right + 1)
+            XCTAssertTrue(tab.isHittable)
+            tab.tap()
+        }
+        openTab("训练")
+        XCTAssertTrue(app.staticTexts["全队训练"].waitForExistence(timeout: 10))
+        openTab("概览")
         let matchup = app.buttons.matching(NSPredicate(format: "label CONTAINS 'NEXT GAME'")).firstMatch
         XCTAssertTrue(matchup.waitForExistence(timeout: 5))
         matchup.tap()
