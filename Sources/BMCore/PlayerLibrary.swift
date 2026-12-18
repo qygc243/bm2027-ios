@@ -355,7 +355,20 @@ public extension LibraryPlayer {
     var identityKeys: Set<String> { PlayerIdentity.keys(name, englishName) }
 }
 
+public enum DraftClassSource: Sendable {
+    case historical(Int)
+    case library([LibraryPlayer])
+
+    fileprivate var players: [LibraryPlayer] {
+        switch self {
+        case .historical(let year): return HistoricalDraftCatalog.draftClass(for: year)?.players ?? []
+        case .library(let items): return items
+        }
+    }
+}
+
 public struct DraftImportPreview: Equatable, Sendable {
+    public let removed: Int
     public let added: Int
     public let skipped: Int
     public let filler: Int
@@ -607,42 +620,62 @@ public extension Season {
         return min(needed, filler.count)
     }
 
-    private func importPlan(_ draft: HistoricalDraftClass, replace: Bool) -> (items: [LibraryPlayer], preview: DraftImportPreview) {
-        let drop = replace ? randomProspectIDs : []
-        var keys = Set(players.lazy.filter { !$0.retired && !drop.contains($0.id) }.flatMap(\.identityKeys))
-        let items = draft.players.filter { item in
+    var draftReplacementConflicts: Set<String> {
+        activeKeys(excludingProspects: pendingProspectIDs)
+    }
+
+    private func activeKeys(excludingProspects ids: Set<Int>) -> Set<String> {
+        Set(players.lazy.filter { !$0.retired && ($0.teamID != 0 || !ids.contains($0.id)) }.flatMap(\.identityKeys))
+    }
+
+    private func importPlan(_ source: DraftClassSource, removing ids: Set<Int>) -> (items: [LibraryPlayer], preview: DraftImportPreview) {
+        var keys = activeKeys(excludingProspects: ids)
+        let candidates = source.players
+        let items = candidates.filter { item in
             let incoming = item.identityKeys
-            guard !incoming.isEmpty, keys.isDisjoint(with: incoming) else { return false }
+            guard !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !incoming.isEmpty, keys.isDisjoint(with: incoming) else { return false }
             keys.formUnion(incoming)
             return true
         }
-        let remaining = (draftState?.prospectIDs.count ?? 0) - drop.count
-        let preview = DraftImportPreview(added: items.count, skipped: draft.players.count - items.count,
-                                         filler: max(0, 75 - remaining - items.count))
+        let remaining = (draftState?.prospectIDs.count ?? 0) - ids.count
+        let preview = DraftImportPreview(removed: items.isEmpty ? 0 : ids.count, added: items.count,
+                                         skipped: candidates.count - items.count,
+                                         filler: items.isEmpty ? 0 : max(0, 75 - remaining - items.count))
         return (items, preview)
     }
 
-    func historicalDraftPreview(year: Int, replaceExistingRandom: Bool) -> DraftImportPreview? {
-        guard canEditDraftClass, let draft = HistoricalDraftCatalog.draftClass(for: year) else { return nil }
-        return importPlan(draft, replace: replaceExistingRandom).preview
+    func draftImportPreview(_ source: DraftClassSource) -> DraftImportPreview? {
+        guard canEditDraftClass else { return nil }
+        return importPlan(source, removing: pendingProspectIDs).preview
     }
 
-    @discardableResult
-    mutating func importHistoricalDraftClass(year: Int, replaceExistingRandom: Bool, autoSeed: UInt64? = nil) -> Int {
-        guard canEditDraftClass, let draft = HistoricalDraftCatalog.draftClass(for: year) else { return 0 }
-        let plan = importPlan(draft, replace: replaceExistingRandom)
-        if replaceExistingRandom { discardProspects(randomProspectIDs) }
+    mutating func replaceDraftClass(with source: DraftClassSource) throws -> DraftImportPreview {
+        guard canEditDraftClass else { throw GameError.draftLocked }
+        return importDraft(source, removing: pendingProspectIDs, autoSeed: nil)
+    }
+
+    mutating func applyAutoHistoricalDraftClass(for draftYear: Int, seed: UInt64) {
+        guard canEditDraftClass, draftYear > 0 else { return }
+        // Automatic era progression keeps the built-in prospects already generated for this year.
+        _ = importDraft(.historical(draftYear), removing: randomProspectIDs, autoSeed: seed ^ UInt64(draftYear))
+    }
+
+    private mutating func importDraft(_ source: DraftClassSource, removing ids: Set<Int>, autoSeed: UInt64?) -> DraftImportPreview {
+        let plan = importPlan(source, removing: ids)
+        guard !plan.items.isEmpty else { return plan.preview }
+        discardProspects(ids)
         let firstID = nextPlayerID
         let incoming = plan.items.enumerated().map {
             makePlayer(from: $0.element, id: firstID + $0.offset, destination: .draftClass)
         }
         appendProspects(incoming)
-        historicalProspectIDs.formUnion(incoming.map(\.id))
+        if case .historical = source { historicalProspectIDs.formUnion(incoming.map(\.id)) }
         if autoSeed == nil { customProspectIDs.formUnion(incoming.map(\.id)) }
         if plan.preview.filler > 0 {
             fillDraftClass(to: 75, seed: autoSeed ?? random.next())
         }
-        return incoming.count
+        return plan.preview
     }
 
     @discardableResult

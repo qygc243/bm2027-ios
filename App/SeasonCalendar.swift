@@ -393,7 +393,6 @@ struct AdvancePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("stopOnUserInjury") private var stopOnUserInjury = true
     @AppStorage("stopOnTradeOffer") private var stopOnTradeOffer = true
-    @AppStorage("forceTrade") private var forceTrade = false
     @State private var selectedDay: Int
     @State private var displayedMonth: Date
 
@@ -536,10 +535,6 @@ struct AdvancePickerSheet: View {
             .tint(Theme.mint)
             Toggle(isOn: $stopOnTradeOffer) {
                 toggleLabel(title: "收到交易报价时停下", detail: "电脑球队主动报价 M4 起生效")
-            }
-            .tint(Theme.mint)
-            Toggle(isOn: $forceTrade) {
-                toggleLabel(title: "强制交易", detail: "无视对方意愿直接成交，仍需满足薪金和人数规则")
             }
             .tint(Theme.mint)
             Button {

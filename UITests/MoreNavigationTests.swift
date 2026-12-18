@@ -73,6 +73,44 @@ final class MoreNavigationTests: XCTestCase {
         }
     }
     func testLeagueEditor() { checkPage("联盟编辑") }
+
+    func testDraftReplacementConfirmationAndMultiPick() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugDraftEditor"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        let history = app.buttons["历史选秀"]
+        XCTAssertTrue(history.waitForExistence(timeout: 15))
+        history.tap()
+        let year = app.buttons["1984 经典届"]
+        XCTAssertTrue(year.waitForExistence(timeout: 5))
+        year.tap()
+        let confirm = app.alerts.buttons["确认替换"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "整届替换确认"
+        image.lifetime = .keepAlways
+        add(image)
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(year.isHittable)
+        year.tap()
+        confirm.tap()
+        let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '本届名单已替换'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        app.buttons["球员库多选"].firstMatch.tap()
+        let pack = app.buttons["灌篮高手"]
+        XCTAssertTrue(pack.waitForExistence(timeout: 5))
+        pack.tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '灌篮高手 ·'")).firstMatch.tap()
+        app.buttons["替换(1)"].tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        let single = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '导入 1 人'")).firstMatch
+        XCTAssertTrue(single.waitForExistence(timeout: 8))
+    }
+
     func testInjuryCenterSwipeBack() { checkPage("伤病中心", swipeBack: true) }
     func testAssetPackBack() { checkPage("素材包导入", barTitle: "素材包") }
 
@@ -203,6 +241,30 @@ final class MoreNavigationTests: XCTestCase {
         load.tap()
         XCTAssertTrue(number(2).waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
+        let force = app.buttons["force-trade"]
+        XCTAssertTrue(force.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !force.isHittable { app.swipeUp() }
+        XCTAssertTrue(force.isEnabled)
+        let desk = XCTAttachment(screenshot: app.screenshot())
+        desk.name = "单笔强制交易"
+        desk.lifetime = .keepAlways
+        add(desk)
+        force.tap()
+        let confirm = app.alerts.buttons["确认成交"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let prompt = XCTAttachment(screenshot: app.screenshot())
+        prompt.name = "强制交易确认"
+        prompt.lifetime = .keepAlways
+        add(prompt)
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(app.buttons["提交报价"].isEnabled)
+        force.tap()
+        confirm.tap()
+        let completed = app.alerts.staticTexts["交易完成，双方名单已更新。"]
+        XCTAssertTrue(completed.waitForExistence(timeout: 8))
+        app.alerts.buttons["确定"].tap()
+        XCTAssertFalse(force.isEnabled)
+        XCTAssertFalse(app.buttons["提交报价"].exists)
     }
 
     func testFreeAgencyShowsWhoCanBeSigned() {

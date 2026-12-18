@@ -736,7 +736,7 @@ struct DraftClassEditorSection: View {
             // Action bar
             HStack(spacing: 7) {
                 Button { showMultiPicker = true } label: {
-                    Text("＋ 球员库多选")
+                    Text("球员库多选")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(Theme.onAccent)
                         .frame(maxWidth: .infinity)
@@ -846,10 +846,8 @@ struct DraftClassEditorSection: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.line, lineWidth: 1))
         }
         .sheet(isPresented: $showMultiPicker) {
-            MultiPickLibraryForDraftSheet(season: activeSeason) { count in
-                flash("已将 \(count) 名球员库球员加入本届选秀名单")
-            }
-            .environmentObject(game)
+            MultiPickLibraryForDraftSheet(season: activeSeason, onImported: showImportResult)
+                .environmentObject(game)
         }
         .sheet(isPresented: $showCreateRookie) {
             CreateLibraryPlayerSheet(season: activeSeason, existing: nil, defaultDestination: .draftClass) { msg in
@@ -858,10 +856,8 @@ struct DraftClassEditorSection: View {
             .environmentObject(game)
         }
         .sheet(isPresented: $showHistoricalImport) {
-            HistoricalDraftImportSheet(season: activeSeason) { year, count in
-                flash("已导入 \(String(year)) 届历史选秀（新增 \(count) 人，自动跳过重名）")
-            }
-            .environmentObject(game)
+            HistoricalDraftImportSheet(season: activeSeason, onImported: showImportResult)
+                .environmentObject(game)
         }
         .sheet(item: $inspectPlayer) { p in
             let fallbackTeam = activeSeason.team(p.teamID) ?? activeSeason.team(activeSeason.userTeamID) ?? activeSeason.teams[0]
@@ -883,6 +879,12 @@ struct DraftClassEditorSection: View {
         } message: {
             Text("清除本届随机新秀并重新生成；你手动添加、自建和从球员库/历史选秀导入的新秀都会保留。")
         }
+    }
+
+    private func showImportResult(_ result: DraftImportPreview) {
+        filter = .all
+        searchText = ""
+        flash("本届名单已替换：导入 \(result.added) 人，跳过 \(result.skipped) 人，随机补位 \(result.filler) 人。")
     }
 
     private func prospectRow(rank: Int, player: Player) -> some View {
@@ -1479,10 +1481,80 @@ private struct TransferInPlayerSheet: View {
     }
 }
 
+private struct DraftReplacement: Identifiable {
+    let id = UUID()
+    let source: DraftClassSource
+    let preview: DraftImportPreview?
+
+    init(_ source: DraftClassSource, in season: Season) {
+        self.source = source
+        preview = season.draftImportPreview(source)
+    }
+
+    var title: String {
+        switch source {
+        case .historical(let year): return "用 \(String(year)) 届替换本届名单？"
+        case .library: return "用所选球员替换本届名单？"
+        }
+    }
+}
+
+@MainActor
+private struct DraftReplacementConfirmation: ViewModifier {
+    @Binding var pending: DraftReplacement?
+    let onImported: (DraftImportPreview) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var game: GameController
+    @State private var importing = false
+    @State private var failure: String?
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(importing)
+            .interactiveDismissDisabled(importing)
+            .alert(item: $pending) { request in
+                guard let plan = request.preview, plan.added > 0 else {
+                    return Alert(title: Text("未替换名单"), message: Text(request.preview == nil
+                        ? "本届选秀已锁定。"
+                        : "没有可导入的球员，原名单已保留。"), dismissButton: .default(Text("知道了")))
+                }
+                return Alert(
+                    title: Text(request.title),
+                    message: Text("将移除本届全部 \(plan.removed) 名新秀，包括手动添加的球员。导入 \(plan.added) 人，跳过重名 \(plan.skipped) 人，随机补位 \(plan.filler) 人。\n\n仅影响当前存档的本届选秀，不会删除球员库里的球员。"),
+                    primaryButton: .destructive(Text("确认替换")) {
+                        importing = true
+                        Task {
+                            defer { importing = false }
+                            do {
+                                let result = try await game.replaceDraftClass(with: request.source)
+                                guard result.added > 0 else {
+                                    failure = "没有可导入的球员，原名单已保留。"
+                                    return
+                                }
+                                onImported(result)
+                                dismiss()
+                            } catch {
+                                failure = error.localizedDescription
+                            }
+                        }
+                    },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            }
+            .alert("替换失败", isPresented: Binding(
+                get: { failure != nil }, set: { if !$0 { failure = nil } }
+            )) {
+                Button("知道了", role: .cancel) {}
+            } message: {
+                Text(failure ?? "")
+            }
+    }
+}
+
 @MainActor
 private struct MultiPickLibraryForDraftSheet: View {
     let season: Season
-    let onAdded: (Int) -> Void
+    let onImported: (DraftImportPreview) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var game: GameController
@@ -1490,8 +1562,7 @@ private struct MultiPickLibraryForDraftSheet: View {
     @State private var selectedPack: PlayerLibraryPack? = nil
     @State private var searchText = ""
     @State private var pickedIDs: Set<UUID> = []
-
-    private var usedNames: Set<String> { (game.season ?? season).activePlayerKeys }
+    @State private var pending: DraftReplacement?
 
     private var allItems: [LibraryPlayer] {
         game.customLibrary + BuiltInPlayerPacks.all
@@ -1524,13 +1595,9 @@ private struct MultiPickLibraryForDraftSheet: View {
                             Spacer()
                             Button {
                                 let chosen = allItems.filter { pickedIDs.contains($0.id) }
-                                Task {
-                                    guard let count = await game.addLibraryPlayersToDraft(chosen) else { return }
-                                    onAdded(count)
-                                    dismiss()
-                                }
+                                pending = DraftReplacement(.library(chosen), in: game.season ?? season)
                             } label: {
-                                Text("加入(\(pickedIDs.count))")
+                                Text("替换(\(pickedIDs.count))")
                                     .font(.system(size: 12.5, weight: .bold))
                                     .foregroundStyle(Theme.onAccent)
                                     .padding(.horizontal, 12)
@@ -1540,14 +1607,14 @@ private struct MultiPickLibraryForDraftSheet: View {
                             .buttonStyle(.plain)
                             .disabled(pickedIDs.isEmpty)
                         }
-                        Text("从球员库多选加入选秀")
+                        Text("球员库多选")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(Theme.ink)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
 
-                    Text("加入后自动调整为 19–22 岁并清空合同，已在本档的球员不可重复勾选。")
+                    Text("替换当前存档的本届名单。新秀年龄调整为 19–22 岁，合同清空，球员库原件不变。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 16)
@@ -1572,8 +1639,8 @@ private struct MultiPickLibraryForDraftSheet: View {
 
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 8) {
-                            let keys = usedNames
-                            ForEach(candidates.prefix(150)) { item in
+                            let keys = (game.season ?? season).draftReplacementConflicts
+                            ForEach(candidates) { item in
                                 let used = !keys.isDisjoint(with: item.identityKeys)
                                 let checked = pickedIDs.contains(item.id)
                                 Button {
@@ -1589,7 +1656,7 @@ private struct MultiPickLibraryForDraftSheet: View {
                                             Text(item.name)
                                                 .font(.system(size: 14, weight: .bold))
                                                 .foregroundStyle(used ? Theme.muted : Theme.ink)
-                                            Text("\(item.pack.title) · \(item.position.code) · 潜力 \(PotentialGrade.label(for:item.potential))\(used ? " · 已在本档" : "")")
+                                            Text("\(item.pack.title) · \(item.position.code) · 潜力 \(PotentialGrade.label(for:item.potential))\(used ? " · 已在球队或自由市场" : "")")
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(Theme.muted)
                                         }
@@ -1613,6 +1680,7 @@ private struct MultiPickLibraryForDraftSheet: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
+        .modifier(DraftReplacementConfirmation(pending: $pending, onImported: onImported))
     }
 
     private func packPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -1631,15 +1699,12 @@ private struct MultiPickLibraryForDraftSheet: View {
 @MainActor
 private struct HistoricalDraftImportSheet: View {
     let season: Season
-    let onImported: (Int, Int) -> Void
+    let onImported: (DraftImportPreview) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var game: GameController
 
-    @State private var replaceExistingRandom = true
-    @State private var selectedYear = 0
-    @State private var preview: DraftImportPreview?
-    @State private var importing = false
+    @State private var pending: DraftReplacement?
     @State private var searchText = ""
 
     private let classicYears = [1984, 1996, 2003, 2009, 2018, 2023, 2025, 2026]
@@ -1676,17 +1741,16 @@ private struct HistoricalDraftImportSheet: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
 
-                    Toggle(isOn: $replaceExistingRandom) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("替换现有随机新秀")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(Theme.ink)
-                            Text("仅替换随机新秀，保留真实和自建球员")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.muted)
-                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("整届替换", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(Theme.mint)
+                        Text("仅替换当前存档的本届名单，不影响后续选秀、其他存档或自建球员库。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .tint(Theme.mint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line, lineWidth: 1))
@@ -1699,7 +1763,7 @@ private struct HistoricalDraftImportSheet: View {
                                 Button {
                                     previewYear(yr)
                                 } label: {
-                                    Text("\(yr) 经典届")
+                                    Text("\(String(yr)) 经典届")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(Theme.mint)
                                         .padding(.horizontal, 11)
@@ -1741,7 +1805,7 @@ private struct HistoricalDraftImportSheet: View {
                                                 .lineLimit(1)
                                         }
                                         Spacer()
-                                        Text("导入")
+                                        Text("替换")
                                             .font(.system(size: 12, weight: .bold))
                                             .foregroundStyle(Theme.onAccent)
                                             .padding(.horizontal, 10)
@@ -1762,28 +1826,10 @@ private struct HistoricalDraftImportSheet: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
-        .disabled(importing)
-        .alert("导入 \(String(selectedYear)) 届选秀？", isPresented: Binding(
-            get: { preview != nil }, set: { if !$0 { preview = nil } }
-        ), presenting: preview) { _ in
-            Button("取消", role: .cancel) {}
-            Button("确认导入") {
-                importing = true
-                Task {
-                    defer { importing = false }
-                    if let count = await game.importHistoricalDraftClass(year: selectedYear, replaceExistingRandom: replaceExistingRandom) {
-                        onImported(selectedYear, count)
-                        dismiss()
-                    }
-                }
-            }
-        } message: { plan in
-            Text("新增 \(plan.added) 人，跳过重名 \(plan.skipped) 人，随机补位 \(plan.filler) 人。")
-        }
+        .modifier(DraftReplacementConfirmation(pending: $pending, onImported: onImported))
     }
 
     private func previewYear(_ year: Int) {
-        selectedYear = year
-        preview = (game.season ?? season).historicalDraftPreview(year: year, replaceExistingRandom: replaceExistingRandom)
+        pending = DraftReplacement(.historical(year), in: game.season ?? season)
     }
 }

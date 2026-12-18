@@ -821,7 +821,7 @@ public extension Season {
         if !force, tradePatience(for: offer.partnerID) == 0 {
             throw GameError.tradePartnerUnavailable
         }
-        let evaluation = try evaluate(offer)
+        let evaluation = try evaluate(offer, includeCounter: false)
         if let failure = evaluation.failure { throw failure }
         guard force || evaluation.verdict == .accept else {
             tradePatience[offer.partnerID] = max(0, tradePatience(for: offer.partnerID) - 1)
