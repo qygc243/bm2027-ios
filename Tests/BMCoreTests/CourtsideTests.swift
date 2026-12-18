@@ -3,6 +3,99 @@ import XCTest
 @testable import BMCore
 
 final class CourtsideTests: XCTestCase {
+    func testFoulToGiveResetsInOvertime() {
+        func foul(_ period: Int, _ clock: Int, _ team: Int = 1) -> PlayByPlayEvent {
+            PlayByPlayEvent(id: clock, period: period, clockSeconds: clock, teamID: team,
+                            kind: .foul, homeScore: 98, awayScore: 99, text: "")
+        }
+        let early = [foul(4, 470), foul(4, 280), foul(4, 121)]
+        XCTAssertEqual(TacticalFoul.outcome(events: early + [foul(4, 60, 2)], period: 4, defending: 1), .inbound)
+        XCTAssertEqual(TacticalFoul.outcome(events: early + [foul(4, 121)], period: 4, defending: 1), .bonus)
+        XCTAssertEqual(TacticalFoul.outcome(events: [foul(4, 120)], period: 4, defending: 1), .bonus)
+        let ot = early + [foul(4, 60), foul(5, 250), foul(5, 190)]
+        XCTAssertEqual(TacticalFoul.outcome(events: ot, period: 5, defending: 1), .inbound)
+        XCTAssertEqual(TacticalFoul.outcome(events: ot + [foul(5, 130)], period: 5, defending: 1), .bonus)
+    }
+
+    func testTacticalFoulPossessionClockReplayAndResume() throws {
+        var start = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(start.nextFixture)
+        while start.day < fixture.day { _ = try start.simulateNextDay() }
+        let user = start.userTeamID
+        let rival = fixture.opponent(of: user)
+        let call = PeriodPlan(tacticalFoul: true)
+        XCTAssertThrowsError(try start.coachPeriod(fixture: fixture, period: 1, plan: call, finish: false))
+        var sawInbound = false, sawBoard = false, sawOffense = false
+        for seed in 1...150 {
+            var season = start
+            season.random = GameRandom(state: UInt64(seed))
+            for period in 1...4 {
+                _ = try season.coachPeriod(fixture: fixture, period: period, plan: .init(),
+                                           finish: false, pauseAtTwoMinutes: period == 4)
+            }
+            for _ in 0..<6 {
+                let stop = try XCTUnwrap(season.courtside)
+                XCTAssertNil(stop.currentPlan.tacticalFoul)
+                let possession = stop.nextPossession
+                if stop.attackingTeamID == user {
+                    sawOffense = true
+                    XCTAssertNil(stop.foulOutcome(for: user))
+                    XCTAssertThrowsError(try season.coachPeriod(fixture: fixture, period: 4, plan: call,
+                                                               finish: false, possession: possession))
+                    _ = try season.coachPeriod(fixture: fixture, period: 4, plan: .init(),
+                                               finish: false, possession: possession)
+                    continue
+                }
+                let outcome = try XCTUnwrap(stop.foulOutcome(for: user))
+                XCTAssertThrowsError(try season.coachPeriod(fixture: fixture, period: 4, plan: call,
+                                                           finish: true, possession: possession))
+                _ = try season.coachPeriod(fixture: fixture, period: 4, plan: call, finish: false, possession: possession)
+                let after = try XCTUnwrap(season.courtside)
+                XCTAssertNil(after.currentPlan.tacticalFoul)
+                XCTAssertEqual(after.secondsLeft, stop.secondsLeft - 2)
+                XCTAssertTrue(after.result.playByPlay.starts(with: stop.result.playByPlay))
+                let added = after.result.playByPlay.dropFirst(stop.result.playByPlay.count)
+                XCTAssertEqual(added.first?.kind, .foul)
+                XCTAssertEqual(added.first?.teamID, user)
+                XCTAssertTrue(added.allSatisfy { $0.clockSeconds == after.secondsLeft })
+                let live = after.result.liveStats(upTo: after.result.playByPlay.count)
+                let stats = [live.homeTeam, live.awayTeam]
+                for (box, stat) in zip([after.result.home, after.result.away], stats) {
+                    XCTAssertEqual(stat.fouls, box.fouls)
+                    XCTAssertEqual(stat.ftAttempted, box.freeThrowsAttempted)
+                    XCTAssertEqual(stat.score, box.points)
+                }
+                if outcome == .inbound {
+                    XCTAssertEqual(added.count, 1)
+                    XCTAssertEqual(after.attackingTeamID, rival)
+                    XCTAssertEqual(after.foulOutcome(for: user), .bonus)
+                    if !sawInbound {
+                        season = try JSONDecoder().decode(Season.self, from: JSONEncoder().encode(season))
+                    }
+                    sawInbound = true
+                    continue
+                }
+                let shots = added.filter { $0.kind == .freeThrowMade || $0.kind == .freeThrowMissed }
+                XCTAssertEqual(shots.count, 2)
+                XCTAssertTrue(shots.allSatisfy { $0.teamID == rival && $0.primaryPlayerID == added.first?.secondaryPlayerID })
+                let retained = added.last?.kind == .offensiveRebound
+                XCTAssertEqual(after.attackingTeamID, retained ? rival : user)
+                sawBoard = sawBoard || retained
+                if sawInbound && sawBoard && sawOffense {
+                    var restored = try JSONDecoder().decode(Season.self, from: JSONEncoder().encode(season))
+                    let report = try restored.simulateNextDay()
+                    XCTAssertEqual(report.results, try season.simulateNextDay().results)
+                    let result = try XCTUnwrap(report.userResult)
+                    XCTAssertTrue(result.playByPlay.starts(with: after.result.playByPlay))
+                    XCTAssertFalse(result.playByPlay.dropFirst(after.result.playByPlay.count).contains { $0.text.hasPrefix("战术犯规") })
+                    return
+                }
+                break
+            }
+        }
+        XCTFail("Expected a foul to give, free throws and an offensive rebound")
+    }
+
     func testClockCallsSpendTimeOnceAndSurviveResume() throws {
         var start = try Season(roster: .bundled())
         let fixture = try XCTUnwrap(start.nextFixture)

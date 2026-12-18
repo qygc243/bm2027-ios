@@ -28,16 +28,37 @@ public struct PeriodPlan: Codable, Equatable, Sendable {
     public var scorerID: Int?
     public var pressureID: Int?
     public var timing: Timing?
+    public var tacticalFoul: Bool?
 
     public init(attack: Attack = .balanced, defense: Defense = .balanced,
                 pace: Pace = .normal, scorerID: Int? = nil, pressureID: Int? = nil,
-                timing: Timing? = nil) {
+                timing: Timing? = nil, tacticalFoul: Bool? = nil) {
         self.attack = attack
         self.defense = defense
         self.pace = pace
         self.scorerID = scorerID
         self.pressureID = pressureID
         self.timing = timing
+        self.tacticalFoul = tacticalFoul
+    }
+}
+
+public enum TacticalFoul: String, Sendable {
+    case inbound = "对方边线球"
+    case bonus = "对方两罚"
+
+    public static let seconds = 2
+
+    static func outcome(events: [PlayByPlayEvent], period: Int, defending: Int) -> TacticalFoul {
+        let limit = period > 4 ? 3 : 4
+        var count = 0
+        for event in events.reversed() {
+            guard event.period == period else { break }
+            guard event.kind == .foul, event.teamID == defending else { continue }
+            count += 1
+            if event.clockSeconds <= 120 || count >= limit { return .bonus }
+        }
+        return .inbound
     }
 }
 
@@ -55,7 +76,16 @@ public struct CourtsideBreak: Codable, Sendable {
     public var currentPlan: PeriodPlan {
         var plan = latePlans?[plans.count]?.last ?? plans.last ?? PeriodPlan()
         plan.timing = nil
+        plan.tacticalFoul = nil
         return plan
+    }
+
+    public func foulOutcome(for teamID: Int) -> TacticalFoul? {
+        guard inPossessionMode, possessionRule == .liveRebounds, secondsLeft > TacticalFoul.seconds,
+              result.fixture.includes(teamID), attackingTeamID == result.fixture.opponent(of: teamID) else { return nil }
+        let box = teamID == result.home.teamID ? result.home : result.away
+        guard box.players.contains(where: { $0.minutes > 0 && $0.fouls < 6 }) else { return nil }
+        return TacticalFoul.outcome(events: result.playByPlay, period: nextPeriod, defending: teamID)
     }
 
     public var canChooseTiming: Bool { inPossessionMode && possessionRule == .liveRebounds }

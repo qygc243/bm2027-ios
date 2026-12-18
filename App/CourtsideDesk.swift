@@ -14,6 +14,7 @@ struct CourtsideDesk: View {
     @State private var pauseAtTwoMinutes = false
     @State private var choosingPressure = false
     @State private var timing = PeriodPlan.Timing.normal
+    @State private var foul = false
 
     private var played: GameResult? { season.courtside?.result }
     private var home: Bool { team.id == fixture.homeID }
@@ -23,11 +24,13 @@ struct CourtsideDesk: View {
     private var inClutch: Bool { season.courtside?.inPossessionMode == true }
     private var offense: Bool { season.courtside?.attackingTeamID == team.id }
     private var advanceTitle: String {
+        if foul { return "执行犯规" }
         if inClutch { return offense ? "执行进攻" : "执行防守" }
         return period >= 4 && pauseAtTwoMinutes ? "打到 2:00" : "开始" + periodTitle
     }
     private var saveHint: String {
         if game.busy { return game.status }
+        if foul { return "仅本回合生效 · 每回合自动保存" }
         if inClutch { return "每回合自动保存 · 罚球随本次出手结算" }
         return played == nil ? "每节自动保存 · 战术仅本场有效" : "本节已保存 · 返回启动页后可继续"
     }
@@ -44,6 +47,7 @@ struct CourtsideDesk: View {
                 Button("重置") {
                     plan = PeriodPlan(pace: inClutch ? plan.pace : .normal)
                     timing = .normal
+                    foul = false
                 }
                     .font(.subheadline.bold()).foregroundStyle(Theme.mint)
                     .frame(minWidth: 44, minHeight: 44)
@@ -78,6 +82,7 @@ struct CourtsideDesk: View {
                 }
                 .onChange(of: season.courtside?.nextPossession) { _ in
                     timing = .normal
+                    foul = false
                     proxy.scrollTo("score", anchor: .top)
                 }
             }
@@ -107,7 +112,7 @@ struct CourtsideDesk: View {
             Button("取消", role: .cancel) {}
             Button("确认托管") { advance(true) }
         } message: {
-            Text("剩余时间和加时沿用当前战术，不再暂停。出手时机交给教练。")
+            Text("剩余时间和加时沿用当前战术，不再暂停。取消本回合的出手时机和战术犯规指令。")
         }
     }
 
@@ -123,6 +128,7 @@ struct CourtsideDesk: View {
         let pause = number >= 4 && pauseAtTwoMinutes && !finish
         var decision = plan
         if !finish && offense && timing != .normal { decision.timing = timing }
+        if !finish && foul { decision.tacticalFoul = true }
         Task { await game.coachPeriod(fixture, period: number, plan: decision, finish: finish,
                                       pauseAtTwoMinutes: pause, possession: possession) }
     }
@@ -264,10 +270,26 @@ struct CourtsideDesk: View {
                 }
                 .accessibilityIdentifier("coach-pressure")
             }
-            Text(guidance)
-                .font(.caption).foregroundStyle(Theme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            if let outcome = season.courtside?.foulOutcome(for: team.id) {
+                Toggle(isOn: $foul) {
+                    HStack {
+                        Text("战术犯规").font(.subheadline.bold())
+                        Spacer(minLength: 4)
+                        Text("\(TacticalFoul.seconds) 秒 · \(outcome.rawValue)").font(.caption.bold())
+                    }
+                    .foregroundStyle(foul ? Theme.gold : Theme.ink)
+                }
+                .tint(Theme.gold)
+                .padding(.horizontal, 12).frame(minHeight: 52)
+                .background(foul ? Theme.warm : Theme.tab, in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityIdentifier("coach-foul")
+            }
+            if !foul {
+                Text(guidance)
+                    .font(.caption).foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(14).deskCard()
     }

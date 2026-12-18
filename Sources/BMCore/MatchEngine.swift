@@ -367,6 +367,7 @@ enum MatchEngine {
         var step = 0
         while liveClock.map({ $0 > 0 }) ?? (step < totalSteps) {
             step += 1
+            var foul: TacticalFoul?
             let elapsed = Double(durationSeconds) * Double(step) / Double(totalSteps + 1)
             let start = decisionIndex == 0 ? 120 : recorder.clockSeconds
             recorder.clockSeconds = liveClock ?? (durationSeconds - Int(elapsed.rounded()))
@@ -384,7 +385,11 @@ enum MatchEngine {
                 else { away.instructions = decision }
                 let userAttacks = homeAttacks == (home.box.teamID == coaching.teamID)
                 let timing = userAttacks ? decision.timing ?? .normal : .normal
-                if liveClock != nil || timing != .normal {
+                if !userAttacks && decision.tacticalFoul == true {
+                    foul = TacticalFoul.outcome(events: recorder.events, period: number, defending: coaching.teamID)
+                    recorder.clockSeconds = max(0, start - TacticalFoul.seconds)
+                    liveClock = recorder.clockSeconds
+                } else if liveClock != nil || timing != .normal {
                     let normal = Int((Double(durationSeconds) / Double(totalSteps + 1)).rounded())
                     let cost = timing.seconds(normal: normal, secondChance: recorder.retainedBall)
                     recorder.clockSeconds = max(0, start - cost)
@@ -395,9 +400,9 @@ enum MatchEngine {
                 decisionIndex += 1
             }
             if homeAttacks {
-                possession(offense: &home, defense: &away, recorder: &recorder, random: &random)
+                possession(offense: &home, defense: &away, foul: foul, recorder: &recorder, random: &random)
             } else {
-                possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
+                possession(offense: &away, defense: &home, foul: foul, recorder: &recorder, random: &random)
             }
             if rule == .alternating || !recorder.retainedBall { homeAttacks.toggle() }
         }
@@ -422,9 +427,25 @@ enum MatchEngine {
     private static func possession(
         offense: inout Side,
         defense: inout Side,
+        foul: TacticalFoul?,
         recorder: inout PlayRecorder,
         random: inout GameRandom
     ) {
+        if let foul, let fouler = creditFoul(to: &defense, random: &random) {
+            let sc = scores(offense: offense, defense: defense)
+            let shooter = offense.choose(offense.usage, random: &random)
+            let handler = offense.roster[shooter].player
+            let call = foul == .bonus ? "送 \(handler.name) 上罚球线，两次罚球" : "对方边线发球"
+            recorder.emit(teamID: defense.box.teamID, primary: fouler, secondary: handler, kind: .foul,
+                          homeScore: sc.home, awayScore: sc.away, text: "战术犯规，\(call)", highlight: true)
+            if foul == .bonus {
+                freeThrows(2, shooter: shooter, offense: &offense, defense: &defense,
+                           recorder: &recorder, random: &random)
+            } else {
+                recorder.retainedBall = true
+            }
+            return
+        }
         if random.unit() < 0.13 {
             let offender = offense.choose(offense.usage, random: &random)
             offense.box.players[offender].turnovers += 1

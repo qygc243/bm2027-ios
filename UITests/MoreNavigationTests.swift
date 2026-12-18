@@ -572,6 +572,7 @@ final class MoreNavigationTests: XCTestCase {
         let clock = app.staticTexts["coach-clock"]
         XCTAssertTrue(clock.waitForExistence(timeout: 30))
         XCTAssertEqual(clock.label, "2:00")
+        var usedFoul = false
         func step() {
             let attacking = play.label.contains("进攻")
             let option = app.buttons[attacking ? "三分" : "护框"]
@@ -583,6 +584,15 @@ final class MoreNavigationTests: XCTestCase {
                 if !quick.isHittable { app.swipeUp(velocity: .slow) }
                 quick.tap()
                 XCTAssertTrue(quick.isSelected)
+            } else {
+                let toggle = app.switches["coach-foul"].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+                if !toggle.isHittable || toggle.frame.maxY > play.frame.minY {
+                    app.swipeUp(velocity: .slow)
+                }
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+                XCTAssertEqual(play.label, "执行犯规")
+                usedFoul = true
             }
             let image = XCTAttachment(screenshot: app.screenshot())
             image.name = attacking ? "关键进攻" : "关键防守"
@@ -593,16 +603,17 @@ final class MoreNavigationTests: XCTestCase {
             let changed = NSPredicate(format: "label != %@", prior)
             let update = XCTNSPredicateExpectation(predicate: changed, object: clock)
             XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 30), .completed)
-            if attacking {
-                let seconds = prior.split(separator: ":").compactMap { Int($0) }
-                let left = seconds[0] * 60 + seconds[1] - 5
-                XCTAssertEqual(clock.label, String(format: "%d:%02d", left / 60, left % 60))
-            }
-            let retained = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '拼下前场篮板'")).count > 0
+            let seconds = prior.split(separator: ":").compactMap { Int($0) }
+            let left = seconds[0] * 60 + seconds[1] - (attacking ? 5 : 2)
+            XCTAssertEqual(clock.label, String(format: "%d:%02d", left / 60, left % 60))
+            XCTAssertNotEqual(play.label, "执行犯规")
+            let retained = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '拼下前场篮板' OR label CONTAINS '边线发球'")).count > 0
             XCTAssertEqual(play.label.contains("进攻"), retained ? attacking : !attacking)
         }
         step()
         step()
+        for _ in 0..<5 where !usedFoul { step() }
+        XCTAssertTrue(usedFoul)
         let saved = clock.label
         app.terminate()
         app.launchArguments = ["-debugLaunchHome"]

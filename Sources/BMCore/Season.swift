@@ -1550,6 +1550,9 @@ public struct Season: Codable, Sendable {
             guard !finish, let courtside, courtside.canChooseTiming,
                   courtside.attackingTeamID == userTeamID else { throw GameError.unsupportedSave }
         }
+        if plan.tacticalFoul == true {
+            guard !finish, courtside?.foulOutcome(for: userTeamID) != nil else { throw GameError.unsupportedSave }
+        }
         if let id = plan.scorerID, !courtsideRotation.contains(where: { $0.id == id }) {
             throw GameError.playerNotOnUserTeam
         }
