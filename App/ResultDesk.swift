@@ -12,7 +12,11 @@ struct ResultDesk: View {
     @EnvironmentObject private var game: GameController
     @Environment(\.dismiss) private var dismiss
     @State private var showingOpponent = false
-    @State private var reviewing = false
+    private struct Review: Identifiable {
+        let progress: Double?
+        var id: Double { progress ?? -1 }
+    }
+    @State private var review: Review?
     @State private var sortColumn: BoxScoreColumn?
 
     var body: some View {
@@ -25,6 +29,11 @@ struct ResultDesk: View {
             if let home = season.team(result.home.teamID), let away = season.team(result.away.teamID) {
                 scoreboard(result, home: home, away: away)
                 if let player = result.playerOfGame { standout(player) }
+                if let flow = GameFlow(result) {
+                    FlowCard(flow: flow, home: home, away: away, userID: team.id) {
+                        review = Review(progress: $0)
+                    }
+                }
                 teamStats(home: home, away: away)
                 let selected = showingOpponent ? result.fixture.opponent(of: team.id) : team.id
                 let box = selected == result.home.teamID ? result.home : result.away
@@ -33,12 +42,15 @@ struct ResultDesk: View {
                     sortColumn = nil
                 }
                 boxScore(box)
-                DeskButton(result.playByPlay.isEmpty ? "分节回顾" : "逐回合文字回放", icon: "play.fill", primary: true) { reviewing = true }
-                    .fullScreenCover(isPresented: $reviewing) {
+                DeskButton(result.playByPlay.isEmpty ? "分节回顾" : "逐回合文字回放", icon: "play.fill", primary: true) {
+                    review = Review(progress: nil)
+                }
+                    .fullScreenCover(item: $review) { point in
                         if result.playByPlay.isEmpty {
                             PeriodReview(result: result, home: home, away: away)
                         } else {
-                            LiveReplaySheet(season: season, team: team, result: result, startLive: false)
+                            LiveReplaySheet(season: season, team: team, result: result, startLive: false,
+                                            initialProgress: point.progress)
                                 .environmentObject(assets)
                                 .environmentObject(avatars)
                                 .environmentObject(themeStore)
@@ -47,6 +59,7 @@ struct ResultDesk: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("result-\(themeStore.revision)")
     }
 
@@ -438,6 +451,96 @@ private enum BoxScoreColumn: CaseIterable, Identifiable, Equatable {
 
     private func text(value: Int, attempts: Int) -> String {
         isShot ? "\(value)-\(attempts)" : String(value)
+    }
+}
+
+private struct FlowCard: View {
+    let flow: GameFlow
+    let home: Team
+    let away: Team
+    let userID: Int
+    let open: (Double) -> Void
+
+    var body: some View {
+        let colors = Theme.sideColors(left: home, right: away, userTeamID: userID)
+        VStack(spacing: 10) {
+            HStack {
+                Text("比赛走势").font(.subheadline.bold())
+                Spacer()
+                Text("交替领先 \(flow.changes) 次").foregroundStyle(Theme.muted)
+            }
+            HStack {
+                Text("\(home.code)  最大领先 \(flow.homePeak)").foregroundStyle(colors.0)
+                Spacer()
+                Text("\(away.code)  最大领先 \(flow.awayPeak)").foregroundStyle(colors.1)
+            }
+            chart(colors.0, colors.1)
+            HStack {
+                Text("关键节点").font(.subheadline.bold())
+                Spacer()
+                Text("点击定位回放").foregroundStyle(Theme.muted)
+            }
+            .padding(.top, 4)
+            ForEach(flow.moments.indices, id: \.self) { index in
+                let moment = flow.moments[index]
+                let event = moment.event
+                let local = event.teamID == home.id
+                let label = moment.runPoints.map { "连得 \($0) 分" } ?? "最后一次取得领先"
+                Button { open(moment.progress) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text((local ? home.name : away.name) + " · " + label)
+                                .font(.subheadline.bold()).foregroundStyle(local ? colors.0 : colors.1)
+                            Text("\(event.periodLabel)  \(event.clockText)     \(event.homeScore) : \(event.awayScore)")
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "play.circle").font(.title3)
+                    }
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 12).frame(minHeight: 58)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(moment.runPoints == nil ? "flow-lead" : "flow-run-\(event.teamID)")
+            }
+        }
+        .font(.caption.weight(.semibold)).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.75).padding(14).deskCard()
+    }
+
+    private func chart(_ top: Color, _ bottom: Color) -> some View {
+        let total = CGFloat(flow.duration)
+        let peak = CGFloat(max(1, flow.homePeak, flow.awayPeak))
+        return VStack(spacing: 4) {
+            Canvas { context, size in
+                let mid = size.height / 2
+                let scale = size.width / total
+                for slice in flow.segments where slice.lead != 0 {
+                    let height = CGFloat(abs(slice.lead)) / peak * mid
+                    let bar = CGRect(x: CGFloat(slice.start) * scale,
+                                     y: slice.lead > 0 ? mid - height : mid,
+                                     width: CGFloat(slice.end - slice.start) * scale, height: height)
+                    context.fill(Path(bar), with: .color(slice.lead > 0 ? top : bottom))
+                }
+                context.fill(Path(CGRect(x: 0, y: mid, width: size.width, height: 1)), with: .color(Theme.muted))
+                for second in stride(from: 720, through: min(2880, flow.duration - 1), by: 720) {
+                    let bar = CGRect(x: CGFloat(second) * scale, y: 0, width: 1, height: size.height)
+                    context.fill(Path(bar), with: .color(Theme.line))
+                }
+            }
+            .frame(height: 76)
+            GeometryReader { geo in
+                ForEach(0..<4, id: \.self) { quarter in
+                    Text("Q\(quarter + 1)")
+                        .position(x: geo.size.width * CGFloat(720 * quarter + 360) / total, y: 8)
+                }
+                if flow.duration > 2880 {
+                    Text("OT").position(x: geo.size.width * (1 + 2880 / total) / 2, y: 8)
+                }
+            }
+            .font(.caption2.bold()).foregroundStyle(Theme.muted).frame(height: 16)
+        }
+        .accessibilityHidden(true)
     }
 }
 

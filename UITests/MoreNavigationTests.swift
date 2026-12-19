@@ -8,8 +8,8 @@ final class MoreNavigationTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-debugMore"]
+        // launch() replaces any existing process. Leave teardown to XCTest after the navigation assertions.
         app.launch()
-        defer { app.terminate() }
         let entry = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label == %@", "more-entry-" + title, title)
         ).firstMatch
@@ -94,8 +94,10 @@ final class MoreNavigationTests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         app.alerts.buttons["取消"].tap()
-        XCTAssertTrue(year.isHittable)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: year)
+        wait(for: [ready], timeout: 10)
         year.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '本届名单已替换'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 8))
@@ -434,9 +436,21 @@ final class MoreNavigationTests: XCTestCase {
             shot(scope)
         }
         app.buttons["排名"].firstMatch.tap()
-        app.buttons["全联盟"].firstMatch.tap()
+        let allTeams = app.buttons["全联盟"].firstMatch
+        XCTAssertTrue(allTeams.waitForExistence(timeout: 5))
+        allTeams.tap()
+        XCTAssertTrue(app.buttons["standing-BOS"].waitForExistence(timeout: 5))
         let row = app.buttons["standing-LAL"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            if row.exists && row.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "全联盟排名滚动后应可点击湖人")
+        let tab = app.buttons["更多"].firstMatch
+        if row.frame.maxY >= tab.frame.minY {
+            app.swipeUp(velocity: .slow)
+            XCTAssertLessThan(row.frame.maxY, tab.frame.minY)
+        }
         row.tap()
         XCTAssertTrue(app.buttons["team-profile-阵容"].waitForExistence(timeout: 5), "点排名里的球队应打开球队详情")
         XCTAssertTrue(app.buttons["team-profile-player-0"].exists)
@@ -532,6 +546,208 @@ final class MoreNavigationTests: XCTestCase {
         first.tap()
         let original = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '存档 1 ·'")).firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 10))
+    }
+
+    func testClutchTripAndResume() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launchArguments = ["-debugHome"]
+        app.launch()
+        defer { app.terminate() }
+        let open = app.buttons["coach-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let play = app.buttons["coach-next"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        for i in 1...3 {
+            play.tap()
+            XCTAssertTrue(app.staticTexts["Q\(i)"].waitForExistence(timeout: 30))
+        }
+        let toggle = app.switches["coach-clutch"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.5)).tap()
+        XCTAssertTrue(play.label.contains("2:00"))
+        play.tap()
+        let clock = app.staticTexts["coach-clock"]
+        XCTAssertTrue(clock.waitForExistence(timeout: 30))
+        XCTAssertEqual(clock.label, "2:00")
+        var usedFoul = false
+        func step() {
+            let attacking = play.label.contains("进攻")
+            let option = app.buttons[attacking ? "三分" : "护框"]
+            if !option.isHittable { app.swipeUp(velocity: .slow) }
+            option.tap()
+            XCTAssertTrue(option.isSelected)
+            if attacking {
+                let quick = app.buttons["抢攻"]
+                if !quick.isHittable { app.swipeUp(velocity: .slow) }
+                quick.tap()
+                XCTAssertTrue(quick.isSelected)
+            } else {
+                let toggle = app.switches["coach-foul"].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+                if !toggle.isHittable || toggle.frame.maxY > play.frame.minY {
+                    app.swipeUp(velocity: .slow)
+                }
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+                XCTAssertEqual(play.label, "执行犯规")
+                usedFoul = true
+            }
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = attacking ? "关键进攻" : "关键防守"
+            image.lifetime = .keepAlways
+            add(image)
+            let prior = clock.label
+            play.tap()
+            let changed = NSPredicate(format: "label != %@", prior)
+            let update = XCTNSPredicateExpectation(predicate: changed, object: clock)
+            XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 30), .completed)
+            let seconds = prior.split(separator: ":").compactMap { Int($0) }
+            let left = seconds[0] * 60 + seconds[1] - (attacking ? 5 : 2)
+            XCTAssertEqual(clock.label, String(format: "%d:%02d", left / 60, left % 60))
+            XCTAssertNotEqual(play.label, "执行犯规")
+            let retained = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '拼下前场篮板' OR label CONTAINS '边线发球'")).count > 0
+            XCTAssertEqual(play.label.contains("进攻"), retained ? attacking : !attacking)
+        }
+        step()
+        step()
+        for _ in 0..<5 where !usedFoul { step() }
+        XCTAssertTrue(usedFoul)
+        let saved = clock.label
+        app.terminate()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        let resume = app.buttons["继续临场执教"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        resume.tap()
+        XCTAssertTrue(clock.waitForExistence(timeout: 15))
+        XCTAssertEqual(clock.label, saved)
+        app.buttons["coach-finish"].tap()
+        app.buttons["确认托管"].tap()
+        XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
+    }
+
+    func testMinuteAdjustmentAndReplayMoment() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launchArguments = ["-debugHome"]
+        app.launch()
+        let open = app.buttons["coach-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        let play = app.buttons["coach-next"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        play.tap()
+        XCTAssertTrue(app.staticTexts["累计战况"].waitForExistence(timeout: 30))
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<6 {
+                if element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 90 { break }
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(element.isHittable)
+        }
+        func capture(_ title: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let rotation = app.buttons["coach-rotation"]
+        reveal(rotation)
+        rotation.tap()
+        let minus = app.buttons["rotation-PG-minus"]
+        XCTAssertTrue(minus.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(minus.frame.width, 44)
+        minus.tap()
+        XCTAssertTrue(app.staticTexts["首发 -1 分钟"].waitForExistence(timeout: 5))
+        capture("本节轮换")
+        app.buttons["rotation-apply"].tap()
+        XCTAssertTrue(rotation.waitForExistence(timeout: 8))
+        XCTAssertTrue(rotation.label.contains("已调整"))
+        play.tap()
+        XCTAssertTrue(app.staticTexts["Q2"].waitForExistence(timeout: 30))
+        reveal(rotation)
+        XCTAssertTrue(rotation.label.contains("默认分配"))
+        app.buttons["coach-finish"].tap()
+        app.buttons["确认托管"].tap()
+        XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
+        let moment = app.buttons["flow-lead"]
+        XCTAssertTrue(moment.waitForExistence(timeout: 10), app.debugDescription)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(moment.isHittable)
+        let parts = moment.label.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+        let clock = try XCTUnwrap(parts.first { $0.count == 5 && $0.contains(":") })
+        capture("战报走势")
+        moment.tap()
+        XCTAssertTrue(app.staticTexts["逐回合回放"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "· " + clock)).firstMatch.exists)
+        capture("节点回放")
+    }
+
+    func testCourtsideResumeAndFinish() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launchArguments = ["-debugHome"]
+        app.launch()
+        defer { app.terminate() }
+        let open = app.buttons["coach-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let play = app.buttons["coach-next"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        app.buttons["三分"].tap()
+        app.buttons["扑外线"].tap()
+        app.buttons["提速"].tap()
+        XCTAssertTrue(app.buttons["三分"].isSelected)
+        XCTAssertGreaterThanOrEqual(play.frame.height, 44)
+        XCTAssertLessThanOrEqual(play.frame.maxX, app.frame.maxX - 15)
+        func capture(_ title: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        capture("战术板")
+        play.tap()
+        XCTAssertTrue(app.staticTexts["累计战况"].waitForExistence(timeout: 30))
+        app.terminate()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launch()
+        let resume = app.buttons["继续临场执教"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        resume.tap()
+        XCTAssertTrue(app.staticTexts["累计战况"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["三分"].isSelected)
+        XCTAssertTrue(play.label.contains("第 2 节"))
+        capture("首节回顾")
+        app.buttons["冲筐"].tap()
+        let pressure = app.buttons["coach-pressure"]
+        if !pressure.isHittable { app.swipeUp(velocity: .slow) }
+        pressure.tap()
+        let candidate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pressure-player-'")).firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 10))
+        capture("重点盯防")
+        let selected = candidate.identifier
+        candidate.tap()
+        XCTAssertTrue(pressure.waitForExistence(timeout: 8))
+        XCTAssertFalse(pressure.label.contains("不指定"))
+        play.tap()
+        XCTAssertTrue(app.staticTexts["Q2"].waitForExistence(timeout: 30))
+        if !pressure.isHittable { app.swipeUp(velocity: .slow) }
+        pressure.tap()
+        XCTAssertTrue(app.buttons[selected].waitForExistence(timeout: 10))
+        app.buttons["pressure-clear"].tap()
+        XCTAssertTrue(pressure.waitForExistence(timeout: 8))
+        XCTAssertTrue(pressure.label.contains("不指定"))
+        app.buttons["coach-finish"].tap()
+        app.buttons["确认托管"].tap()
+        XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
+        capture("终场战报")
     }
 
     func testLiveReplayHeaderStaysStillAcrossUpdates() {

@@ -10,6 +10,7 @@ public actor GameStore {
     private struct AdvanceJournal: Codable {
         let revision: UUID
         let steps: Int
+        let possessionRule: PossessionRule?
     }
 
     private struct LegacySave: Decodable {
@@ -108,7 +109,9 @@ public actor GameStore {
         if FileManager.default.fileExists(atPath: journalURL.path),
            let journal = try? JSONDecoder().decode(AdvanceJournal.self, from: Data(contentsOf: journalURL)),
            journal.revision == savedRevision, (1...league.season.yearLastDay + 2).contains(journal.steps) {
-            for _ in 0..<journal.steps { _ = try league.season.simulateNextDay() }
+            for _ in 0..<journal.steps {
+                _ = try league.season.simulateNextDay(possessionRule: journal.possessionRule ?? .alternating)
+            }
             try persist(league)
         }
         current = league
@@ -120,7 +123,7 @@ public actor GameStore {
         var season = league.season
         let report = try season.simulateNextDay()
         league.season = season
-        let journal = AdvanceJournal(revision: revision, steps: unsavedSteps + 1)
+        let journal = AdvanceJournal(revision: revision, steps: unsavedSteps + 1, possessionRule: .liveRebounds)
         try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
         unsavedSteps = journal.steps
         current = league
@@ -140,6 +143,29 @@ public actor GameStore {
         league.season = season
         try persist(league)
         return (season, result)
+    }
+
+    public func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan,
+                            finish: Bool = false, pauseAtTwoMinutes: Bool = false,
+                            possession: Int? = nil) throws -> (season: Season, result: GameResult?) {
+        var league = try loadLeague()
+        guard league.season.nextFixture == fixture else { throw GameError.unsupportedSave }
+        var selected = plan
+        let pregameTarget = plan.pressureID.map { id in
+            league.season.day < fixture.day && league.season.courtsideOpponents.contains { $0.id == id }
+        } ?? false
+        while league.season.day < fixture.day {
+            let day = league.season.day
+            _ = try league.season.simulateNextDay()
+            guard league.season.day > day else { throw GameError.seasonNotFinished }
+        }
+        if pregameTarget, !league.season.courtsideOpponents.contains(where: { $0.id == selected.pressureID }) {
+            selected.pressureID = nil
+        }
+        let report = try league.season.coachPeriod(fixture: fixture, period: period, plan: selected, finish: finish,
+                                                  pauseAtTwoMinutes: pauseAtTwoMinutes, possession: possession)
+        try persist(league)
+        return (league.season, report?.userResult)
     }
 
     public func setRotation(_ slots: [RotationSlot]) throws -> Season {

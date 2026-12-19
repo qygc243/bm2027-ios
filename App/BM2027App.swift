@@ -150,6 +150,7 @@ final class GameController: ObservableObject {
     @Published var secondRoundGate: SecondRoundGateState?
     @Published var teamSection: TeamSection = .overview
     @Published var selectedResult: GameResult?
+    @Published var showCourtside = false
     @Published var liveReplayResult: GameResult?
     @Published var summary: AdvanceSummary?
     private var pendingRotation: [RotationSlot]?
@@ -558,6 +559,19 @@ final class GameController: ObservableObject {
             let simulation = try await store.simulate(through: day)
             season = simulation.season
             selectedResult = simulation.result
+        }
+    }
+
+    func coachPeriod(_ fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool,
+                     pauseAtTwoMinutes: Bool, possession: Int?) async {
+        await perform("正在模拟并保存…") {
+            let update = try await store.coachPeriod(fixture: fixture, period: period, plan: plan, finish: finish,
+                                                     pauseAtTwoMinutes: pauseAtTwoMinutes, possession: possession)
+            season = update.season
+            if let final = update.result {
+                showCourtside = false
+                selectedResult = final
+            }
         }
     }
 
@@ -1213,6 +1227,11 @@ struct Dashboard: View {
                         }
                         .environmentObject(game)
                         .transition(.opacity)
+                    } else if (game.showCourtside || season.courtside != nil),
+                              let fixture = season.nextFixture,
+                              let opponent = season.team(fixture.opponent(of: team.id)) {
+                        CourtsideDesk(season: season, fixture: fixture, team: team, opponent: opponent, game: game)
+                            .id(fixture.id)
                     } else {
                         dashboardPresentedContent(season: season, team: team)
                         .id(game.activeSlot)
@@ -1277,6 +1296,7 @@ struct Dashboard: View {
             tabPageScrollOffset = 0
             tabPageScrollOrigin = nil
         }
+        .onChange(of: game.showCourtside) { _ in tabPageScrollOffset = 0 }
         .onChange(of: game.teamSection) { _ in
             tabPageScrollOffset = 0
             tabPageScrollOrigin = nil

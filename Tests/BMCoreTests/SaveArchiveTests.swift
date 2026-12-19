@@ -82,6 +82,26 @@ final class SaveArchiveTests: XCTestCase {
         return (GameStore(url: url), dir)
     }
 
+    func testLegacyInterruptedAdvanceUsesOriginalPossessionRules() async throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("season-v1.json")
+        let journal = url.appendingPathExtension("advance")
+        var legacy = try await store.startNewLeague(options: .init(seed: 9)).season
+        for _ in 0..<3 {
+            _ = try await store.simulateNextDay()
+            _ = try legacy.simulateNextDay(possessionRule: .alternating)
+        }
+        let current = try await store.load()
+        XCTAssertNotEqual(current.results, legacy.results)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: journal)) as? [String: Any])
+        object.removeValue(forKey: "possessionRule")
+        try JSONSerialization.data(withJSONObject: object).write(to: journal)
+        let restored = try await GameStore(url: url).load()
+        XCTAssertEqual(restored.results, legacy.results)
+        XCTAssertEqual(restored.random.state, legacy.random.state)
+    }
+
     func testInterruptedAdvanceAndStaleJournal() async throws {
         let (store, dir) = makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
