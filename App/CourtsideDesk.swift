@@ -13,6 +13,7 @@ struct CourtsideDesk: View {
     @State private var showOpponent = true
     @State private var pauseAtTwoMinutes = false
     @State private var choosingPressure = false
+    @State private var choosingMinutes = false
     @State private var timing = PeriodPlan.Timing.normal
     @State private var foul = false
 
@@ -81,6 +82,7 @@ struct CourtsideDesk: View {
                     proxy.scrollTo("score", anchor: .top)
                 }
                 .onChange(of: season.courtside?.nextPossession) { _ in
+                    plan.starterMinutes = nil
                     timing = .normal
                     foul = false
                     proxy.scrollTo("score", anchor: .top)
@@ -108,11 +110,17 @@ struct CourtsideDesk: View {
         }
         .swipeBackToDismiss(enabled: !game.busy, leave)
         .sheet(isPresented: $choosingPressure) { pressurePicker }
+        .sheet(isPresented: $choosingMinutes) {
+            RotationSheet(title: periodTitle, pairs: season.courtsidePairs, players: rotation,
+                          box: own, selection: plan.starterMinutes ?? [:]) { minutes in
+                plan.starterMinutes = minutes.isEmpty ? nil : minutes
+            }
+        }
         .alert("托管到终场？", isPresented: $confirmFinish) {
             Button("取消", role: .cancel) {}
             Button("确认托管") { advance(true) }
         } message: {
-            Text("剩余时间和加时沿用当前战术，不再暂停。取消本回合的出手时机和战术犯规指令。")
+            Text("剩余时间和加时沿用当前战术，不再暂停。轮换调整仅本节生效，取消本回合的出手时机和战术犯规指令。")
         }
     }
 
@@ -269,6 +277,12 @@ struct CourtsideDesk: View {
                     assignment("重点盯防", name: target?.name ?? "不指定")
                 }
                 .accessibilityIdentifier("coach-pressure")
+            }
+            if !inClutch, !season.courtsidePairs.isEmpty {
+                Button { choosingMinutes = true } label: {
+                    assignment("本节轮换", name: plan.starterMinutes.map { "已调整 \($0.count) 个位置" } ?? "默认分配")
+                }
+                .accessibilityIdentifier("coach-rotation")
             }
             if let outcome = season.courtside?.foulOutcome(for: team.id) {
                 Toggle(isOn: $foul) {
@@ -449,5 +463,97 @@ struct CourtsideDesk: View {
             Text(threes).frame(width: 45)
         }
         .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 32)
+    }
+}
+
+private struct RotationSheet: View {
+    let title: String
+    let pairs: [PeriodRotation]
+    let players: [Player]
+    let box: BoxScore?
+    @State var selection: [Int: Int]
+    let apply: ([Int: Int]) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("加减首发时间，替补自动补足。仅本节生效。")
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                    ForEach(pairs) { pair in
+                        let minutes = selection[pair.id] ?? pair.baseline
+                        VStack(spacing: 10) {
+                            HStack {
+                                Text(pair.position.code).bold().foregroundStyle(Theme.mint)
+                                Spacer()
+                                if minutes == pair.baseline {
+                                    Text("默认").foregroundStyle(Theme.muted)
+                                } else {
+                                    Text("首发 \(minutes > pair.baseline ? "+" : "")\(minutes - pair.baseline) 分钟")
+                                        .foregroundStyle(Theme.gold)
+                                }
+                            }
+                            .font(.caption.bold())
+                            HStack(spacing: 10) {
+                                VStack(spacing: 12) {
+                                    row(pair.starterID, role: "首发", minutes: minutes)
+                                    row(pair.reserveID, role: "替补", minutes: pair.duration - minutes)
+                                }
+                                HStack(spacing: 0) {
+                                    step(pair, to: minutes - 1, increase: false)
+                                    Divider().frame(height: 20)
+                                    step(pair, to: minutes + 1, increase: true)
+                                }
+                                .background(Theme.background, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                        }
+                        .padding(14).deskCard()
+                    }
+                    Button("恢复本节默认轮换") { selection.removeAll() }
+                        .font(.subheadline.bold()).foregroundStyle(Theme.mint)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .padding(16).frame(maxWidth: 540)
+            }
+            .background(Theme.background)
+            .foregroundStyle(Theme.ink)
+            .navigationTitle(title + " · 轮换")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { apply(selection); dismiss() }.accessibilityIdentifier("rotation-apply")
+                }
+            }
+        }
+    }
+
+    private func row(_ id: Int, role: String, minutes: Int) -> some View {
+        HStack(spacing: 5) {
+            Text(players.first { $0.id == id }?.name ?? "—").font(.subheadline.bold())
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let line = box?.players.first(where: { $0.id == id }) {
+                Text("\(line.fouls)犯").foregroundStyle(line.fouls >= 4 ? Theme.gold : Theme.muted)
+            }
+            Text(role).foregroundStyle(Theme.muted)
+            Text("\(minutes)′").font(.body.bold()).monospacedDigit().foregroundStyle(Theme.mint)
+                .frame(width: 28, alignment: .trailing)
+        }
+        .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+    }
+
+    private func step(_ pair: PeriodRotation, to value: Int, increase: Bool) -> some View {
+        let enabled = pair.range.contains(value)
+        return Button {
+            selection[pair.id] = value == pair.baseline ? nil : value
+        } label: {
+            Image(systemName: increase ? "plus" : "minus")
+                .font(.headline).foregroundStyle(enabled ? Theme.mint : Theme.muted.opacity(0.35))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+        .accessibilityLabel("\(pair.position.code) 首发" + (increase ? "加一分钟" : "减一分钟"))
+        .accessibilityIdentifier("rotation-\(pair.position.code)-" + (increase ? "plus" : "minus"))
     }
 }

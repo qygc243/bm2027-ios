@@ -61,7 +61,8 @@ enum MatchEngine {
         var score = 0
         var fieldGoalsAttempted = 0
 
-        init(teamID: Int, roster: [Participant], isHome: Bool, coachPlan: TeamCoachPlan? = nil, random: inout GameRandom) {
+        init(teamID: Int, roster: [Participant], isHome: Bool, coachPlan: TeamCoachPlan? = nil,
+             continuing previous: Side? = nil, random: inout GameRandom) {
             self.roster = roster
             self.isHome = isHome
             self.coachPlan = coachPlan
@@ -129,6 +130,14 @@ enum MatchEngine {
             paceRating = roster.reduce(0) {
                 $0 + Double($1.slot.minutes) * (0.6 * Double($1.player.offense) + 0.4 * Double($1.player.rating))
             } / totalMinutes
+            if let previous {
+                playerForms = previous.playerForms
+                shootingForm = previous.shootingForm
+                box = previous.box
+                score = previous.score
+                fieldGoalsAttempted = previous.fieldGoalsAttempted
+                return
+            }
             var forms: [Double] = []
             for _ in roster {
                 forms.append(Self.drawForm(random: &random, standardDeviation: 0.0325))
@@ -143,6 +152,29 @@ enum MatchEngine {
                     starter: $0.slot.starter
                 )
             })
+        }
+
+        mutating func prepare(_ plan: PeriodPlan, period: Int, base: [Participant], random: inout GameRandom) {
+            defer { instructions = plan }
+            guard plan.starterMinutes != nil || roster.map(\.slot) != base.map(\.slot) else { return }
+            var adjusted = base
+            if let minutes = plan.starterMinutes {
+                for pair in PeriodRotation.pairs(base.map(\.slot), period: period) {
+                    guard let starter = minutes[pair.starterID], pair.range.contains(starter),
+                          starter != pair.baseline else { continue }
+                    for i in base.indices where base[i].slot.position == pair.position {
+                        var slot = base[i].slot
+                        let target = slot.starter ? starter : pair.duration - starter
+                        let baseline = slot.starter ? pair.baseline : pair.duration - pair.baseline
+                        box.players[i].minutes += target - baseline
+                        // All selection and strength weights use a 48-minute scale.
+                        slot.minutes = Int((Double(target * 48) / Double(pair.duration)).rounded())
+                        adjusted[i] = Participant(player: base[i].player, slot: slot)
+                    }
+                }
+            }
+            self = Side(teamID: box.teamID, roster: adjusted, isHome: isHome, coachPlan: coachPlan,
+                        continuing: self, random: &random)
         }
 
         private static func selectionWeights(_ roster: [Participant], stat: SelectionStat, exponent: Double) -> [Double] {
@@ -300,8 +332,11 @@ enum MatchEngine {
                     let opponents = fixture.homeID == coaching.teamID ? away : home
                     if !opponents.contains(where: { $0.player.id == target }) { plan.pressureID = nil }
                 }
-                if fixture.homeID == coaching.teamID { local.instructions = plan }
-                else { visitor.instructions = plan }
+                if fixture.homeID == coaching.teamID {
+                    local.prepare(plan, period: number, base: home, random: &random)
+                } else {
+                    visitor.prepare(plan, period: number, base: away, random: &random)
+                }
                 let swing = overtime ? 1 : 3
                 switch plan.pace {
                 case .normal: break
@@ -346,6 +381,13 @@ enum MatchEngine {
                     let opponents = side.isHome ? away.roster : home.roster
                     if let target = opponents.first(where: { $0.player.id == id }) {
                         opening += " · 重点盯防\(target.player.name)"
+                    }
+                }
+                if let minutes = plan.starterMinutes {
+                    for member in side.roster {
+                        if let value = minutes[member.player.id] {
+                            opening += " · \(member.slot.position.code) \(member.player.name) \(value)分钟"
+                        }
                     }
                 }
             }

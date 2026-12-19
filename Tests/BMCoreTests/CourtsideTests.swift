@@ -3,6 +3,75 @@ import XCTest
 @testable import BMCore
 
 final class CourtsideTests: XCTestCase {
+    func testRotationIsLocalToOnePeriodAndSurvivesResume() throws {
+        var season = try Season(roster: .bundled(), seed: 135)
+        let fixture = try XCTUnwrap(season.nextFixture)
+        while season.day < fixture.day { _ = try season.simulateNextDay() }
+        let user = season.userTeamID
+        let slots = season.effectiveRotation(for: user)
+        let pair = try XCTUnwrap(season.courtsidePairs.first)
+        for bad in [[pair.starterID: -1], [pair.starterID: 13], [pair.reserveID: 5], [pair.starterID: pair.baseline]] {
+            XCTAssertThrowsError(try season.coachPeriod(fixture: fixture, period: 1,
+                plan: .init(starterMinutes: bad), finish: false))
+            XCTAssertNil(season.courtside)
+        }
+        let plan = PeriodPlan(starterMinutes: [pair.starterID: 3])
+        var auto = season
+        let expected = try XCTUnwrap(auto.coachPeriod(fixture: fixture, period: 1, plan: plan, finish: true)?.userResult)
+        _ = try season.coachPeriod(fixture: fixture, period: 1, plan: plan, finish: false)
+        season = try JSONDecoder().decode(Season.self, from: JSONEncoder().encode(season))
+        let stop = try XCTUnwrap(season.courtside)
+        XCTAssertEqual(stop.plans, [plan])
+        XCTAssertNil(stop.currentPlan.starterMinutes)
+        XCTAssertTrue(stop.result.playByPlay.first?.text.contains(" 3分钟") == true)
+        let result = try XCTUnwrap(season.simulateNextDay().userResult)
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(season.rotation(user), slots)
+        let box = result.home.teamID == user ? result.home : result.away
+        let overtime = box.periods.count - 4
+        XCTAssertEqual(box.minutes, 240 + overtime * 25)
+        for slot in slots {
+            let delta = slot.id == pair.id ? 3 - pair.baseline : slot.id == pair.reserveID ? pair.baseline - 3 : 0
+            XCTAssertEqual(box.players.first { $0.id == slot.id }?.minutes,
+                           slot.minutes + delta + (slot.starter ? overtime * 5 : 0))
+        }
+    }
+
+    func testMinuteSplitsAndUsageOnBothSides() throws {
+        let season = try Season(roster: .bundled())
+        let fixture = try XCTUnwrap(season.nextFixture)
+        func roster(_ team: Int) -> [Participant] {
+            let players = season.roster(team)
+            return season.effectiveRotation(for: team).compactMap { slot in
+                players.first { $0.id == slot.id }.map { Participant(player: $0, slot: slot) }
+            }
+        }
+        let home = roster(fixture.homeID), away = roster(fixture.awayID)
+        for team in [fixture.homeID, fixture.awayID] {
+            let slots = season.effectiveRotation(for: team)
+            let split = (1...4).flatMap { PeriodRotation.pairs(slots, period: $0) }
+            for slot in slots where slot.starter && slot.minutes < 48 {
+                XCTAssertEqual(split.filter { $0.id == slot.id }.map(\.baseline).reduce(0, +), slot.minutes)
+            }
+            let pair = try XCTUnwrap(PeriodRotation.pairs(slots, period: 1).first)
+            func attempts(_ minutes: Int) -> Int {
+                let plan = PeriodPlan(starterMinutes: [pair.id: minutes])
+                let coaching = GameCoaching(teamID: team, plans: [plan], stopAtBreak: true)
+                var total = 0
+                for seed in 1...200 {
+                    var rng = GameRandom(state: UInt64(seed))
+                    let result = MatchEngine.play(fixture, home: home, away: away, coaching: coaching, random: &rng)
+                    let box = result.home.teamID == team ? result.home : result.away
+                    total += box.players.first { $0.id == pair.reserveID }?.attempted ?? 0
+                }
+                return total
+            }
+            let limited = attempts(11), featured = attempts(2)
+            print("team \(team) reserve attempts in 200 quarters: 1 minute \(limited), 10 minutes \(featured)")
+            XCTAssertGreaterThan(featured, limited * 3)
+        }
+    }
+
     func testFoulToGiveResetsInOvertime() {
         func foul(_ period: Int, _ clock: Int, _ team: Int = 1) -> PlayByPlayEvent {
             PlayByPlayEvent(id: clock, period: period, clockSeconds: clock, teamID: team,
@@ -471,6 +540,17 @@ final class CourtsideTests: XCTestCase {
                 XCTAssertNil(try season.coachPeriod(fixture: fixture, period: quarter, plan: .init(), finish: false))
             }
             let tie = try XCTUnwrap(season.courtside?.result)
+            var alternate = season
+            let pair = try XCTUnwrap(alternate.courtsidePairs.first)
+            XCTAssertEqual(pair.baseline, 5)
+            let call = PeriodPlan(starterMinutes: [pair.id: 2])
+            let ot = try XCTUnwrap(alternate.coachPeriod(fixture: fixture, period: 5, plan: call, finish: true)?.userResult)
+            let own = ot.home.teamID == season.userTeamID ? ot.home : ot.away
+            let initial = tie.home.teamID == season.userTeamID ? tie.home : tie.away
+            XCTAssertEqual(own.minutes, 240 + (own.periods.count - 4) * 25)
+            let prior = try XCTUnwrap(initial.players.first { $0.id == pair.reserveID })
+            XCTAssertEqual(own.players.first { $0.id == pair.reserveID }?.minutes, prior.minutes + 3)
+            XCTAssertTrue(ot.playByPlay.starts(with: tie.playByPlay))
             XCTAssertEqual(tie.home.points, tie.away.points)
             XCTAssertEqual(tie.home.periods.count, 4)
             let finished = try XCTUnwrap(season.simulateNextDay().userResult)

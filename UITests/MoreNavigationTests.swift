@@ -628,6 +628,66 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
     }
 
+    func testMinuteAdjustmentAndReplayMoment() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launchArguments = ["-debugHome"]
+        app.launch()
+        let open = app.buttons["coach-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        let play = app.buttons["coach-next"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        play.tap()
+        XCTAssertTrue(app.staticTexts["累计战况"].waitForExistence(timeout: 30))
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<6 {
+                if element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 90 { break }
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(element.isHittable)
+        }
+        func capture(_ title: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let rotation = app.buttons["coach-rotation"]
+        reveal(rotation)
+        rotation.tap()
+        let minus = app.buttons["rotation-PG-minus"]
+        XCTAssertTrue(minus.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(minus.frame.width, 44)
+        minus.tap()
+        XCTAssertTrue(app.staticTexts["首发 -1 分钟"].waitForExistence(timeout: 5))
+        capture("本节轮换")
+        app.buttons["rotation-apply"].tap()
+        XCTAssertTrue(rotation.waitForExistence(timeout: 8))
+        XCTAssertTrue(rotation.label.contains("已调整"))
+        play.tap()
+        XCTAssertTrue(app.staticTexts["Q2"].waitForExistence(timeout: 30))
+        reveal(rotation)
+        XCTAssertTrue(rotation.label.contains("默认分配"))
+        app.buttons["coach-finish"].tap()
+        app.buttons["确认托管"].tap()
+        XCTAssertTrue(app.staticTexts["比赛结果"].waitForExistence(timeout: 30))
+        let moment = app.buttons["flow-lead"]
+        XCTAssertTrue(moment.waitForExistence(timeout: 10), app.debugDescription)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(moment.isHittable)
+        let parts = moment.label.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+        let clock = try XCTUnwrap(parts.first { $0.count == 5 && $0.contains(":") })
+        capture("战报走势")
+        moment.tap()
+        XCTAssertTrue(app.staticTexts["逐回合回放"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "· " + clock)).firstMatch.exists)
+        capture("节点回放")
+    }
+
     func testCourtsideResumeAndFinish() {
         continueAfterFailure = false
         let app = XCUIApplication()

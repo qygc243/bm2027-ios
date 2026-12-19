@@ -29,10 +29,11 @@ public struct PeriodPlan: Codable, Equatable, Sendable {
     public var pressureID: Int?
     public var timing: Timing?
     public var tacticalFoul: Bool?
+    public var starterMinutes: [Int: Int]?
 
     public init(attack: Attack = .balanced, defense: Defense = .balanced,
                 pace: Pace = .normal, scorerID: Int? = nil, pressureID: Int? = nil,
-                timing: Timing? = nil, tacticalFoul: Bool? = nil) {
+                timing: Timing? = nil, tacticalFoul: Bool? = nil, starterMinutes: [Int: Int]? = nil) {
         self.attack = attack
         self.defense = defense
         self.pace = pace
@@ -40,6 +41,30 @@ public struct PeriodPlan: Codable, Equatable, Sendable {
         self.pressureID = pressureID
         self.timing = timing
         self.tacticalFoul = tacticalFoul
+        self.starterMinutes = starterMinutes
+    }
+}
+
+public struct PeriodRotation: Identifiable, Sendable {
+    public let position: Position
+    public let starterID: Int
+    public let reserveID: Int
+    public let duration: Int
+    public let baseline: Int
+    public var id: Int { starterID }
+    public var range: ClosedRange<Int> { min(baseline, 1)...max(baseline, duration - 1) }
+
+    static func pairs(_ slots: [RotationSlot], period: Int) -> [PeriodRotation] {
+        Position.allCases.compactMap { position in
+            guard let starter = slots.first(where: { $0.position == position && $0.starter }),
+                  let reserve = slots.first(where: { $0.position == position && !$0.starter }),
+                  (1...47).contains(starter.minutes), reserve.minutes == 48 - starter.minutes else { return nil }
+            // Spread fractional minutes over four quarters without losing a minute to rounding.
+            let extra = period <= starter.minutes % 4 ? 1 : 0
+            return PeriodRotation(position: position, starterID: starter.id, reserveID: reserve.id,
+                                  duration: period > 4 ? 5 : 12,
+                                  baseline: period > 4 ? 5 : starter.minutes / 4 + extra)
+        }
     }
 }
 
@@ -77,6 +102,7 @@ public struct CourtsideBreak: Codable, Sendable {
         var plan = latePlans?[plans.count]?.last ?? plans.last ?? PeriodPlan()
         plan.timing = nil
         plan.tacticalFoul = nil
+        plan.starterMinutes = nil
         return plan
     }
 
@@ -140,6 +166,9 @@ struct GameCoaching {
     var finishPlan: PeriodPlan?
 
     func plan(for period: Int) -> PeriodPlan {
-        plans.indices.contains(period - 1) ? plans[period - 1] : finishPlan ?? plans.last ?? PeriodPlan()
+        if plans.indices.contains(period - 1) { return plans[period - 1] }
+        var plan = finishPlan ?? plans.last ?? PeriodPlan()
+        plan.starterMinutes = nil
+        return plan
     }
 }

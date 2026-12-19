@@ -1523,6 +1523,17 @@ public struct Season: Codable, Sendable {
             .sorted { $0.rating == $1.rating ? $0.id < $1.id : $0.rating > $1.rating }
     }
 
+    public var courtsidePairs: [PeriodRotation] {
+        guard courtside?.inPossessionMode != true else { return [] }
+        let game = courtside?.result
+        let box = game?.home.teamID == userTeamID ? game?.home : game?.away
+        let available = Set(courtsideRotation.map(\.id)).subtracting(
+            (box?.players ?? []).filter { $0.fouls >= 6 }.map(\.id)
+        )
+        return PeriodRotation.pairs(effectiveRotation(for: userTeamID), period: courtside?.nextPeriod ?? 1)
+            .filter { available.contains($0.starterID) && available.contains($0.reserveID) }
+    }
+
     public var courtsideOpponents: [Player] {
         guard let fixture = nextFixture else { return [] }
         let opponent = fixture.opponent(of: userTeamID)
@@ -1552,6 +1563,12 @@ public struct Season: Codable, Sendable {
         }
         if plan.tacticalFoul == true {
             guard !finish, courtside?.foulOutcome(for: userTeamID) != nil else { throw GameError.unsupportedSave }
+        }
+        if let minutes = plan.starterMinutes {
+            let pairs = courtsidePairs
+            guard !minutes.isEmpty, minutes.allSatisfy({ id, value in
+                pairs.contains { $0.starterID == id && $0.range.contains(value) && value != $0.baseline }
+            }) else { throw GameError.invalidRotation }
         }
         if let id = plan.scorerID, !courtsideRotation.contains(where: { $0.id == id }) {
             throw GameError.playerNotOnUserTeam
