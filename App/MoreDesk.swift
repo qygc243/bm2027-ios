@@ -28,12 +28,13 @@ struct MoreDesk: View {
         return [
             MoreItem(title: "伤病中心", icon: "cross.case.fill"),
             MoreItem(title: "赛季总结", icon: "trophy.fill"),
+            MoreItem(title: "经理成就", icon: "medal.fill"),
             MoreItem(title: "退役与成长", icon: "sparkles"),
             MoreItem(title: "成长履历", icon: "arrow.up.right"),
             MoreItem(title: "我的关注", icon: "star.fill", badge: watchCount > 0 ? "\(watchCount) 人" : nil),
             MoreItem(title: "选秀前瞻", icon: "list.star"),
             MoreItem(title: "球员对比", icon: "arrow.left.arrow.right")
-        ]
+        ] + (season.fantasyPicks == nil ? [] : [MoreItem(title: "梦幻选秀回顾", icon: "list.number")])
     }
 
     private let offseasonItems = [
@@ -98,7 +99,23 @@ struct MoreDesk: View {
 
     @ViewBuilder
     private func row(_ item: MoreItem) -> some View {
-        if item.title == "伤病中心" {
+        if item.title == "经理成就" {
+            NavigationLink {
+                ManagerAchievementsDesk(career: ManagerCareer(season: season, archives: archives))
+                    .deskNavigationBar()
+            } label: { rowContent(item) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("more-entry-" + item.title)
+        } else if item.title == "梦幻选秀回顾", let picks = season.fantasyPicks {
+            NavigationLink {
+                FantasyResults(picks: picks, teams: season.teams, userID: team.id, onlyUser: false)
+                    .padding(.horizontal, 16)
+                    .background(Theme.background.ignoresSafeArea())
+                    .navigationTitle(item.title)
+                    .deskNavigationBar()
+            } label: { rowContent(item) }
+            .buttonStyle(.plain)
+        } else if item.title == "伤病中心" {
             NavigationLink {
                 InjuryCenter(season: season, team: team)
                     .deskNavigationBar()

@@ -54,7 +54,7 @@ public enum LeagueDifficulty: String, Codable, CaseIterable, Equatable, Sendable
     }
 }
 
-public struct NewLeagueOptions: Equatable, Sendable {
+public struct NewLeagueOptions: Codable, Equatable, Sendable {
     public static let minSalaryCap = 120_000_000
     public static let maxSalaryCap = 250_000_000
     public static let defaultSalaryCap = 155_000_000

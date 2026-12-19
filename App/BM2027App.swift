@@ -940,7 +940,10 @@ final class GameController: ObservableObject {
         await perform("正在写入存档…") {
             let league = try await target.writeSlot(action, replacing: slot)
             await activate(target, league: league)
-            if case .newLeague = action { showLaunchHome = false }
+            switch action {
+            case .newLeague, .fantasy: showLaunchHome = false
+            case .imported: break
+            }
         }
         return store === target
     }

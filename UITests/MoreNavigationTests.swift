@@ -55,6 +55,17 @@ final class MoreNavigationTests: XCTestCase {
     }
 
     func testGrowth() { checkPage("成长履历") }
+    func testManagerAchievements() {
+        checkPage("经理成就", swipeBack: true) { app in
+            XCTAssertTrue(app.staticTexts["生涯荣誉"].exists)
+            app.buttons["未达成"].tap()
+            XCTAssertTrue(app.staticTexts["改写历史"].waitForExistence(timeout: 5))
+            app.buttons["经典战役"].tap()
+            XCTAssertTrue(app.buttons["经典战役"].isSelected)
+            app.buttons["全部成就"].tap()
+            XCTAssertTrue(app.staticTexts["开门红"].waitForExistence(timeout: 5))
+        }
+    }
     func testPlayerComparison() { checkPage("球员对比") }
     func testHistory() { checkPage("名人堂 · 历史") }
     func testSettings() {
@@ -385,6 +396,24 @@ final class MoreNavigationTests: XCTestCase {
         shot("交易记录下滑")
         XCTAssertLessThan(elapsed, 4, "交易记录应很快打开")
 
+        // The coach slider reloads the saved season, replacing the in-memory season preview.
+        app.buttons["更多"].firstMatch.tap()
+        let entry = app.descendants(matching: .any)["more-entry-经理成就"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        if !entry.isHittable { app.swipeUp() }
+        entry.tap()
+        app.buttons["经典战役"].tap()
+        let comeback = app.buttons["classic-comeback"].firstMatch
+        XCTAssertTrue(comeback.waitForExistence(timeout: 8))
+        shot("经典战役")
+        comeback.tap()
+        XCTAssertEqual(comeback.value as? String, "已展开")
+        shot("逆转分节比分")
+        let star = app.buttons["classic-scoring"].firstMatch
+        if !star.exists || !star.isHittable { app.swipeUp() }
+        XCTAssertTrue(star.waitForExistence(timeout: 8))
+        app.navigationBars["经理成就"].buttons.element(boundBy: 0).tap()
+
         app.buttons["球队"].firstMatch.tap()
         app.buttons["教练"].firstMatch.tap()
         let slider = app.descendants(matching: .any)["coach-slider-整体风格"]
@@ -401,6 +430,7 @@ final class MoreNavigationTests: XCTestCase {
         sleep(1)
         XCTAssertEqual(slider.value as? String, "75%")
         shot("教练滑块")
+
     }
 
     func testLeagueSectionsTour() {
@@ -486,6 +516,70 @@ final class MoreNavigationTests: XCTestCase {
         guard button.waitForExistence(timeout: 10) else { return XCTFail("首页缺少新开档入口") }
         button.tap()
         XCTAssertTrue(app.staticTexts["新建存档"].waitForExistence(timeout: 8))
+    }
+
+    func testFantasyDraftResumeAndStartCareer() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLaunchHome"]
+        app.launchEnvironment["BM_TEST_SAVE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        func tap(_ label: String) {
+            let button = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), label)
+            button.tap()
+        }
+        func capture(_ title: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = title
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        tap("新开档")
+        tap("梦幻选秀")
+        tap("首轮随机")
+        tap("第 1 顺位")
+        capture("梦幻开档")
+        tap("进入梦幻选秀")
+        let recommend = app.buttons["fantasy-recommend"]
+        XCTAssertTrue(recommend.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["#1"].exists)
+        capture("梦幻选秀大厅")
+        app.buttons["收藏"].firstMatch.tap()
+        tap("只看收藏")
+        XCTAssertTrue(app.buttons["取消收藏"].firstMatch.exists)
+        recommend.tap()
+        XCTAssertTrue(app.buttons["选入球队"].waitForExistence(timeout: 5))
+        capture("球探报告")
+        tap("选入球队")
+        XCTAssertTrue(app.staticTexts["#60"].waitForExistence(timeout: 12))
+        app.terminate()
+        app.launch()
+        tap("新开档")
+        tap("继续选秀")
+        XCTAssertTrue(app.staticTexts["#60"].waitForExistence(timeout: 10))
+        tap("全联盟")
+        XCTAssertTrue(app.staticTexts["#59"].waitForExistence(timeout: 6))
+        tap("自动选完")
+        tap("确认托管")
+        let save = app.buttons["fantasy-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        tap("撤回")
+        XCTAssertTrue(app.staticTexts["#60"].waitForExistence(timeout: 10))
+        tap("自动选完")
+        tap("确认托管")
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        capture("梦幻选秀阵容")
+        save.tap()
+        XCTAssertTrue(app.buttons["save-slot-2"].waitForExistence(timeout: 10))
+        app.buttons["save-slot-2"].tap()
+        app.buttons["confirm-slot"].tap()
+        XCTAssertTrue(app.buttons["更多"].waitForExistence(timeout: 12))
+        app.buttons["更多"].tap()
+        tap("梦幻选秀回顾")
+        XCTAssertTrue(app.staticTexts["#1"].waitForExistence(timeout: 8))
+        capture("梦幻选秀回顾")
     }
 
     func testSaveSlotsFromLaunchHome() {
