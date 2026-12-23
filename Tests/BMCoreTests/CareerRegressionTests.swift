@@ -3,6 +3,34 @@ import XCTest
 @testable import BMCore
 
 final class CareerRegressionTests: XCTestCase {
+    func testManagerAchievementsRespectTeamsAndSeasonGaps() throws {
+        let current = try Season(roster: .bundled(), userTeamID: 1, startYear: 2026)
+        func archive(_ year: Int, _ team: Int, _ wins: Int) -> SeasonArchive {
+            var record = TeamRecord(teamID: team)
+            record.wins = wins
+            record.losses = 82 - wins
+            return SeasonArchive(startYear: year, userTeamID: team, records: [record], salaryCap: 0,
+                                 injuryLog: [], champion: team, playerLines: [])
+        }
+        let first = archive(2021, 1, 41)
+        let second = archive(2022, 1, 61)
+        let third = archive(2023, 2, 76)
+        let fourth = archive(2025, 2, 42)
+        let career = ManagerCareer(season: current, archives: [second, first, third, fourth])
+        XCTAssertEqual(career.wins, 220)
+        XCTAssertEqual(career.losses, 108)
+        XCTAssertEqual(career.titles, 4)
+        let goals = Dictionary(uniqueKeysWithValues: career.achievements.map { ($0.id, $0) })
+        XCTAssertEqual(goals["turnaround"]?.unlockedYear, 2022)
+        XCTAssertEqual(goals["repeat"]?.unlockedYear, 2022)
+        XCTAssertEqual(goals["legend"]?.unlockedYear, 2023)
+        XCTAssertEqual(goals["dynasty"]?.progress, 2)
+        XCTAssertNil(goals["dynasty"]?.unlockedYear)
+        XCTAssertEqual(ManagerCareer(season: current, archives: []).unlocked, 0)
+        let dynasty = ManagerCareer(season: current, archives: [first, second, archive(2023, 1, 54)])
+        XCTAssertEqual(dynasty.achievements.first { $0.id == "dynasty" }?.unlockedYear, 2023)
+    }
+
     func testRolloverAndReload() throws {
         let years = ProcessInfo.processInfo.environment["BM_STRESS"] == "1" ? 30 : 1
         var league = League(season: try Season(roster: .bundled(), seed: 2027))

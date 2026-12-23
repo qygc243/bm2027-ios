@@ -3,6 +3,19 @@ import XCTest
 @testable import BMCore
 
 final class SaveArchiveTests: XCTestCase {
+    func testFirstLaunchMatchesDefaultScenarioAndDraftYear() async throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let season = try await store.load()
+        let scenario = EraScenarioCatalog.scenario(id: EraScenarioCatalog.defaultScenarioID)
+        let roster = try EraScenarioCatalog.roster(for: scenario.id)
+        XCTAssertEqual(season.leagueCalendar.startYear, scenario.startYear)
+        XCTAssertEqual(season.salaryCap, NewLeagueOptions.defaultSalaryCap)
+        let pending = season.pendingProspectIDs
+        XCTAssertEqual(season.players.filter { !pending.contains($0.id) }.map(\.id), roster.players.map(\.id))
+        XCTAssertTrue(season.draftProspects.contains { $0.name == "卡梅伦·布泽尔" })
+    }
+
     func testSlotsPreserveLegacySaveAndSeparateJournalsAndBackups() async throws {
         let (original, dir) = makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

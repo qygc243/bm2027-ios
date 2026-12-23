@@ -146,6 +146,7 @@ public struct Season: Codable, Sendable {
     var lastRemovedProspectID = 0
     public internal(set) var customProspectIDs: Set<Int> = []
     public internal(set) var scenarioID: String = EraScenarioCatalog.defaultScenarioID
+    public internal(set) var fantasyPicks: [FantasyPick]?
     public internal(set) var autoHistoricalDrafts: Bool = false
     public internal(set) var draftNews: [String] = []
     public internal(set) var lotteryResult: LotteryResult? = nil
@@ -311,6 +312,7 @@ public struct Season: Codable, Sendable {
         staminaEnabled = previous.staminaEnabled
         difficulty = previous.difficulty
         scenarioID = previous.scenarioID
+        fantasyPicks = previous.fantasyPicks
         autoHistoricalDrafts = previous.autoHistoricalDrafts
         injuryLog = []
         salaryIndex = nextSalaryIndex
@@ -1858,7 +1860,7 @@ public struct Season: Codable, Sendable {
         case freeAgencyNegotiations, freeAgencyBids, freeAgencyBidAssetIDs, freeAgencyMarket, freeAgencyReport
         case freeAgencyResolved, freeAgencyReportPresented, freeAgencyNews, midLevelExceptionUsedTeamIDs
         case releasedPlayerIDs
-        case draftState, draftNews, lotteryResult, customProspectIDs, scenarioID, autoHistoricalDrafts
+        case draftState, draftNews, lotteryResult, customProspectIDs, scenarioID, autoHistoricalDrafts, fantasyPicks
         case historicalProspectIDs, lastRemovedProspectID
     }
 
@@ -1936,6 +1938,7 @@ public struct Season: Codable, Sendable {
         lastRemovedProspectID = try container.decodeIfPresent(Int.self, forKey: .lastRemovedProspectID) ?? 0
         customProspectIDs = try container.decodeIfPresent(Set<Int>.self, forKey: .customProspectIDs) ?? []
         scenarioID = try container.decodeIfPresent(String.self, forKey: .scenarioID) ?? EraScenarioCatalog.defaultScenarioID
+        fantasyPicks = try container.decodeIfPresent([FantasyPick].self, forKey: .fantasyPicks)
         autoHistoricalDrafts = try container.decodeIfPresent(Bool.self, forKey: .autoHistoricalDrafts) ?? false
         draftNews = try container.decodeIfPresent([String].self, forKey: .draftNews) ?? []
         lotteryResult = try container.decodeIfPresent(LotteryResult.self, forKey: .lotteryResult)

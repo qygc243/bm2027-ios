@@ -92,6 +92,7 @@ public struct SeasonArchive: Codable, Sendable {
     public let awards: SeasonAwards?
     public let summary: SeasonSummary?
     public let transitionReport: SeasonTransitionReport?
+    public let classicGames: [ClassicGame]?
 
     public init(
         startYear: Int,
@@ -117,6 +118,7 @@ public struct SeasonArchive: Codable, Sendable {
         self.awards = awards
         self.summary = summary
         self.transitionReport = transitionReport
+        classicGames = nil
     }
 
     init(season: Season) {
@@ -142,6 +144,7 @@ public struct SeasonArchive: Codable, Sendable {
         awards = season.awards
         summary = season.summary
         transitionReport = season.seasonTransitionReport
+        classicGames = season.classicGames
         playerLines = season.players.sorted { $0.id < $1.id }.map { player in
             let pLines = linesByPlayer[player.id, default: []]
             return SeasonPlayerLine(

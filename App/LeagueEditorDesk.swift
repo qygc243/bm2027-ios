@@ -543,9 +543,7 @@ struct NewCareerDesk: View {
     let preferredSlot: SaveSlot?
 
     @EnvironmentObject private var assets: AssetLibrary
-    @EnvironmentObject private var avatars: AvatarStore
     @EnvironmentObject private var themeStore: ThemeStore
-    @EnvironmentObject private var game: GameController
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedTeamID: Int
@@ -557,8 +555,16 @@ struct NewCareerDesk: View {
     @State private var autoHistoricalDrafts: Bool
     @State private var previewRoster: Roster? = nil
     @State private var showScenarioPicker = false
+    @State private var showRules = false
     @State private var chooseSlot = false
     @State private var inspectPlayer: Player? = nil
+    @State private var fantasy = false
+    @State private var firstPick = 0
+    @State private var draft: FantasyDraft?
+    @State private var confirmRestart = false
+    @State private var draftError = false
+    @AppStorage(FantasyDraftDesk.checkpointKey) private var checkpoint = Data()
+    @State private var squads: [Int: [Player]] = [:]
 
     init(season: Season, preferredSlot: SaveSlot? = nil) {
         self.season = season
@@ -587,15 +593,11 @@ struct NewCareerDesk: View {
     }
 
     private func previewSquad(_ teamID: Int) -> [Player] {
-        if let r = previewRoster {
-            return r.players.filter { $0.teamID == teamID && !$0.retired }
-        }
-        return season.roster(teamID)
+        squads[teamID] ?? []
     }
 
     private func previewAvgRating(_ teamID: Int) -> Int {
-        let squad = previewSquad(teamID).sorted { $0.rating > $1.rating }
-        let top = Array(squad.prefix(8))
+        let top = previewSquad(teamID).prefix(8)
         guard !top.isEmpty else { return 65 }
         return Int((Double(top.reduce(0) { $0 + $1.rating }) / Double(top.count)).rounded())
     }
@@ -619,6 +621,7 @@ struct NewCareerDesk: View {
         case .east: base = previewTeams.filter { $0.conference == .east }
         case .west: base = previewTeams.filter { $0.conference == .west }
         }
+        if fantasy { return base.sorted { $0.code < $1.code } }
         return base.sorted { lhs, rhs in
             let la = previewAvgRating(lhs.id)
             let ra = previewAvgRating(rhs.id)
@@ -628,19 +631,29 @@ struct NewCareerDesk: View {
 
     var body: some View {
         let _ = themeStore.revision
-        ZStack {
-            Theme.background.ignoresSafeArea()
+        GeometryReader { geometry in
             VStack(spacing: 0) {
                 topBar
                 VStack(spacing: 10) {
                     scenarioBannerCard
-                    selectedHeroCard
+                    Picker("开局模式", selection: $fantasy) {
+                        Text("原版阵容").tag(false)
+                        Text("梦幻选秀").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    if fantasy { fantasySetup } else { selectedHeroCard }
                     conferenceTabs
                     ScrollView(showsIndicators: false) {
                         teamGrid
                             .padding(.vertical, 2)
                     }
-                    rulesCard
+                    if geometry.size.height < 765 {
+                        DeskButton("开档设置 · \(difficulty.title) · \(formatCapStep(initialCap))", icon: "slider.horizontal.3") {
+                            showRules = true
+                        }
+                    } else {
+                        rulesCard
+                    }
                 }
                 .deskColumn()
                 .padding(.top, 6)
@@ -648,13 +661,24 @@ struct NewCareerDesk: View {
                 bottomCTA
             }
         }
+        .background(Theme.background.ignoresSafeArea())
+        .sheet(isPresented: $showRules) {
+            VStack(spacing: 16) {
+                rulesCard
+                DeskButton("完成", icon: "checkmark", primary: true) { showRules = false }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.background.ignoresSafeArea())
+            .presentationDetents([.height(340), .large])
+        }
         .onAppear {
             if previewRoster == nil {
-                previewRoster = try? EraScenarioCatalog.roster(for: selectedScenario.id)
+                loadRoster(selectedScenario.id)
             }
         }
         .onChange(of: selectedScenario.id) { newID in
-            previewRoster = try? EraScenarioCatalog.roster(for: newID)
+            loadRoster(newID)
             let sc = EraScenarioCatalog.scenario(id: newID)
             autoHistoricalDrafts = sc.defaultAutoHistoricalDrafts
         }
@@ -663,29 +687,69 @@ struct NewCareerDesk: View {
                 .environmentObject(themeStore)
         }
         .sheet(isPresented: $chooseSlot) {
-            let opts = NewLeagueOptions(
-                userTeamID: selectedTeam.id,
-                scenarioID: selectedScenario.id,
-                autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
-                difficulty: difficulty,
-                initialSalaryCap: initialCap,
-                injuriesEnabled: injuriesAndStamina,
-                staminaEnabled: injuriesAndStamina
-            )
             SaveDestinationSheet(title: "\(selectedTeam.city) \(selectedTeam.name) · \(selectedScenario.title)",
-                                 action: .newLeague(opts), preferred: preferredSlot) { dismiss() }
+                                 action: .newLeague(options), preferred: preferredSlot) { dismiss() }
         }
-        .fullScreenCover(item: $inspectPlayer) { target in
-            PlayerDetailSheet(
-                playerID: target.id,
-                season: season,
-                team: selectedTeam
-            )
-            .environmentObject(assets)
-            .environmentObject(avatars)
-            .environmentObject(themeStore)
-            .environmentObject(game)
+        .sheet(item: $inspectPlayer) { target in
+            ScenarioPlayerSheet(player: target, scenarioID: selectedScenario.id)
         }
+        .fullScreenCover(isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })) {
+            if let draft {
+                FantasyDraftDesk(draft: draft, preferredSlot: preferredSlot) { dismiss() }
+            }
+        }
+        .alert("重新开始梦幻选秀？", isPresented: $confirmRestart) {
+            Button("取消", role: .cancel) {}
+            Button("重新开始", role: .destructive) { startDraft() }
+        } message: {
+            Text("会替换暂存的选秀进度，不影响已保存的生涯。点右上角「继续选秀」可恢复上次进度。")
+        }
+        .alert("无法载入选秀", isPresented: $draftError) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text("请检查剧本或重新开始梦幻选秀，现有存档未改变。") }
+    }
+
+    private func loadRoster(_ id: String) {
+        previewRoster = try? EraScenarioCatalog.roster(for: id)
+        let players = (previewRoster?.players ?? []).filter { !$0.retired && $0.teamID != 0 }
+        squads = Dictionary(grouping: players, by: \.teamID).mapValues { $0.sorted { $0.rating > $1.rating } }
+    }
+
+    private var options: NewLeagueOptions {
+        NewLeagueOptions(userTeamID: selectedTeam.id, scenarioID: selectedScenario.id,
+                         autoHistoricalDrafts: selectedScenario.category == .alltime ? false : autoHistoricalDrafts,
+                         difficulty: difficulty, initialSalaryCap: initialCap,
+                         injuriesEnabled: injuriesAndStamina, staminaEnabled: injuriesAndStamina,
+                         seed: UInt64.random(in: 1...UInt64.max))
+    }
+
+    private func startDraft() {
+        do { draft = try FantasyDraft(options: options, firstPick: firstPick == 0 ? nil : firstPick) }
+        catch { draftError = true }
+    }
+
+    private var fantasySetup: some View {
+        let rounds = previewRoster.map(FantasyDraft.roundCount(for:)) ?? 0
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                TeamMark(team: selectedTeam, size: 34)
+                Text(selectedTeam.name).font(.headline).foregroundStyle(Theme.ink)
+                Spacer()
+                Menu {
+                    Button("随机抽签") { firstPick = 0 }
+                    ForEach(1...30, id: \.self) { n in
+                        Button("第 \(n) 顺位") { firstPick = n }
+                    }
+                } label: {
+                    Label(firstPick == 0 ? "首轮随机" : "首轮第 \(firstPick) 顺位", systemImage: "dice")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.gold)
+                        .padding(.horizontal, 10).padding(.vertical, 7).background(Theme.warm, in: Capsule())
+                }
+            }
+            Text("30 队蛇形选 \(rounds) 轮，偶数轮倒序。全员重选，按轮次签约，落选者进入自由市场。")
+                .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12).deskCard()
     }
 
     private var scenarioBannerCard: some View {
@@ -713,7 +777,7 @@ struct NewCareerDesk: View {
                         .font(.system(size: 14, weight: .heavy))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
-                    Text("\(selectedScenario.playerCount) 人 · \(selectedScenario.subtitle)")
+                    Text("\(previewRoster?.players.count ?? selectedScenario.playerCount) 人 · \(selectedScenario.subtitle)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
@@ -759,6 +823,13 @@ struct NewCareerDesk: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+                if !checkpoint.isEmpty {
+                    Button("继续选秀") {
+                        do { draft = try FantasyDraft(resuming: checkpoint) }
+                        catch { draftError = true }
+                    }
+                    .font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.mint)
+                }
             }
         }
         .deskColumn()
@@ -772,10 +843,10 @@ struct NewCareerDesk: View {
         let pay = previewPayroll(t.id)
         let squad = previewSquad(t.id)
         let tier = previewTier(t.id)
-        let stars = Array(squad.sorted { $0.rating > $1.rating }.prefix(2))
+        let stars = squad.prefix(2)
 
         return HStack(spacing: 12) {
-            TeamMark(team: t, warm: false, size: 52, bare: true)
+            TeamMark(team: t, warm: false, size: 52, bare: assets.teamLogo(t.id) != nil)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text("\(t.city) \(t.name)")
@@ -795,12 +866,7 @@ struct NewCareerDesk: View {
                 HStack(spacing: 6) {
                     ForEach(stars) { p in
                         HStack(spacing: 4) {
-                            PlayerCard(
-                                playerID: p.id,
-                                name: p.name,
-                                imageID: selectedScenario.id == EraScenarioCatalog.defaultScenarioID ? nil : (p.imageID ?? 0),
-                                width: 18
-                            )
+                            ScenarioPortrait(player: p, scenarioID: selectedScenario.id, width: 18)
                             Text("\(shortPlayerName(p.name)) \(p.rating)")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Theme.ink)
@@ -808,11 +874,7 @@ struct NewCareerDesk: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Theme.chip, in: Capsule())
-                        .onLongPressGesture {
-                            if selectedScenario.id == EraScenarioCatalog.defaultScenarioID {
-                                inspectPlayer = p
-                            }
-                        }
+                        .onTapGesture { inspectPlayer = p }
                     }
                 }
             }
@@ -870,12 +932,12 @@ struct NewCareerDesk: View {
                     withAnimation(.easeInOut(duration: 0.15)) { selectedTeamID = t.id }
                 } label: {
                     VStack(spacing: 4) {
-                        TeamMark(team: t, warm: false, size: 34, bare: true)
+                        TeamMark(team: t, warm: false, size: 34, bare: assets.teamLogo(t.id) != nil)
                         Text(t.name)
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
-                        Text("均评 \(avg) · \(tier)")
+                        Text(fantasy ? "\(t.code) · \(t.conference == .east ? "东部" : "西部")" : "均评 \(avg) · \(tier)")
                             .font(.system(size: 10))
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
@@ -978,9 +1040,11 @@ struct NewCareerDesk: View {
 
     private var bottomCTA: some View {
         Button {
-            chooseSlot = true
+            if !fantasy { chooseSlot = true }
+            else if checkpoint.isEmpty { startDraft() }
+            else { confirmRestart = true }
         } label: {
-            Text("选择存档位 · 执教\(selectedTeam.name)  ›")
+            Text(fantasy ? "进入梦幻选秀 · \(selectedTeam.name)  ›" : "选择存档位 · 执教\(selectedTeam.name)  ›")
                 .font(.system(size: 15, weight: .heavy))
                 .foregroundStyle(Color(red: 0.02, green: 0.09, blue: 0.05))
                 .frame(maxWidth: .infinity)
