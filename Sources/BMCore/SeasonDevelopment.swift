@@ -312,9 +312,10 @@ enum SeasonDevelopmentRules {
         playerIndex: Int,
         skillIndex: Int,
         value: Int,
+        minimum: Int = 25,
         season: inout Season
     ) {
-        let value = min(99, max(25, value))
+        let value = min(99, max(minimum, value))
         switch skillIndex {
         case 1: season.players[playerIndex].physique = value
         case 2: season.players[playerIndex].block = value

@@ -121,6 +121,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var summary: SeasonSummary? = nil
     public internal(set) var seasonEndProcessed = false
     public internal(set) var seasonTransitionReport: SeasonTransitionReport?
+    public internal(set) var summerLeague: SummerLeagueReport?
     public internal(set) var awardsHonorsApplied = false
     public private(set) var summaryPromptDismissed = false
     public private(set) var preseasonStrength: [Int: Double]
@@ -332,6 +333,7 @@ public struct Season: Codable, Sendable {
         openingSkills = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.skills) })
         seasonEndProcessed = false
         seasonTransitionReport = nil
+        summerLeague = previous.summerLeague?.year == nextLeagueCalendar.startYear ? previous.summerLeague : nil
     }
 
     public var nextFixture: Fixture? { upcoming(limit: 1).first }
@@ -1862,6 +1864,7 @@ public struct Season: Codable, Sendable {
         case releasedPlayerIDs
         case draftState, draftNews, lotteryResult, customProspectIDs, scenarioID, autoHistoricalDrafts, fantasyPicks
         case historicalProspectIDs, lastRemovedProspectID
+        case summerLeague
     }
 
     public init(from decoder: Decoder) throws {
@@ -1901,6 +1904,7 @@ public struct Season: Codable, Sendable {
         tradePatienceRestoredDay = try container.decodeIfPresent(Int.self, forKey: .tradePatienceRestoredDay) ?? 0
         recentlyTradedDay = try container.decodeIfPresent([Int: Int].self, forKey: .recentlyTradedDay) ?? [:]
         seasonEndProcessed = try container.decodeIfPresent(Bool.self, forKey: .seasonEndProcessed) ?? false
+        summerLeague = try container.decodeIfPresent(SummerLeagueReport.self, forKey: .summerLeague)
         seasonTransitionReport = try container.decodeIfPresent(
             SeasonTransitionReport.self,
             forKey: .seasonTransitionReport

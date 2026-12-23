@@ -223,7 +223,7 @@ struct LiveReplaySheet: View {
     private func scoreboardCard(home: Team, away: Team) -> some View {
         let scores = result.livePeriodScores(upTo: visibleCount)
         let sideColors = Theme.sideColors(left: home, right: away, userTeamID: team.id)
-        let roundText = season.postseasonRoundLabel(for: result.fixture) ?? "常规赛"
+        let roundText = season.gameRoundLabel(for: result.fixture)
 
         return VStack(spacing: 8) {
             HStack {
@@ -368,7 +368,7 @@ struct LiveReplaySheet: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-            if let record {
+            if let record, !season.isSummerGame(result.fixture) {
                 Text("\(record.wins)胜\(record.losses)负")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(Theme.muted)

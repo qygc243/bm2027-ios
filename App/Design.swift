@@ -337,6 +337,7 @@ struct CourtBackdrop: View {
             context.stroke(court, with: .color(Theme.mint.opacity(0.12)), lineWidth: 1)
         }
         .rotationEffect(.degrees(-14))
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

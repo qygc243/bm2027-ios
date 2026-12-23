@@ -9,9 +9,9 @@ struct NextGameCard: View {
 
     var body: some View {
         if let postseasonGame = season.postseasonGame(for: fixture.id) {
-            postseasonCard(postseasonGame)
+            postseasonCard(postseasonGame).contentShape(Rectangle())
         } else {
-            regularSeasonCard
+            regularSeasonCard.contentShape(Rectangle())
         }
     }
 
