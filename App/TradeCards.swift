@@ -127,11 +127,13 @@ struct TradeProposalCarousel: View {
                     .foregroundStyle(Theme.muted)
                     .frame(width: 32, height: 32)
                     .background(Theme.chip, in: Circle())
+                    .deskTapTarget()
             }
+            .accessibilityLabel("关闭报价")
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
+        .deskColumn()
+        .padding(.top, 12)
     }
 
     private func carousel(_ pages: [TradeProposalPage]) -> some View {
@@ -145,7 +147,7 @@ struct TradeProposalCarousel: View {
                             isBest: index == best,
                             onPlayerDetail: onPlayerDetail
                         )
-                        .padding(.horizontal, 18)
+                        .deskColumn()
                         .padding(.vertical, 6)
                     }
                     .tag(index)
@@ -178,12 +180,15 @@ struct TradeProposalCarousel: View {
                     disabled: !item.proposal.rulesCheck.isValid || item.evaluation.failure != nil
                 ) { onAccept(item.proposal) }
             }
-            Text("接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
+            let sendsCurrent = season.awaitingUserDraftPick && season.currentDraftPick.map {
+                item.proposal.outgoingPicks.contains($0.asset(year: season.previewDraftYear))
+            } == true
+            Text(sendsCurrent ? "接受即送出当前签位，对方立即选人。可先载入交易台调整。" : "接受方案即成交，载入交易台可以再改 · 询价不扣耐心")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.muted)
+                .foregroundStyle(sendsCurrent ? Theme.gold : Theme.muted)
                 .multilineTextAlignment(.center)
         }
-        .padding(.horizontal, 18)
+        .deskColumn()
         .padding(.top, 12)
         .padding(.bottom, 14)
         .background(Theme.background)

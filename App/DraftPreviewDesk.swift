@@ -65,9 +65,7 @@ struct DraftPreviewDesk: View {
                         mockDraftList
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 28)
+                .morePageContent()
             }
             .background(Theme.background.ignoresSafeArea())
 

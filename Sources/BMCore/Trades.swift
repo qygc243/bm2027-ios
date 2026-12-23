@@ -676,13 +676,56 @@ public extension Season {
         pickOwners[pick.key] ?? pick.originalTeamID
     }
 
+    internal func draftBoard(from initial: DraftState, lottery: LotteryResult) -> DraftState {
+        var state = initial
+        state.createPicks(order: lottery.firstRoundOrder, secondRoundOrder: lottery.secondRoundOrder)
+        for index in state.picks.indices {
+            let pick = state.picks[index].asset(year: previewDraftYear)
+            state.picks[index].originalTeamID = pick.originalTeamID
+            state.picks[index].teamID = owner(of: pick)
+        }
+        return state
+    }
+
+    var remainingDraftPicks: [DraftPick] {
+        guard day <= leagueCalendar.draftRound2Day, var state = draftState, !state.finished else { return [] }
+        if state.picks.isEmpty, let lotteryResult {
+            state = draftBoard(from: state, lottery: lotteryResult)
+        }
+        return state.picks.filter { slot in
+            slot.playerID == nil && !slot.passed && !state.completedRounds.contains(slot.round)
+                && (slot.round == 2 || day <= leagueCalendar.draftRound1Day)
+                && slot.teamID == owner(of: slot.asset(year: previewDraftYear))
+        }
+    }
+
+    internal mutating func discardUsedPickOffers() {
+        guard !tradeOffers.isEmpty else { return }
+        let year = previewDraftYear
+        let available = Set(remainingDraftPicks.map { $0.asset(year: year) })
+        tradeOffers.removeAll { offer in
+            offer.userIncomingPicks.union(offer.userOutgoingPicks).contains {
+                $0.draftYear == year && !available.contains($0)
+            }
+        }
+    }
+
     func tradablePicks(of teamID: Int) -> [TradePick] {
         allTradablePicks.filter { owner(of: $0) == teamID }.sorted(by: tradePickOrder)
     }
 
     func isTradable(_ pick: TradePick, from teamID: Int) -> Bool {
-        tradableDraftYears.contains(pick.draftYear) && (1...2).contains(pick.round)
-            && team(pick.originalTeamID) != nil && owner(of: pick) == teamID
+        guard (1...2).contains(pick.round), team(pick.originalTeamID) != nil,
+              owner(of: pick) == teamID else { return false }
+        if tradableDraftYears.contains(pick.draftYear) { return true }
+        guard pick.draftYear == previewDraftYear else { return false }
+        guard day <= leagueCalendar.draftRound2Day, let state = draftState, !state.finished,
+              !state.completedRounds.contains(pick.round),
+              pick.round == 2 || day <= leagueCalendar.draftRound1Day else { return false }
+        if state.picks.isEmpty { return knownDraftRank(for: pick) != nil }
+        return state.picks.contains {
+            $0.teamID == teamID && $0.playerID == nil && !$0.passed && $0.asset(year: previewDraftYear) == pick
+        }
     }
 
     func neutralValue(of player: Player) -> Double {
@@ -856,7 +899,7 @@ public extension Season {
     @discardableResult
     mutating func acceptIncomingTradeOffer(id: Int) throws -> Bool {
         guard tradeWindowOpen else { throw GameError.tradeWindowClosed }
-        guard let offer = tradeOffers.first(where: { $0.id == id }) else {
+        guard let offer = tradeOffers.first(where: { $0.id == id }), offer.expiresDay >= day else {
             throw GameError.invalidTrade
         }
         try executeTrade(
@@ -886,6 +929,9 @@ fileprivate extension Season {
 
     func knownDraftRank(for pick: TradePick) -> Int? {
         guard pick.draftYear == previewDraftYear else { return nil }
+        if let slot = draftState?.picks.first(where: { $0.asset(year: previewDraftYear) == pick }) {
+            return slot.position
+        }
         return publishedOrder(round: pick.round)?.firstIndex(of: pick.originalTeamID).map { $0 + 1 }
     }
 }
@@ -907,7 +953,9 @@ private extension Season {
     }
 
     var allTradablePicks: [TradePick] {
-        tradableDraftYears.flatMap { year in
+        let years = tradableDraftYears
+        let pending = years.contains(previewDraftYear) ? [] : remainingDraftPicks.map { $0.asset(year: previewDraftYear) }
+        return pending + years.flatMap { year in
             (1...2).flatMap { round in
                 teams.map { TradePick(draftYear: year, round: round, originalTeamID: $0.id) }
             }
@@ -1193,24 +1241,17 @@ private extension Season {
                 if teamB == userTeamID { trainingPlans.removeValue(forKey: players[index].id) }
             }
         }
+        let wasOnClock = awaitingUserDraftPick
         for pick in packageA.picks { pickOwners[pick.key] = teamB }
         for pick in packageB.picks { pickOwners[pick.key] = teamA }
         if var state = draftState {
-            for pick in packageA.picks where pick.draftYear == leagueCalendar.startYear + 1 {
-                if let index = state.picks.firstIndex(where: {
-                    $0.round == pick.round
-                        && ($0.originalTeamID ?? $0.teamID) == pick.originalTeamID
-                }) {
-                    state.picks[index].teamID = teamB
-                }
-            }
-            for pick in packageB.picks where pick.draftYear == leagueCalendar.startYear + 1 {
-                if let index = state.picks.firstIndex(where: {
-                    $0.round == pick.round
-                        && ($0.originalTeamID ?? $0.teamID) == pick.originalTeamID
-                }) {
-                    state.picks[index].teamID = teamA
-                }
+            for index in state.picks.indices {
+                let slot = state.picks[index]
+                guard slot.playerID == nil, !slot.passed else { continue }
+                let asset = slot.asset(year: previewDraftYear)
+                guard packageA.picks.contains(asset) || packageB.picks.contains(asset) else { continue }
+                state.picks[index].originalTeamID = asset.originalTeamID
+                state.picks[index].teamID = owner(of: asset)
             }
             draftState = state
         }
@@ -1244,6 +1285,13 @@ private extension Season {
             teamBBefore: rosterBBefore,
             teamBAfter: roster(teamB).count
         ))
+        if wasOnClock && !awaitingUserDraftPick { prepareDraft() }
+        if day >= leagueCalendar.draftRound1Day && day <= leagueCalendar.draftRound2Day {
+            let moved = packageA.picks.union(packageB.picks)
+            tradeOffers.removeAll {
+                !moved.isDisjoint(with: $0.userIncomingPicks) || !moved.isDisjoint(with: $0.userOutgoingPicks)
+            }
+        }
     }
 }
 

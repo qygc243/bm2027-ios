@@ -285,9 +285,7 @@ struct SaveManagerDesk: View {
                         fileIOCard
                         snapshotsCard
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 10)
-                    .padding(.bottom, 28)
+                    .morePageContent()
                 }
             }
         }
@@ -436,7 +434,7 @@ struct SaveManagerDesk: View {
                 Spacer()
             }
         }
-        .padding(.horizontal, 14)
+        .deskColumn()
         .padding(.top, 8)
         .padding(.bottom, 6)
     }
@@ -721,7 +719,7 @@ private struct ImportPreviewDesk: View {
                         Spacer()
                     }
                 }
-                .padding(.horizontal, 14)
+                .deskColumn()
                 .padding(.top, 8)
                 .padding(.bottom, 10)
 
@@ -792,7 +790,7 @@ private struct ImportPreviewDesk: View {
                                                  action: .imported(pending.data), onSuccess: onSuccess)
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .deskColumn()
                     .padding(.bottom, 24)
                 }
             }

@@ -424,6 +424,123 @@ final class TradeTests: XCTestCase {
         XCTAssertTrue(rosterAfterTradeIsAllowed(before: audit.teamBBefore, after: audit.teamBAfter))
     }
 
+    private func draftNight() throws -> Season {
+        var season = try makeSeason()
+        season.postseason = try postseasonWithChampion(in: season)
+        season = try settingDay(season, day: season.leagueCalendar.draftRound1Day)
+        XCTAssertTrue(season.drawLottery())
+        let order = try XCTUnwrap(season.lotteryResult?.firstRoundOrder)
+        for (index, original) in order.enumerated() {
+            let pick = TradePick(draftYear: season.previewDraftYear, round: 1, originalTeamID: original)
+            season.pickOwners[pick.key] = index == 0 ? 1 : (original == 1 ? 2 : original)
+        }
+        return season
+    }
+
+    func testDraftNightMoveDownSavesNewClockAndRejectsSpentPicks() async throws {
+        struct Save: Encodable {
+            let version = 5
+            let league: League
+        }
+        var season = try draftNight()
+        let year = season.previewDraftYear
+        let board = season.remainingDraftPicks
+        XCTAssertEqual(board.count, 60)
+        let first = try XCTUnwrap(board.first).asset(year: year)
+        let fifth = try XCTUnwrap(board.first { $0.id == 5 })
+        let target = fifth.asset(year: year)
+        XCTAssertTrue(season.tradablePicks(of: 1).contains(first))
+        XCTAssertTrue(season.tradablePicks(of: fifth.teamID).contains(target))
+        XCTAssertEqual(season.tradeValueRange(for: target), 5...5)
+        XCTAssertGreaterThan(season.neutralValue(of: first), season.neutralValue(of: target))
+        season.prepareDraft()
+        XCTAssertEqual(season.currentDraftPick?.id, 1)
+        let offer = TradeOffer(partnerID: fifth.teamID, outgoingIDs: [], incomingIDs: [],
+                               outgoingPicks: [first], incomingPicks: [target])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("draft.json")
+        let store = GameStore(url: url)
+        _ = try await store.importSaveData(JSONEncoder().encode(Save(league: League(season: season))))
+        let accepted = try await store.submit(offer)
+        XCTAssertTrue(accepted.accepted)
+        var saved = try await GameStore(url: url).load()
+        XCTAssertEqual(saved.draftState, accepted.season.draftState)
+        XCTAssertEqual(saved.currentDraftPick?.id, 5)
+        XCTAssertTrue(saved.awaitingUserDraftPick)
+        XCTAssertEqual(saved.owner(of: first), fifth.teamID)
+        XCTAssertEqual(saved.owner(of: target), 1)
+        XCTAssertEqual(saved.tradeHistory.last?.teamAReceived, [.pick(target)])
+        XCTAssertEqual(saved.draftState?.picks.first?.teamID, fifth.teamID)
+        XCTAssertFalse(saved.isTradable(first, from: fifth.teamID))
+        XCTAssertFalse(saved.tradablePicks(of: fifth.teamID).contains(first))
+        let reverse = TradeOffer(partnerID: fifth.teamID, outgoingIDs: [], incomingIDs: [],
+                                 outgoingPicks: [target], incomingPicks: [first])
+        XCTAssertThrowsError(try saved.submit(reverse, force: true))
+        XCTAssertEqual(saved.currentDraftPick?.id, 5)
+        XCTAssertTrue(saved.autoResolveUserDraftPick())
+        XCTAssertFalse(saved.isTradable(target, from: 1))
+        XCTAssertEqual(saved.remainingDraftPicks.map(\.id), Array(31...60))
+        let rookies = try XCTUnwrap(saved.draftState?.picks.compactMap(\.playerID))
+        XCTAssertEqual(rookies.count, 30)
+        XCTAssertEqual(Set(rookies).count, 30)
+        XCTAssertEqual(saved.players.first { $0.id == rookies[4] }?.teamID, 1)
+    }
+
+    func testBuyingAnotherPickKeepsCurrentTurnAndClearsCompetingOffer() throws {
+        var season = try draftNight()
+        season.prepareDraft()
+        let first = try XCTUnwrap(season.currentDraftPick)
+        let next = try XCTUnwrap(season.remainingDraftPicks.first { $0.id == 3 })
+        let target = next.asset(year: season.previewDraftYear)
+        let future = TradePick(draftYear: season.previewDraftYear + 1, round: 1, originalTeamID: 1)
+        season.tradeOffers = [IncomingTradeOffer(id: 7, teamID: next.teamID, createdDay: season.day,
+            expiresDay: season.day + 2, userOutgoingIDs: [], userIncomingIDs: [],
+            userOutgoingPicks: [future], userIncomingPicks: [target])]
+        XCTAssertTrue(try season.submit(TradeOffer(partnerID: next.teamID, outgoingIDs: [], incomingIDs: [],
+            outgoingPicks: [future], incomingPicks: [target]), force: true))
+        XCTAssertEqual(season.currentDraftPick, first)
+        XCTAssertTrue(season.tradeOffers.isEmpty)
+        XCTAssertThrowsError(try season.acceptIncomingTradeOffer(id: 7))
+        XCTAssertTrue(season.passDraftPick())
+        XCTAssertTrue(season.awaitingUserDraftPick)
+        XCTAssertEqual(season.currentDraftPick?.id, next.id)
+    }
+
+    func testSecondRoundTradesPassAndExpiredOffers() throws {
+        var season = try draftNight()
+        season.prepareDraft()
+        let year = season.previewDraftYear
+        let first = try XCTUnwrap(season.currentDraftPick).asset(year: year)
+        let last = try XCTUnwrap(season.remainingDraftPicks.last { $0.teamID != 1 })
+        let target = last.asset(year: year)
+        let future = TradePick(draftYear: year + 1, round: 1, originalTeamID: 1)
+        season.tradeOffers = [IncomingTradeOffer(id: 1, teamID: last.teamID, createdDay: season.day,
+            expiresDay: season.day + 3, userOutgoingIDs: [], userIncomingIDs: [],
+            userOutgoingPicks: [first], userIncomingPicks: [target])]
+        XCTAssertTrue(season.passDraftPick())
+        XCTAssertTrue(season.tradeOffers.isEmpty)
+        XCTAssertFalse(season.isTradable(first, from: 1))
+        XCTAssertTrue(season.isTradable(target, from: last.teamID))
+        season = try settingDay(season, day: season.leagueCalendar.draftRound2Day)
+        XCTAssertTrue(try season.submit(TradeOffer(partnerID: last.teamID, outgoingIDs: [], incomingIDs: [],
+            outgoingPicks: [future], incomingPicks: [target]), force: true))
+        XCTAssertEqual(season.tradeValueRange(for: target), last.id...last.id)
+        season.prepareDraft()
+        var stops: [Int] = []
+        while season.awaitingUserDraftPick {
+            let slot = try XCTUnwrap(season.currentDraftPick)
+            stops.append(slot.id)
+            guard season.passDraftPick() else { return XCTFail("次轮未推进") }
+            XCTAssertFalse(season.isTradable(slot.asset(year: year), from: 1))
+        }
+        XCTAssertEqual(stops.count, 2)
+        XCTAssertTrue(stops.contains(last.id))
+        XCTAssertTrue(season.remainingDraftPicks.isEmpty)
+        XCTAssertEqual(season.draftState?.completedRounds, [1, 2])
+        XCTAssertTrue(season.isTradable(future, from: last.teamID))
+    }
+
     func testTradingAnnouncedCurrentDraftPickUpdatesDraftOrderOwner() throws {
         var season = try makeSeason()
         season = try settingDay(season, day: season.leagueCalendar.lotteryDay)
@@ -676,6 +793,8 @@ final class TradeTests: XCTestCase {
             )
         ]
         season = try settingDay(season, day: 1)
+        XCTAssertThrowsError(try season.acceptIncomingTradeOffer(id: 1))
+        XCTAssertEqual(season.owner(of: userPick), userID)
         _ = season.processDailyTrades(on: season.day)
         XCTAssertFalse(season.tradeOffers.contains { $0.id == 1 })
         XCTAssertEqual(season.expiredTradeOfferCount, 1)

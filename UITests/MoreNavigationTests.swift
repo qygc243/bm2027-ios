@@ -94,8 +94,10 @@ final class MoreNavigationTests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         app.alerts.buttons["取消"].tap()
-        XCTAssertTrue(year.isHittable)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: year)
+        wait(for: [ready], timeout: 10)
         year.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '本届名单已替换'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 8))
@@ -201,6 +203,10 @@ final class MoreNavigationTests: XCTestCase {
         app.buttons["完成"].tap()
         let seek = app.buttons["寻求报价（全联盟）"]
         XCTAssertTrue(seek.waitForExistence(timeout: 8))
+        let bottomTab = app.buttons["更多"].firstMatch
+        if seek.frame.maxY >= bottomTab.frame.minY { app.swipeUp(velocity: .slow) }
+        XCTAssertLessThan(seek.frame.maxY, bottomTab.frame.minY)
+        XCTAssertTrue(seek.isHittable && seek.isEnabled)
         seek.tap()
         func number(_ page: Int) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(page) / ")).firstMatch
@@ -243,7 +249,10 @@ final class MoreNavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["提交报价"].waitForExistence(timeout: 6))
         let force = app.buttons["force-trade"]
         XCTAssertTrue(force.waitForExistence(timeout: 5))
-        for _ in 0..<3 where !force.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !force.isHittable || force.frame.maxY >= bottomTab.frame.minY {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertLessThan(force.frame.maxY, bottomTab.frame.minY)
         XCTAssertTrue(force.isEnabled)
         let desk = XCTAttachment(screenshot: app.screenshot())
         desk.name = "单笔强制交易"
@@ -434,9 +443,21 @@ final class MoreNavigationTests: XCTestCase {
             shot(scope)
         }
         app.buttons["排名"].firstMatch.tap()
-        app.buttons["全联盟"].firstMatch.tap()
+        let allTeams = app.buttons["全联盟"].firstMatch
+        XCTAssertTrue(allTeams.waitForExistence(timeout: 5))
+        allTeams.tap()
+        XCTAssertTrue(app.buttons["standing-BOS"].waitForExistence(timeout: 5))
         let row = app.buttons["standing-LAL"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            if row.exists && row.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "全联盟排名滚动后应可点击湖人")
+        let tab = app.buttons["更多"].firstMatch
+        if row.frame.maxY >= tab.frame.minY {
+            app.swipeUp(velocity: .slow)
+            XCTAssertLessThan(row.frame.maxY, tab.frame.minY)
+        }
         row.tap()
         XCTAssertTrue(app.buttons["team-profile-阵容"].waitForExistence(timeout: 5), "点排名里的球队应打开球队详情")
         XCTAssertTrue(app.buttons["team-profile-player-0"].exists)
@@ -465,6 +486,27 @@ final class MoreNavigationTests: XCTestCase {
         defer { app.terminate() }
         let tab = app.buttons["交易"]
         XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        let gutter = max(0, (app.frame.width - 540) / 2) + 16
+        let injury = app.buttons["伤病中心"].firstMatch
+        XCTAssertTrue(injury.waitForExistence(timeout: 5))
+        XCTAssertEqual(injury.frame.minX, gutter + 12, accuracy: 1)
+        app.buttons["首页"].firstMatch.tap()
+        let nextGame = app.buttons["模拟下一场"].firstMatch
+        XCTAssertTrue(nextGame.waitForExistence(timeout: 8))
+        XCTAssertEqual(nextGame.frame.minX, gutter, accuracy: 1)
+        let coach = app.buttons["coach-open"].firstMatch
+        if coach.exists {
+            XCTAssertEqual(coach.frame.minY, nextGame.frame.minY, accuracy: 1)
+            XCTAssertEqual(coach.frame.width, nextGame.frame.width, accuracy: 1)
+            XCTAssertGreaterThan(coach.frame.minX, nextGame.frame.maxX)
+            XCTAssertEqual(app.frame.width - coach.frame.maxX, gutter, accuracy: 1)
+        } else {
+            XCTAssertEqual(app.frame.width - nextGame.frame.maxX, gutter, accuracy: 1)
+        }
+        let home = XCTAttachment(screenshot: app.screenshot())
+        home.name = "首页边距"
+        home.lifetime = .keepAlways
+        add(home)
         tab.tap()
         let partner = app.buttons.matching(NSPredicate(format: "label CONTAINS '选择交易对象'")).firstMatch
         XCTAssertTrue(partner.waitForExistence(timeout: 8))
@@ -472,7 +514,6 @@ final class MoreNavigationTests: XCTestCase {
         image.name = "交易台边距"
         image.lifetime = .keepAlways
         add(image)
-        let gutter = max(0, (app.frame.width - 540) / 2) + 16
         XCTAssertEqual(partner.frame.minX, gutter, accuracy: 1)
         XCTAssertEqual(app.frame.width - partner.frame.maxX, gutter, accuracy: 1)
     }
@@ -563,4 +604,34 @@ final class MoreNavigationTests: XCTestCase {
             add(image)
         }
     }
+
+    func testReplayNextPeriod() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-debugLiveReplay"]
+        app.launch()
+        defer { app.terminate() }
+        let skip = app.buttons["跳至终场 ›"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 20))
+        skip.tap()
+        app.buttons["重播"].tap()
+        app.buttons["仅看精彩"].firstMatch.tap()
+        app.buttons["Q1"].firstMatch.tap()
+        let next = app.buttons["模拟到下一节"]
+        for period in 2...4 {
+            next.tap()
+            XCTAssertTrue(app.staticTexts["Q\(period) · 12:00"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["播放"].exists)
+            if period == 2 {
+                let image = XCTAttachment(screenshot: app.screenshot())
+                image.name = "次节开局"
+                image.lifetime = .keepAlways
+                add(image)
+            }
+        }
+        skip.tap()
+        XCTAssertFalse(next.exists)
+        XCTAssertTrue(app.buttons["重播"].exists)
+    }
+
 }

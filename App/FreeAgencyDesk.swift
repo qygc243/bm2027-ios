@@ -42,11 +42,7 @@ struct FreeAgencyDesk: View {
                 marketPage
             }
         }
-        .onAppear {
-            if !startsWithReport {
-                Task { await game.prepareFreeAgency() }
-            }
-        }
+        .swipeBackToDismiss(closeDesk)
         .sheet(item: $selectedAsset) { asset in
             if isBidDay {
                 FreeAgencyBidSheet(asset: asset, team: team, initialSeason: season)
@@ -124,11 +120,9 @@ struct FreeAgencyDesk: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 15)
+            .deskColumn()
             .padding(.top, 8)
             .padding(.bottom, 24)
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
     }
@@ -148,6 +142,7 @@ struct FreeAgencyDesk: View {
     private func header(title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
+                DeskBackButton(action: closeDesk)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("OFFSEASON / FREE AGENCY")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -158,15 +153,6 @@ struct FreeAgencyDesk: View {
                         .foregroundStyle(Theme.ink)
                 }
                 Spacer()
-                Button(action: closeDesk) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 32)
-                        .background(Theme.panel, in: Circle())
-                        .overlay { Circle().strokeBorder(Theme.line) }
-                }
-                .buttonStyle(.plain)
             }
             Text(subtitle)
                 .font(.system(size: 11, weight: .medium))
@@ -251,6 +237,7 @@ struct FreeAgencyDesk: View {
                         .foregroundStyle(section == value ? Theme.onAccent : Theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 35)
                         .background(section == value ? Theme.mint : Theme.sub, in: Capsule())
+                        .deskTapTarget()
                 }
                 .buttonStyle(.plain)
             }
@@ -279,6 +266,7 @@ struct FreeAgencyDesk: View {
                 .padding(.horizontal, 12)
                 .frame(height: 29)
                 .background(position == value ? Theme.mint : Theme.panel, in: Capsule())
+                .deskTapTarget()
         }
         .buttonStyle(.plain)
     }
@@ -297,6 +285,7 @@ struct FreeAgencyDesk: View {
                         .padding(.horizontal, 9)
                         .frame(height: 30)
                         .background(onlySignable ? Theme.mint : Theme.panel, in: Capsule())
+                        .deskTapTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("fa-only-signable")
@@ -328,20 +317,23 @@ struct FreeAgencyDesk: View {
                     .padding(.horizontal, 9)
                     .frame(height: 30)
                     .background(Theme.panel, in: Capsule())
+                    .deskTapTarget()
             }
         }
     }
 
     private var playerList: some View {
-        let freePlayers = season.freeAgents.filter { player in
-            (position == nil || player.position == position || player.secondaryPosition == position)
-                && (!onlySignable || season.freeAgencyEligibility(for: RenewalAsset(kind: .player, assetID: player.id)).canSign)
+        let freePlayers = season.freeAgentListings.filter { listing in
+            let player = listing.player
+            return (position == nil || player.position == position || player.secondaryPosition == position)
+                && (!onlySignable || listing.eligibility.canSign)
         }.sorted(by: playerOrder)
-        return VStack(spacing: 0) {
+        return LazyVStack(spacing: 0) {
             if freePlayers.isEmpty {
                 emptyState("目前没有符合条件的球员。")
             } else {
-                ForEach(freePlayers, id: \.id) { player in
+                ForEach(freePlayers) { listing in
+                    let player = listing.player
                     let asset = RenewalAsset(kind: .player, assetID: player.id)
                     Button {
                         if longPressedPlayerID == player.id {
@@ -351,7 +343,7 @@ struct FreeAgencyDesk: View {
                         guard isBidDay || signingOpen else { return }
                         select(asset)
                     } label: {
-                        playerRow(player, asset: asset)
+                        playerRow(listing, asset: asset)
                             .contentShape(Rectangle())
                             .onLongPressGesture(minimumDuration: 0.4) {
                                 longPressedPlayerID = player.id
@@ -369,8 +361,9 @@ struct FreeAgencyDesk: View {
         .deskCard()
     }
 
-    private func playerRow(_ player: Player, asset: RenewalAsset) -> some View {
-        let asking = FreeAgencyRules.salary(for: asset, step: 0, in: season) ?? 0
+    private func playerRow(_ listing: FreeAgentListing, asset: RenewalAsset) -> some View {
+        let player = listing.player
+        let asking = listing.asking
         let count = offerCount(asset)
         let bid = season.freeAgencyBid(for: asset)
         let used = season.freeAgencyBidAssetIDs.contains(asset)
@@ -419,7 +412,7 @@ struct FreeAgencyDesk: View {
                             .foregroundStyle(Theme.gold)
                     }
                     if bid == nil && !used {
-                        eligibilityBadge(season.freeAgencyEligibility(for: asset))
+                        eligibilityBadge(listing.eligibility)
                     }
                 }
             }
@@ -551,11 +544,9 @@ struct FreeAgencyDesk: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 15)
+            .deskColumn()
             .padding(.top, 8)
             .padding(.bottom, 24)
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
     }
@@ -776,7 +767,8 @@ struct FreeAgencyDesk: View {
         }
     }
 
-    private func playerOrder(_ lhs: Player, _ rhs: Player) -> Bool {
+    private func playerOrder(_ left: FreeAgentListing, _ right: FreeAgentListing) -> Bool {
+        let lhs = left.player, rhs = right.player
         switch sort {
         case .overall:
             if lhs.rating != rhs.rating { return lhs.rating > rhs.rating }
@@ -785,9 +777,7 @@ struct FreeAgencyDesk: View {
         case .age:
             if lhs.age != rhs.age { return lhs.age < rhs.age }
         case .salary:
-            let left = FreeAgencyRules.salary(for: RenewalAsset(kind: .player, assetID: lhs.id), step: 0, in: season) ?? 0
-            let right = FreeAgencyRules.salary(for: RenewalAsset(kind: .player, assetID: rhs.id), step: 0, in: season) ?? 0
-            if left != right { return left < right }
+            if left.asking != right.asking { return left.asking < right.asking }
         }
         return lhs.id < rhs.id
     }
@@ -925,7 +915,7 @@ private struct FreeAgencyBidSheet: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
-            .padding(.horizontal, 15)
+            .deskColumn()
             .padding(.top, 12)
             .padding(.bottom, 16)
             .background {
@@ -1135,7 +1125,7 @@ private struct FreeAgencyBidSheet: View {
                 .disabled(game.busy || !canSubmit)
             }
         }
-        .padding(.horizontal, 14)
+        .deskColumn()
         .padding(.vertical, 9)
         .background(Theme.background)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
@@ -1304,7 +1294,7 @@ private struct FreeAgencyNegotiationSheet: View {
                     probabilityCard
                 }
             }
-            .padding(.horizontal, 14)
+            .deskColumn()
             .padding(.top, 12)
             .padding(.bottom, 15)
             .background {
@@ -1534,7 +1524,7 @@ private struct FreeAgencyNegotiationSheet: View {
                 .disabled(game.busy || offerRestriction != nil)
             }
         }
-        .padding(.horizontal, 12)
+        .deskColumn()
         .padding(.vertical, 8)
         .background(Theme.background)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
@@ -1548,7 +1538,7 @@ private struct FreeAgencyActionStyle: ButtonStyle {
             .font(.system(size: 11, weight: .bold))
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .frame(maxWidth: .infinity, minHeight: 41)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
             .background(primary ? Theme.mint : Theme.panel, in: RoundedRectangle(cornerRadius: 11))
             .overlay {

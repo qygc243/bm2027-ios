@@ -115,7 +115,8 @@ public extension Season {
         var entries: [NewsCenterEntry] = []
         let playerByID = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
         let userTeamName = team(userTeamID)?.name ?? "球队"
-        let finalsDate = allPostseasonSeries()
+        let seriesViews = allPostseasonSeries()
+        let finalsDate = seriesViews
             .first(where: { $0.series.round == .finals })?
             .games.compactMap(\.result).last?.fixture.date
 
@@ -318,6 +319,14 @@ public extension Season {
         }
 
         var faDailyCounts: [Int: (signings: Int, releases: Int)] = [:]
+        var namesByInitial: [Character: [Int]] = [:]
+        if !freeAgencyNews.isEmpty {
+            for index in players.indices where players[index].name.count >= 2 {
+                if let initial = players[index].name.first {
+                    namesByInitial[initial, default: []].append(index)
+                }
+            }
+        }
         for (index, entry) in freeAgencyNews.enumerated() {
             let text = entry.text
             let isSigning = text.contains("签下")
@@ -330,7 +339,7 @@ public extension Season {
                 || (isRelease && (isUserAction || (overall ?? 0) >= 75))
                 || (!isSigning && !isRelease)
             if individual {
-                let matchedPlayer = matchPlayer(in: text)
+                let matchedPlayer = matchPlayer(in: text, namesByInitial: namesByInitial)
                 let matchedTeam = teams.first { text.hasPrefix($0.name) }
                 let tag: String
                 if isMLE {
@@ -415,7 +424,7 @@ public extension Season {
         }
 
         // 7. Postseason series (ALL teams, plus Finals champion blockbuster)
-        for series in allPostseasonSeries() where series.isComplete {
+        for series in seriesViews where series.isComplete {
             guard let winnerID = series.winnerID,
                   let resultDate = series.games.compactMap(\.result).last?.fixture.date else { continue }
             let loserID = winnerID == series.series.higherSeedTeamID
@@ -680,12 +689,14 @@ public extension Season {
         return Int(text[opening.upperBound..<closing])
     }
 
-    private func matchPlayer(in text: String) -> Player? {
-        players
-            .filter { $0.name.count >= 2 && text.contains($0.name) }
-            .max { lhs, rhs in
-                if lhs.name.count != rhs.name.count { return lhs.name.count < rhs.name.count }
-                return lhs.rating < rhs.rating
-            }
+    private func matchPlayer(in text: String, namesByInitial: [Character: [Int]]) -> Player? {
+        let candidates = Set(text).flatMap { namesByInitial[$0] ?? [] }
+        let best = candidates.filter { text.contains(players[$0].name) }.max { left, right in
+            let lhs = players[left], rhs = players[right]
+            if lhs.name.count != rhs.name.count { return lhs.name.count < rhs.name.count }
+            if lhs.rating != rhs.rating { return lhs.rating < rhs.rating }
+            return left > right
+        }
+        return best.map { players[$0] }
     }
 }

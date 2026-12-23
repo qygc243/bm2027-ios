@@ -1530,16 +1530,16 @@ public struct Season: Codable, Sendable {
                     throw GameError.shortRoster(team(id)?.name ?? String(id))
                 }
             }
-            let indexed = Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0) })
+            let indexed = Dictionary(uniqueKeysWithValues: players.indices.map { (players[$0].id, $0) })
             for fixture in fixtures {
                 let home = effectiveRotation(for: fixture.homeID).compactMap { slot in
-                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+                    indexed[slot.playerID].map { Participant(player: players[$0], slot: slot) }
                 }
                 let away = effectiveRotation(for: fixture.awayID).compactMap { slot in
-                    indexed[slot.playerID].map { Participant(player: $0, slot: slot) }
+                    indexed[slot.playerID].map { Participant(player: players[$0], slot: slot) }
                 }
-                let userPlan = effectiveCoachPlan()
-                let recordPBP = fixture.includes(userTeamID) || simulatedDay > lastDay
+                let userPlan = fixture.includes(userTeamID) ? effectiveCoachPlan() : nil
+                let recordPBP = fixture.includes(userTeamID) || day > lastDay
                 let result = MatchEngine.play(
                     fixture,
                     home: home,
@@ -1683,8 +1683,13 @@ public struct Season: Codable, Sendable {
     }
 
     private mutating func rebuildAIRotations() {
+        var healthyByTeam: [Int: [Player]] = [:]
+        for player in players where player.teamID > 0 && player.teamID != userTeamID
+            && !player.retired && player.injuryState == 0 {
+            healthyByTeam[player.teamID, default: []].append(player)
+        }
         for team in teams where team.id != userTeamID {
-            let healthyPlayers = roster(team.id).filter { $0.injuryState == 0 }
+            let healthyPlayers = healthyByTeam[team.id] ?? []
             var available = healthyPlayers.filter { $0.energy >= readinessThreshold(for: $0) }
             if available.count < 9 {
                 let selectedIDs = Set(available.map(\.id))
@@ -2012,24 +2017,12 @@ public struct Season: Codable, Sendable {
         if state.order.isEmpty {
             if lotteryResult == nil { _ = drawLottery() }
             guard let lotteryResult else { return false }
-            state.createPicks(
-                order: lotteryResult.firstRoundOrder,
-                secondRoundOrder: lotteryResult.secondRoundOrder
-            )
-            for index in state.picks.indices {
-                let originalTeamID = state.picks[index].originalTeamID ?? state.picks[index].teamID
-                let pick = TradePick(
-                    draftYear: leagueCalendar.startYear + 1,
-                    round: state.picks[index].round,
-                    originalTeamID: originalTeamID
-                )
-                state.picks[index].originalTeamID = originalTeamID
-                state.picks[index].teamID = owner(of: pick)
-            }
+            state = draftBoard(from: state, lottery: lotteryResult)
             state.orderAnnounced = true
             draftNews.append("选秀顺位公布：前四顺位通过乐透抽签产生，其余顺位按常规赛战绩排列。")
             draftState = state
         }
+        defer { discardUsedPickOffers() }
         let round = day == leagueCalendar.draftRound1Day ? 1 : 2
         while let pick = draftState?.nextPick, pick.round == round {
             if pick.teamID == userTeamID { return true }

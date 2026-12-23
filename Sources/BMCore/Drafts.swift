@@ -10,6 +10,10 @@ public struct DraftPick: Codable, Equatable, Identifiable, Sendable {
 
     public var overallPosition: Int { (round - 1) * 30 + position }
     public var id: Int { overallPosition }
+
+    public func asset(year: Int) -> TradePick {
+        TradePick(draftYear: year, round: round, originalTeamID: originalTeamID ?? teamID)
+    }
 }
 
 public struct DraftState: Codable, Equatable, Sendable {

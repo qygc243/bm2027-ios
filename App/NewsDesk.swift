@@ -230,7 +230,7 @@ struct AllNewsSheet: View {
 
     var body: some View {
         let rawEntries = season.newsCenterEntries(filter: selectedFilter)
-        let hero = selectedFilter == .all ? season.featuredNewsHeadline() : nil
+        let hero = selectedFilter == .all ? rawEntries.first(where: \.isBlockbuster) : nil
         let feedEntries = hero.map { featured in
             rawEntries.filter { $0.id != featured.id }
         } ?? rawEntries
