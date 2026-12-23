@@ -19,6 +19,14 @@ struct Participant {
     let slot: RotationSlot
 }
 
+enum PossessionRule: String, Codable, Sendable {
+    case alternating, liveRebounds
+
+    func homeStarts(period: Int) -> Bool {
+        self == .alternating || period == 1 || period == 4 || (period > 4 && !period.isMultiple(of: 2))
+    }
+}
+
 enum MatchEngine {
     private enum ShotZone: Equatable {
         case inside, midrange, three
@@ -48,11 +56,13 @@ enum MatchEngine {
         let playerForms: [Double]
         let shootingForm: Double
         let coachPlan: TeamCoachPlan?
+        var instructions = PeriodPlan()
         var box: BoxScore
         var score = 0
         var fieldGoalsAttempted = 0
 
-        init(teamID: Int, roster: [Participant], isHome: Bool, coachPlan: TeamCoachPlan? = nil, random: inout GameRandom) {
+        init(teamID: Int, roster: [Participant], isHome: Bool, coachPlan: TeamCoachPlan? = nil,
+             continuing previous: Side? = nil, random: inout GameRandom) {
             self.roster = roster
             self.isHome = isHome
             self.coachPlan = coachPlan
@@ -120,6 +130,14 @@ enum MatchEngine {
             paceRating = roster.reduce(0) {
                 $0 + Double($1.slot.minutes) * (0.6 * Double($1.player.offense) + 0.4 * Double($1.player.rating))
             } / totalMinutes
+            if let previous {
+                playerForms = previous.playerForms
+                shootingForm = previous.shootingForm
+                box = previous.box
+                score = previous.score
+                fieldGoalsAttempted = previous.fieldGoalsAttempted
+                return
+            }
             var forms: [Double] = []
             for _ in roster {
                 forms.append(Self.drawForm(random: &random, standardDeviation: 0.0325))
@@ -134,6 +152,29 @@ enum MatchEngine {
                     starter: $0.slot.starter
                 )
             })
+        }
+
+        mutating func prepare(_ plan: PeriodPlan, period: Int, base: [Participant], random: inout GameRandom) {
+            defer { instructions = plan }
+            guard plan.starterMinutes != nil || roster.map(\.slot) != base.map(\.slot) else { return }
+            var adjusted = base
+            if let minutes = plan.starterMinutes {
+                for pair in PeriodRotation.pairs(base.map(\.slot), period: period) {
+                    guard let starter = minutes[pair.starterID], pair.range.contains(starter),
+                          starter != pair.baseline else { continue }
+                    for i in base.indices where base[i].slot.position == pair.position {
+                        var slot = base[i].slot
+                        let target = slot.starter ? starter : pair.duration - starter
+                        let baseline = slot.starter ? pair.baseline : pair.duration - pair.baseline
+                        box.players[i].minutes += target - baseline
+                        // All selection and strength weights use a 48-minute scale.
+                        slot.minutes = Int((Double(target * 48) / Double(pair.duration)).rounded())
+                        adjusted[i] = Participant(player: base[i].player, slot: slot)
+                    }
+                }
+            }
+            self = Side(teamID: box.teamID, roster: adjusted, isHome: isHome, coachPlan: coachPlan,
+                        continuing: self, random: &random)
         }
 
         private static func selectionWeights(_ roster: [Participant], stat: SelectionStat, exponent: Double) -> [Double] {
@@ -208,6 +249,9 @@ enum MatchEngine {
         var clockSeconds: Int = 720
         var lastLeaderSign: Int = 0
         var events: [PlayByPlayEvent] = []
+        var retainedBall = false
+        var timingLabel: String?
+        var rushedShot = false
 
         mutating func emit(
             teamID: Int,
@@ -220,7 +264,10 @@ enum MatchEngine {
             text: String,
             highlight: Bool = false
         ) {
+            retainedBall = kind == .offensiveRebound
             guard enabled else { return }
+            let label = timingLabel
+            timingLabel = nil
             let diff = homeScore - awayScore
             let leaderSign = diff > 0 ? 1 : (diff < 0 ? -1 : 0)
             let isLeadChange = pointsScored > 0 && leaderSign != 0 && lastLeaderSign != 0 && leaderSign != lastLeaderSign
@@ -242,7 +289,7 @@ enum MatchEngine {
                 pointsScored: pointsScored,
                 homeScore: homeScore,
                 awayScore: awayScore,
-                text: text,
+                text: label.map { "\($0) · \(text)" } ?? text,
                 isHighlight: isHighlight,
                 isLeadChange: isLeadChange
             ))
@@ -256,6 +303,8 @@ enum MatchEngine {
         homeCoachPlan: TeamCoachPlan? = nil,
         awayCoachPlan: TeamCoachPlan? = nil,
         recordPlayByPlay: Bool = false,
+        coaching: GameCoaching? = nil,
+        possessionRule: PossessionRule = .liveRebounds,
         random: inout GameRandom
     ) -> GameResult {
         var local = Side(teamID: fixture.homeID, roster: home, isHome: true, coachPlan: homeCoachPlan, random: &random)
@@ -267,17 +316,39 @@ enum MatchEngine {
         let possessions = min(104, max(94, 102 + skillPace + paceFactor))
         let basePerPeriod = possessions / 4
         let extraPeriods = possessions % 4
-        for periodNumber in 0..<4 {
-            let count = basePerPeriod + (periodNumber < extraPeriods ? 1 : 0)
-            period(number: periodNumber + 1, durationSeconds: 720, count: count, home: &local, away: &visitor, recorder: &recorder, random: &random)
-        }
-        var overtimeNumber = 1
-        while local.score == visitor.score {
-            for i in local.roster.indices where local.roster[i].slot.starter { local.box.players[i].minutes += 5 }
-            for i in visitor.roster.indices where visitor.roster[i].slot.starter { visitor.box.players[i].minutes += 5 }
-            let overtimePossessions = 9 + Int(random.next() % 3)
-            period(number: 4 + overtimeNumber, durationSeconds: 300, count: overtimePossessions, home: &local, away: &visitor, recorder: &recorder, random: &random)
-            overtimeNumber += 1
+        var number = 1
+        while number <= 4 || local.score == visitor.score {
+            if let coaching, coaching.stopAtBreak && number > coaching.plans.count { break }
+            let overtime = number > 4
+            var count = basePerPeriod + (number <= extraPeriods ? 1 : 0)
+            if overtime {
+                for i in local.roster.indices where local.roster[i].slot.starter { local.box.players[i].minutes += 5 }
+                for i in visitor.roster.indices where visitor.roster[i].slot.starter { visitor.box.players[i].minutes += 5 }
+                count = 9 + Int(random.next() % 3)
+            }
+            if let coaching {
+                var plan = coaching.plan(for: number)
+                if let target = plan.pressureID {
+                    let opponents = fixture.homeID == coaching.teamID ? away : home
+                    if !opponents.contains(where: { $0.player.id == target }) { plan.pressureID = nil }
+                }
+                if fixture.homeID == coaching.teamID {
+                    local.prepare(plan, period: number, base: home, random: &random)
+                } else {
+                    visitor.prepare(plan, period: number, base: away, random: &random)
+                }
+                let swing = overtime ? 1 : 3
+                switch plan.pace {
+                case .normal: break
+                case .fast: count += swing
+                case .slow: count -= swing
+                }
+            }
+            let completed = period(number: number, durationSeconds: overtime ? 300 : 720, count: count,
+                                   coaching: coaching, rule: possessionRule, home: &local, away: &visitor,
+                                   recorder: &recorder, random: &random)
+            if !completed { break }
+            number += 1
         }
         return GameResult(fixture: fixture, home: local.box, away: visitor.box, playByPlay: recorder.events)
     }
@@ -286,34 +357,100 @@ enum MatchEngine {
         number: Int,
         durationSeconds: Int,
         count: Int,
+        coaching: GameCoaching?,
+        rule: PossessionRule,
         home: inout Side,
         away: inout Side,
         recorder: inout PlayRecorder,
         random: inout GameRandom
-    ) {
+    ) -> Bool {
         let previous = (home.score, away.score)
         recorder.period = number
+        recorder.rushedShot = false
         recorder.clockSeconds = durationSeconds
         let periodName = number <= 4 ? "第 \(number) 节" : "第 \(number - 4) 加时"
+        var opening = "\(periodName)开始"
+        if recorder.enabled {
+            for side in [home, away] where side.instructions != PeriodPlan() {
+                let plan = side.instructions
+                opening += " · \(plan.attack.rawValue)进攻 / \(plan.defense.rawValue)防守 / \(plan.pace.rawValue)"
+                if let id = plan.scorerID, let scorer = side.roster.first(where: { $0.player.id == id }) {
+                    opening += " · \(scorer.player.name)主攻"
+                }
+                if let id = plan.pressureID {
+                    let opponents = side.isHome ? away.roster : home.roster
+                    if let target = opponents.first(where: { $0.player.id == id }) {
+                        opening += " · 重点盯防\(target.player.name)"
+                    }
+                }
+                if let minutes = plan.starterMinutes {
+                    for member in side.roster {
+                        if let value = minutes[member.player.id] {
+                            opening += " · \(member.slot.position.code) \(member.player.name) \(value)分钟"
+                        }
+                    }
+                }
+            }
+        }
         recorder.emit(
             teamID: home.box.teamID,
             kind: .periodStart,
             homeScore: home.score,
             awayScore: away.score,
-            text: "\(periodName)开始"
+            text: opening
         )
-        let totalSteps = max(1, count * 2)
-        for index in 0..<count {
-            let stepHome = index * 2 + 1
-            recorder.clockSeconds = max(1, durationSeconds - Int((Double(durationSeconds) * Double(stepHome) / Double(totalSteps + 1)).rounded()))
-            possession(offense: &home, defense: &away, recorder: &recorder, random: &random)
-
-            let stepAway = index * 2 + 2
-            recorder.clockSeconds = max(0, durationSeconds - Int((Double(durationSeconds) * Double(stepAway) / Double(totalSteps + 1)).rounded()))
-            possession(offense: &away, defense: &home, recorder: &recorder, random: &random)
+        let totalSteps = count * 2
+        let decisions = coaching?.latePlans[number]
+        var decisionIndex = 0
+        var paused = false
+        var homeAttacks = rule.homeStarts(period: number)
+        // Preserve the original timeline (including saved play prefixes) until the first clock call.
+        var liveClock: Int?
+        var step = 0
+        while liveClock.map({ $0 > 0 }) ?? (step < totalSteps) {
+            step += 1
+            var foul: TacticalFoul?
+            let elapsed = Double(durationSeconds) * Double(step) / Double(totalSteps + 1)
+            let start = decisionIndex == 0 ? 120 : recorder.clockSeconds
+            recorder.clockSeconds = liveClock ?? (durationSeconds - Int(elapsed.rounded()))
+            if recorder.clockSeconds <= 120, let decisions, let coaching {
+                let decision: PeriodPlan
+                if decisionIndex < decisions.count {
+                    decision = decisions[decisionIndex]
+                } else if let finish = coaching.finishPlan {
+                    decision = finish
+                } else {
+                    paused = true
+                    break
+                }
+                if home.box.teamID == coaching.teamID { home.instructions = decision }
+                else { away.instructions = decision }
+                let userAttacks = homeAttacks == (home.box.teamID == coaching.teamID)
+                let timing = userAttacks ? decision.timing ?? .normal : .normal
+                if !userAttacks && decision.tacticalFoul == true {
+                    foul = TacticalFoul.outcome(events: recorder.events, period: number, defending: coaching.teamID)
+                    recorder.clockSeconds = max(0, start - TacticalFoul.seconds)
+                    liveClock = recorder.clockSeconds
+                } else if liveClock != nil || timing != .normal {
+                    let normal = Int((Double(durationSeconds) / Double(totalSteps + 1)).rounded())
+                    let cost = timing.seconds(normal: normal, secondChance: recorder.retainedBall)
+                    recorder.clockSeconds = max(0, start - cost)
+                    liveClock = recorder.clockSeconds
+                    recorder.rushedShot = start - recorder.clockSeconds <= 5
+                    if timing != .normal { recorder.timingLabel = timing.rawValue }
+                }
+                decisionIndex += 1
+            }
+            if homeAttacks {
+                possession(offense: &home, defense: &away, foul: foul, recorder: &recorder, random: &random)
+            } else {
+                possession(offense: &away, defense: &home, foul: foul, recorder: &recorder, random: &random)
+            }
+            if rule == .alternating || !recorder.retainedBall { homeAttacks.toggle() }
         }
         home.box.periods.append(home.score - previous.0)
         away.box.periods.append(away.score - previous.1)
+        if paused { return false }
         recorder.clockSeconds = 0
         recorder.emit(
             teamID: home.box.teamID,
@@ -322,6 +459,7 @@ enum MatchEngine {
             awayScore: away.score,
             text: "\(periodName)结束（单节 \(home.score - previous.0) : \(away.score - previous.1)）"
         )
+        return true
     }
 
     private static func scores(offense: Side, defense: Side) -> (home: Int, away: Int) {
@@ -331,9 +469,25 @@ enum MatchEngine {
     private static func possession(
         offense: inout Side,
         defense: inout Side,
+        foul: TacticalFoul?,
         recorder: inout PlayRecorder,
         random: inout GameRandom
     ) {
+        if let foul, let fouler = creditFoul(to: &defense, random: &random) {
+            let sc = scores(offense: offense, defense: defense)
+            let shooter = offense.choose(offense.usage, random: &random)
+            let handler = offense.roster[shooter].player
+            let call = foul == .bonus ? "送 \(handler.name) 上罚球线，两次罚球" : "对方边线发球"
+            recorder.emit(teamID: defense.box.teamID, primary: fouler, secondary: handler, kind: .foul,
+                          homeScore: sc.home, awayScore: sc.away, text: "战术犯规，\(call)", highlight: true)
+            if foul == .bonus {
+                freeThrows(2, shooter: shooter, offense: &offense, defense: &defense,
+                           recorder: &recorder, random: &random)
+            } else {
+                recorder.retainedBall = true
+            }
+            return
+        }
         if random.unit() < 0.13 {
             let offender = offense.choose(offense.usage, random: &random)
             offense.box.players[offender].turnovers += 1
@@ -395,13 +549,14 @@ enum MatchEngine {
 
         let shooter = chooseShooter(offense: offense, random: &random)
         let player = offense.roster[shooter].player
-        let zone = shotZone(for: player, coachPlan: offense.coachPlan, random: &random)
+        let zone = shotZone(for: player, coachPlan: offense.coachPlan, attack: offense.instructions.attack, random: &random)
         let shootingFoulChance = min(0.19, max(0.08, 0.085 + Double(player.insideTendency) * 0.00065))
         let shootingFoul = random.unit() < shootingFoulChance
         recordAttempt(zone, player: shooter, for: &offense)
         offense.fieldGoalsAttempted += 1
 
-        let makeChance = shotProbability(zone: zone, shooter: shooter, offense: offense, defense: defense)
+        let makeChance = shotProbability(zone: zone, shooter: shooter, offense: offense, defense: defense,
+                                         rushed: recorder.rushedShot)
         let made = random.unit() < makeChance
         var assisterPlayer: Player?
         if made {
@@ -516,6 +671,9 @@ enum MatchEngine {
         var weights = offense.usage
         for index in weights.indices {
             weights[index] *= max(0.5, 1 + 0.5 * offense.playerForms[index])
+            if offense.roster[index].player.id == offense.instructions.scorerID {
+                weights[index] *= 1.85
+            }
         }
         if offense.fieldGoalsAttempted >= 20 {
             for index in weights.indices {
@@ -532,14 +690,14 @@ enum MatchEngine {
         return offense.choose(weights, random: &random)
     }
 
-    private static func shotZone(for player: Player, coachPlan: TeamCoachPlan?, random: inout GameRandom) -> ShotZone {
+    private static func shotZone(for player: Player, coachPlan: TeamCoachPlan?, attack: PeriodPlan.Attack, random: inout GameRandom) -> ShotZone {
         let attackBias = coachPlan.map { ($0.attackZone - 0.5) * 2.0 } ?? 0.0
         let shotBias = coachPlan.map { ($0.shotPreference - 0.5) * 2.0 } ?? 0.0
         let insideBase = min(0.55, max(0.35, 0.45 + Double(player.insideTendency - 75) * 0.0008))
         let threeBase = min(0.50, max(0.30, 0.375 + Double(player.outsideTendency - 72) * 0.006))
         let midBase = max(0.05, 1 - insideBase - threeBase)
-        let inside = insideBase * (1.0 - attackBias * 0.08)
-        let three = threeBase * (1.0 + attackBias * 0.04 + shotBias * 0.08)
+        let inside = insideBase * (1.0 - attackBias * 0.08) * (attack == .paint ? 1.85 : 1)
+        let three = threeBase * (1.0 + attackBias * 0.04 + shotBias * 0.08) * (attack == .perimeter ? 1.85 : 1)
         let midWeight = midBase * min(1.5, max(0.5, Double(player.midRangeTendency) / 70.5)) * (1.0 - shotBias * 0.08)
         let draw = random.unit() * (inside + three + midWeight)
         if draw < inside { return .inside }
@@ -547,7 +705,7 @@ enum MatchEngine {
         return .midrange
     }
 
-    private static func shotProbability(zone: ShotZone, shooter: Int, offense: Side, defense: Side) -> Double {
+    private static func shotProbability(zone: ShotZone, shooter: Int, offense: Side, defense: Side, rushed: Bool) -> Double {
         let player = offense.roster[shooter].player
         let energyPenalty = offense.energyPenalties[shooter]
         let base: Double
@@ -571,8 +729,18 @@ enum MatchEngine {
             + (offense.ratingStrength - defense.ratingStrength) * 0.0036
         let homeEdge = offense.isHome ? 0.006 : 0
         let form = 0.75 * offense.playerForms[shooter] + offense.shootingForm
-        return min(bounds.upperBound, max(bounds.lowerBound, base + (skill - 75) * 0.0032
-            + matchup + homeEdge + form))
+        let coverage: Double
+        switch (defense.instructions.defense, zone) {
+        case (.protectRim, .inside), (.closeOut, .three): coverage = -0.035
+        case (.protectRim, .three), (.closeOut, .inside): coverage = 0.035
+        default: coverage = 0
+        }
+        var chance = base + (skill - 75) * 0.0032 + matchup + homeEdge + form + coverage
+        if rushed { chance -= 0.05 }
+        if let target = defense.instructions.pressureID {
+            chance += player.id == target ? -0.055 : 0.014
+        }
+        return min(bounds.upperBound, max(bounds.lowerBound, chance))
     }
 
     private static func blockProbability(for defense: Side) -> Double {

@@ -81,10 +81,14 @@ struct ScheduleDesk: View {
                 if let keyDate = nextPostseasonKeyDate { postseasonMilestoneCard(keyDate) }
             } else if let next = season.nextFixture, let opponent = season.team(next.opponent(of: team.id)) {
                 matchup(next: next, opponent: opponent)
-                DeskButton("模拟下一场", icon: "play.fill", primary: true) {
-                    if let gameDay = season.nextGameDay(for: team.id) {
-                        Task { await game.simulate(through: gameDay) }
+                HStack(spacing: 10) {
+                    DeskButton("模拟下一场", icon: "play.fill", primary: true) {
+                        Task { await game.simulate(through: next.day) }
                     }
+                    DeskButton("临场执教", icon: "sportscourt.fill") {
+                        game.showCourtside = true
+                    }
+                    .accessibilityIdentifier("coach-open")
                 }
                 .disabled(game.busy)
                 advanceControls

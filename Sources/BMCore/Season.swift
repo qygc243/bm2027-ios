@@ -153,6 +153,7 @@ public struct Season: Codable, Sendable {
     public internal(set) var lotteryResult: LotteryResult? = nil
     var rotations: [Int: [RotationSlot]]
     var random: GameRandom
+    public private(set) var courtside: CourtsideBreak?
     private var cachedReportResultsCount = -1
     private var cachedReportConferenceRank = 0
 
@@ -1449,6 +1450,18 @@ public struct Season: Codable, Sendable {
     }
 
     public mutating func simulateNextDay() throws -> DayReport {
+        try simulateNextDay(possessionRule: .liveRebounds)
+    }
+
+    mutating func simulateNextDay(possessionRule: PossessionRule) throws -> DayReport {
+        if let courtside {
+            guard let report = try coachPeriod(fixture: courtside.result.fixture,
+                                               period: courtside.nextPeriod, plan: courtside.currentPlan,
+                                               finish: true, possession: courtside.nextPossession) else {
+                throw GameError.unsupportedSave
+            }
+            return report
+        }
         if phase == .complete, summary == nil {
             if var postseason {
                 postseason.prepareAvailableSeries(
@@ -1504,6 +1517,111 @@ public struct Season: Codable, Sendable {
                 )
             }
         }
+        let games = try playScheduledGames(coaching: nil, possessionRule: possessionRule)
+        return settleDay(games)
+    }
+
+    public var courtsideRotation: [Player] {
+        let active = Set(effectiveRotation(for: userTeamID).filter { $0.minutes > 0 }.map(\.playerID))
+        return roster(userTeamID).filter { active.contains($0.id) && $0.injuryState == 0 }
+            .sorted { $0.rating == $1.rating ? $0.id < $1.id : $0.rating > $1.rating }
+    }
+
+    public var courtsidePairs: [PeriodRotation] {
+        guard courtside?.inPossessionMode != true else { return [] }
+        let game = courtside?.result
+        let box = game?.home.teamID == userTeamID ? game?.home : game?.away
+        let available = Set(courtsideRotation.map(\.id)).subtracting(
+            (box?.players ?? []).filter { $0.fouls >= 6 }.map(\.id)
+        )
+        return PeriodRotation.pairs(effectiveRotation(for: userTeamID), period: courtside?.nextPeriod ?? 1)
+            .filter { available.contains($0.starterID) && available.contains($0.reserveID) }
+    }
+
+    public var courtsideOpponents: [Player] {
+        guard let fixture = nextFixture else { return [] }
+        let opponent = fixture.opponent(of: userTeamID)
+        var candidates = roster(opponent).filter { $0.injuryState == 0 }
+        if let game = courtside?.result {
+            let box = game.home.teamID == opponent ? game.home : game.away
+            let points = Dictionary(box.players.map { ($0.id, $0.points) }, uniquingKeysWith: max)
+            candidates = candidates.filter { points[$0.id] != nil }
+            candidates.sort {
+                let lhs = points[$0.id, default: 0], rhs = points[$1.id, default: 0]
+                return lhs == rhs ? $0.offense > $1.offense : lhs > rhs
+            }
+        } else {
+            candidates.sort { $0.offense > $1.offense }
+        }
+        return candidates
+    }
+
+    mutating func coachPeriod(fixture: Fixture, period: Int, plan: PeriodPlan, finish: Bool,
+                              pauseAtTwoMinutes: Bool = false, possession: Int? = nil) throws -> DayReport? {
+        guard fixture == nextFixture, fixture.day == day, day < leagueCalendar.lotteryDay,
+              period == (courtside?.nextPeriod ?? 1), possession == courtside?.nextPossession,
+              !pauseAtTwoMinutes || period >= 4 else { throw GameError.unsupportedSave }
+        if plan.timing != nil {
+            guard !finish, let courtside, courtside.canChooseTiming,
+                  courtside.attackingTeamID == userTeamID else { throw GameError.unsupportedSave }
+        }
+        if plan.tacticalFoul == true {
+            guard !finish, courtside?.foulOutcome(for: userTeamID) != nil else { throw GameError.unsupportedSave }
+        }
+        if let minutes = plan.starterMinutes {
+            let pairs = courtsidePairs
+            guard !minutes.isEmpty, minutes.allSatisfy({ id, value in
+                pairs.contains { $0.starterID == id && $0.range.contains(value) && value != $0.baseline }
+            }) else { throw GameError.invalidRotation }
+        }
+        if let id = plan.scorerID, !courtsideRotation.contains(where: { $0.id == id }) {
+            throw GameError.playerNotOnUserTeam
+        }
+        if let id = plan.pressureID, !courtsideOpponents.contains(where: { $0.id == id }) {
+            throw GameError.playerNotFound
+        }
+        var plans = courtside?.plans ?? []
+        var decisions = courtside?.latePlans ?? [:]
+        if possession != nil {
+            decisions[period, default: []].append(plan)
+        } else {
+            plans.append(plan)
+            if pauseAtTwoMinutes && !finish { decisions[period] = [] }
+        }
+        let coaching = GameCoaching(teamID: userTeamID, plans: plans, stopAtBreak: !finish,
+                                    latePlans: decisions, finishPlan: finish ? plan : nil)
+        // Keep the pre-tip RNG and records until the final buzzer. Replay only completed
+        // periods from that seed so a save needs no private engine state or future score.
+        var staged = self
+        let rule = courtside.map { $0.possessionRule ?? .alternating } ?? .liveRebounds
+        let games = try staged.playScheduledGames(coaching: coaching, possessionRule: rule)
+        guard let result = games.first(where: { $0.fixture == fixture }) else { throw GameError.unsupportedSave }
+        if let prior = courtside?.result {
+            guard prior.fixture == fixture, result.playByPlay.starts(with: prior.playByPlay) else {
+                throw GameError.unsupportedSave
+            }
+        }
+        if period == 1, let target = plan.pressureID {
+            let opponent = result.home.teamID == userTeamID ? result.away : result.home
+            if !opponent.players.contains(where: { $0.id == target }) {
+                plans[0].pressureID = nil
+            }
+        }
+        if result.playByPlay.last?.kind != .periodEnd || result.home.periods.count < 4
+            || result.home.points == result.away.points {
+            let stop = CourtsideBreak(result: result, plans: plans, latePlans: decisions.isEmpty ? nil : decisions,
+                                      possessionRule: rule)
+            guard stop.validStop else { throw GameError.unsupportedSave }
+            courtside = stop
+            return nil
+        }
+        staged.courtside = nil
+        let report = staged.settleDay(games)
+        self = staged
+        return report
+    }
+
+    private mutating func playScheduledGames(coaching: GameCoaching?, possessionRule: PossessionRule) throws -> [GameResult] {
         createPostseasonIfNeeded()
         if var postseason {
             postseason.prepareAvailableSeries(
@@ -1514,12 +1632,7 @@ public struct Season: Codable, Sendable {
             self.postseason = postseason
         }
         finalizeAwardsIfNeeded()
-        let simulatedDay = day
-        let shouldDevelopPlayers = simulatedDay <= leagueCalendar.regularSeasonLastDay
-            || (postseason != nil && !seasonEndProcessed)
-        let previousInjuryCount = injuryLog.count
         var dayResults: [GameResult] = []
-        var postseasonDayResults: [GameResult] = []
         let fixtures = day <= lastDay
             ? calendar[day]
             : postseasonFixtures(on: day).map(\.fixture)
@@ -1551,24 +1664,39 @@ public struct Season: Codable, Sendable {
                     homeCoachPlan: fixture.homeID == userTeamID ? userPlan : nil,
                     awayCoachPlan: fixture.awayID == userTeamID ? userPlan : nil,
                     recordPlayByPlay: recordPBP,
+                    coaching: fixture.includes(userTeamID) ? coaching : nil,
+                    possessionRule: possessionRule,
                     random: &random
                 )
                 dayResults.append(result)
-                if simulatedDay <= lastDay {
-                    results.append(result)
-                    record(result.home, opponent: result.away)
-                    record(result.away, opponent: result.home)
-                } else {
-                    postseasonDayResults.append(result)
+                if coaching != nil, fixture.includes(userTeamID),
+                   result.playByPlay.last?.kind != .periodEnd || result.home.periods.count < 4
+                    || result.home.points == result.away.points {
+                    break
                 }
+            }
+        }
+        return dayResults
+    }
+
+    private mutating func settleDay(_ dayResults: [GameResult]) -> DayReport {
+        let simulatedDay = day
+        let shouldDevelopPlayers = simulatedDay <= leagueCalendar.regularSeasonLastDay
+            || (postseason != nil && !seasonEndProcessed)
+        let previousInjuryCount = injuryLog.count
+        if simulatedDay <= lastDay {
+            for result in dayResults {
+                results.append(result)
+                record(result.home, opponent: result.away)
+                record(result.away, opponent: result.home)
             }
         }
         processConditions(afterDay: simulatedDay, results: dayResults)
         if shouldDevelopPlayers {
             developPlayers(after: dayResults)
         }
-        if !postseasonDayResults.isEmpty, var postseason {
-            postseason.append(postseasonDayResults)
+        if simulatedDay > lastDay, !dayResults.isEmpty, var postseason {
+            postseason.append(dayResults)
             postseason.prepareAvailableSeries(
                 calendar: leagueCalendar,
                 records: records,
@@ -1855,7 +1983,7 @@ public struct Season: Codable, Sendable {
         case teams, players, coaches, userTeamID, difficulty, leagueCalendar, calendar, day, results, records
         case injuriesEnabled, staminaEnabled, injuryLog, postseason, awards, summary, awardsHonorsApplied
         case summaryPromptDismissed, preseasonStrength, salaryIndex, salaryPenalties, nextSeasonSalaryPenalties
-        case rotations, random
+        case rotations, random, courtside
         case avatarNamespace, foundingYear, openingRatings, openingSkills, trainingPlans, teamCoachPlan, watchlist, seasonEndProcessed, seasonTransitionReport
         case pickOwners, tradeOffers, tradeHistory, tradePatience, tradePatienceRestoredDay, recentlyTradedDay
         case renewalNegotiations, renewalNews, renewalsProcessed, renewalsFinished
@@ -1948,6 +2076,7 @@ public struct Season: Codable, Sendable {
         lotteryResult = try container.decodeIfPresent(LotteryResult.self, forKey: .lotteryResult)
         rotations = try container.decode([Int: [RotationSlot]].self, forKey: .rotations)
         random = try container.decode(GameRandom.self, forKey: .random)
+        courtside = try container.decodeIfPresent(CourtsideBreak.self, forKey: .courtside)
         if draftState == nil, day <= leagueCalendar.draftRound1Day {
             let prospects = DraftRules.generateProspects(
                 after: players,
@@ -1960,6 +2089,18 @@ public struct Season: Codable, Sendable {
         if !container.contains(.historicalProspectIDs) { migrateDraftClass() }
         for team in teams where rotations[team.id] == nil || !validRotation(rotation(team.id), for: team.id) {
             rotations[team.id] = Self.autoRotation(for: roster(team.id))
+        }
+        if let courtside {
+            let game = courtside.result
+            let count = courtside.plans.count
+            guard count > 0, game.fixture.day == day, game.fixture == nextFixture,
+                  game.home.teamID == game.fixture.homeID, game.away.teamID == game.fixture.awayID,
+                  game.home.periods.count == count, game.away.periods.count == count,
+                  courtside.validStop,
+                  game.playByPlay.last?.homeScore == game.home.points,
+                  game.playByPlay.last?.awayScore == game.away.points else {
+                throw GameError.unsupportedSave
+            }
         }
     }
 

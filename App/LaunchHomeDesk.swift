@@ -221,7 +221,7 @@ struct LaunchHomeDesk: View {
 
             // Primary Continue CTA
             Button(action: onContinue) {
-                Text("继续执教")
+                Text(activeSeason.courtside == nil ? "继续执教" : "继续临场执教")
                     .font(.system(size: 17, weight: .heavy))
                     .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
